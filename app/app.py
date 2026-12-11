@@ -33,7 +33,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.3.9"
+APP_VERSION = "1.3.10"
 
 # 功能模块：界面显隐 + 后端是否加载，都由它们决定
 # base 永远开着（同舟最小可用的形态就是"本机目录搬运"）
@@ -103,6 +103,7 @@ agent_volumes = []    # 主机代理上报的当前卷快照
 local_volumes = []    # 容器自己看到的卷（/media 之类的 bind mount 就靠这个，不需要装代理）
 local_vol_keys = None # 上一轮的本机卷 key 集合，用来判断"新插进来一块"
 agent_seen = {"host": "", "platform": "", "last_seen": 0}
+deleted_tids = set()     # 刚被删掉的任务：跑完收尾还会往里写日志/历史，得拦住
 start_lock = threading.Lock()
 pending_start = set()      # 已受理、还没真正开跑的任务，防止同一个任务被连点两次
 
@@ -535,6 +536,8 @@ _log_tick = {}
 
 
 def log_line(task_id, text):
+    if task_id in deleted_tids:
+        return                      # 任务已经删了，别再把它日志文件写回来
     buf = task_logs.setdefault(task_id, deque(maxlen=800))
     stamp = time.strftime("%m-%d %H:%M:%S")
     for line in str(text).rstrip().splitlines():
@@ -563,6 +566,8 @@ def history_path(tid):
 
 
 def history_append(tid, entry):
+    if tid in deleted_tids:
+        return
     """一轮一条，超过 HISTORY_KEEP 条就把最旧的丢掉。"""
     try:
         HISTORY_DIR.mkdir(parents=True, exist_ok=True)
@@ -1559,7 +1564,7 @@ RSYNC_CODES = {
     3: "两边目录树没对上，通常是对方中途改动了目录",
     5: "客户端启动失败，检查容器里的 rsync 是否正常",
     10: "传输中途连接断了（网络抖动或对方服务重启），会自动重试",
-    11: "文件读写失败：目标目录的上级不存在，或者同步账号对它没有写权限",
+    11: "文件读写失败：目标目录的上级不存在、同步账号没写权限，或者目标盘满了",
     12: "和对方的 rsync 协议中断，通常是对方进程被杀的",
     13: "文件校验不一致，重跑一次一般就好",
     14: "文件校验不一致，重跑一次一般就好",
@@ -1581,6 +1586,15 @@ def explain_code(code, engine="rsync", tail="", cloud_errors=0):
         if cloud_errors:
             return f"有 {cloud_errors} 个文件没传成功：{tail[:120]}" if tail else f"有 {cloud_errors} 个文件没传成功"
         return f"rclone 退出码 {code}" + (f"：{tail[:120]}" if tail else "")
+    low = (tail or "").lower()
+    if "no space left" in low or "disk quota exceeded" in low:
+        return f"目标磁盘满了，写不进去了：清点东西再跑，或者把目标换到别的盘（rsync {code}）"
+    if "permission denied" in low:
+        return f"没有权限：目标目录的属主或权限挡住了同步账号（rsync {code}）。原始报错：{tail[:100]}"
+    if "read-only file system" in low:
+        return f"目标是只读的：这块盘被挂成只读了，或者 NAS 上那个共享设了只读（rsync {code}）"
+    if "too many open files" in low:
+        return f"打开的文件太多了：这台机器的文件句柄上限不够，同时传的东西少一点（rsync {code}）"
     hint = RSYNC_CODES.get(code)
     if hint:
         return f"{hint}（rsync {code}）" + (f"。原始报错：{tail[:100]}" if tail else "")
@@ -2159,10 +2173,13 @@ def run_task(task_id, manual=False):
                     name = name.strip()
                     if not name or ("/" in flag):
                         continue
+                    # rsync 的 itemize 首字符还带方向：`>f` 是"收到本机"（拉取时看到），
+                    # `<f` 是"发到对端"（推送时看到）。以前只认 `>f`，所以推送方向
+                    # 永远只记得下目录、记不下文件——而推送才是用得最多的那个方向。
                     if flag.startswith("*deleting"):
                         op = "删除"
-                    elif flag.startswith(">f"):
-                        op = "新增" if flag.endswith("+++++++++") else "更新"
+                    elif flag[:1] in ("<", ">", "c", "h") and flag[1:2] in ("f", "L"):
+                        op = "新增" if "+" in flag[2:] else "更新"
                     elif flag.startswith("cd") or flag.startswith(".d"):
                         op = "目录"
                     else:
@@ -2304,13 +2321,13 @@ def run_task(task_id, manual=False):
     except subprocess.TimeoutExpired:
         log_line(task_id, "超时，已中断")
         status.update({"state": "error", "finished": time.time()})
-        mark_failed(task, "error", "超时")
+        mark_failed(task_cfg or task, "error", "超时")
         schedule_retry(task, task_id)
         return {"ok": False, "error": "超时"}
     except Exception as e:
         log_line(task_id, f"异常：{e}")
         status.update({"state": "error", "finished": time.time()})
-        mark_failed(task, "error", str(e))
+        mark_failed(task_cfg or task, "error", str(e))
         schedule_retry(task, task_id)
         return {"ok": False, "error": str(e)}
     finally:
@@ -3746,7 +3763,7 @@ class Handler(BaseHTTPRequestHandler):
                                                   "excludes", "delete", "enabled", "bwlimit", "extra",
                                                   "keep_versions", "keep_days", "skip_temp", "temp_patterns", "skip_sysjunk", "resume",
                                                   "dav_id", "dav_path",
-                                                  "compress", "progress")
+                                                  "compress", "progress", "hist_files")
                                 if k in t})
                     old["src_kind"] = kind
                     old["trigger"] = trigger
@@ -3804,6 +3821,7 @@ class Handler(BaseHTTPRequestHandler):
                         "temp_patterns": t.get("temp_patterns", ""),
                         "keep_days": int(t.get("keep_days") or ARCHIVE_KEEP_DAYS),
                         "bwlimit": t.get("bwlimit", ""), "extra": t.get("extra", ""),
+                        "hist_files": bool(t.get("hist_files")),
                         "last_run": 0, "last_result": "", "last_files": 0, "last_size": "0",
                     }
                     if task["direction"] == "both":
@@ -3825,8 +3843,10 @@ class Handler(BaseHTTPRequestHandler):
                 if d.get("paused"):
                     retry_state.pop(d.get("id"), None)   # 手动暂停就别偷偷重试了
                 save_config()
-            log_line(d.get("id"), "已暂停调度" if d.get("paused") else "已恢复调度")
-            return self.send_json({"ok": True, "paused": t["paused"]})
+            still = bool(running.get(d.get("id")))
+            log_line(d.get("id"), ("已暂停调度；当前这一轮还在跑，跑完就不再自动跑了" if still else "已暂停调度")
+                     if d.get("paused") else "已恢复调度")
+            return self.send_json({"ok": True, "paused": t["paused"], "running_now": still})
 
         if p == "/api/tasks/cancel":
             tid = d.get("id", "")
@@ -3843,9 +3863,34 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True})
 
         if p == "/api/tasks/delete":
+            tid = d.get("id", "")
+            # 正在跑的任务得先掐掉。不然任务从列表里消失了、rsync 还在往目标盘写，
+            # 用户以为删干净了，回头改目录或清数据就跟它撞上。
+            proc = running_procs.get(tid)
+            if proc:
+                cancel_requested.add(tid)
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            retry_state.pop(tid, None)
+            task_status.pop(tid, None)
+            deleted_tids.add(tid)
             with cfg_lock:
-                cfg["tasks"] = [t for t in cfg["tasks"] if t["id"] != d.get("id")]
+                cfg["tasks"] = [t for t in cfg["tasks"] if t["id"] != tid]
                 save_config()
+            # 日志和历史跟着任务一起清，列表里都没这个任务了，留着只占地方
+            for suffix in (".log", ".log.1"):
+                try:
+                    (LOG_DIR / f"{tid}{suffix}").unlink()
+                except Exception:
+                    pass
+            try:
+                history_path(tid).unlink()
+            except Exception:
+                pass
+            task_logs.pop(tid, None)
+            log_line("system", f"任务已删除，这一轮如果还在跑已经中断（{tid}）" if proc else f"任务已删除（{tid}）")
             return self.send_json({"ok": True})
 
         if p == "/api/tasks/run":
