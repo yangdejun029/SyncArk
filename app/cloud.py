@@ -265,8 +265,13 @@ def build_transfer(src, dst, mode="copy", excludes=(), bwlimit="", transfers=4,
         args += ["--bwlimit", str(bwlimit)]
     for pat in excludes or ():
         pat = str(pat).strip()
-        if pat:
-            args += ["--exclude", pat]
+        if not pat:
+            continue
+        args += ["--exclude", pat]
+        # rclone 的 --exclude 只按名字匹配文件，目录里的内容要单独挡一层，
+        # 否则 @eaDir、#recycle 这类目录还是会整个搬过去（rsync 不这样）。
+        if "/" not in pat:
+            args += ["--exclude", pat + "/**"]
     if dry_run:
         args.append("--dry-run")
     return args
