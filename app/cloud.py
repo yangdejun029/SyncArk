@@ -19,9 +19,11 @@ rsync 只会跟「另一台机器的目录」说话，网盘不认。所以网�
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import time
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -49,6 +51,46 @@ def config_path():
     return os.environ.get("RCLONE_CONFIG") or "/config/rclone/rclone.conf"
 
 
+# 探测用的快速失败参数：连不上就别让人干等，八秒连不上就算连不上
+FAST = ["--contimeout", "5s", "--timeout", "15s", "--retries", "1", "--low-level-retries", "1"]
+
+_HINTS = [
+    ("connection refused", "对方端口没开，或者 IP / 端口写错了"),
+    ("no such host", "域名解析不出来，检查地址拼写"),
+    ("i/o timeout", "连接超时，检查 IP / 端口、防火墙和对方是否在线"),
+    ("context deadline exceeded", "连接超时，检查 IP / 端口、防火墙和对方是否在线"),
+    ("401", "账号或密码不对（401）"),
+    ("403", "能连上但没权限（403）"),
+    ("404", "这个路径在网盘上不存在（404）"),
+    ("certificate", "HTTPS 证书不认，自签证书可以勾「跳过证书校验」"),
+    ("x509", "HTTPS 证书不认，自签证书可以勾「跳过证书校验」"),
+    ("couldn't connect", "连不上，检查地址和端口"),
+    ("timeout awaiting response headers", "连上了但对方一直不回话（超时）：地址可能对，但服务没在正常工作，或被防火墙拦了"),
+    ("no route to host", "网络到不了这个地址，检查网段和路由"),
+    ("connection reset", "连接被对方掐断，检查服务状态或 HTTPS/HTTP 是否搞反"),
+    ("couldn't decrypt password", "配置里的密码没按 rclone 的方式加密，点「改参数」重新填一遍密码再存"),
+    ("failed to connect", "连不上，检查地址和端口"),
+]
+
+
+def friendly(err):
+    """把 rclone 那句英文错误翻成能照着排查的话。"""
+    raw = str(err or "").strip()
+    if "last error was:" in raw:
+        raw = raw.split("last error was:")[-1].strip()
+    low = raw.lower()
+    for k, h in _HINTS:
+        if k in low:
+            return h
+    # 去掉 `2026/12/11 15:53:36 CRITICAL:` 这种前缀，只留人话
+    line = raw.splitlines()[-1] if raw else ""
+    line = re.sub(r"^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} \w+:\s*", "", line).strip()
+    m = re.search(r"Failed to create file system for \"[^\"]*\":\s*(.+)$", line)
+    if m:
+        line = m.group(1).strip()
+    return line[:200] if line else "未知错误"
+
+
 def _run(args, timeout=30):
     exe = bin_path()
     if not exe:
@@ -57,7 +99,10 @@ def _run(args, timeout=30):
     cfg = config_path()
     if cfg and os.path.isfile(cfg):
         cmd += ["--config", cfg]
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("等太久没响应，先按超时处理（网络或对方没在服务）")
     if p.returncode != 0:
         msg = (p.stderr or p.stdout or "").strip().splitlines()
         raise RuntimeError(msg[-1] if msg else f"rclone 退出码 {p.returncode}")
@@ -104,15 +149,15 @@ def ls(remote, path="", dirs_only=False):
     """列一个远端目录。返回 [{name, path, is_dir, size, modtime}]，按名字排。"""
     remote = remote if remote.endswith(":") else remote + ":"
     target = remote + (path or "").lstrip("/")
-    args = ["lsjson", target, "--no-mimetype", "--fast-list"]
+    args = ["lsjson", target, "--no-mimetype", "--fast-list"] + FAST
     if dirs_only:
         args.append("--dirs-only")
     try:
-        items = json.loads(_run(args, timeout=60) or "[]")
+        items = json.loads(_run(args, timeout=28) or "[]")
     except RuntimeError as e:
         # --fast-list 有些后端不支持，退回普通列法
         if "fast-list" in str(e).lower() or "not supported" in str(e).lower():
-            items = json.loads(_run(["lsjson", target, "--no-mimetype"], timeout=60) or "[]")
+            items = json.loads(_run(["lsjson", target, "--no-mimetype"] + FAST, timeout=28) or "[]")
         else:
             raise
     out = []
@@ -123,6 +168,24 @@ def ls(remote, path="", dirs_only=False):
                     "size": it.get("Size") or 0})
     out.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
     return out
+
+
+def test_remote(remote, path=""):
+    """试一下这个远端到底通不通：连得上、认得出目录、认得出几个。
+
+    返回 {ok, ms, count, error}。error 是给人看的中文短句。
+    """
+    remote = (remote or "").strip()
+    if not remote:
+        return {"ok": False, "ms": 0, "count": 0, "error": "没指定网盘"}
+    t0 = time.time()
+    try:
+        items = ls(remote, path, dirs_only=True)
+        return {"ok": True, "ms": int((time.time() - t0) * 1000),
+                "count": len(items), "error": ""}
+    except Exception as e:
+        return {"ok": False, "ms": int((time.time() - t0) * 1000), "count": 0,
+                "error": friendly(e)}
 
 
 def split_remote(spec):

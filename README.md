@@ -242,6 +242,10 @@ sudo systemctl daemon-reload
 
 支持什么后端，看 rclone：WebDAV、S3、SFTP、SMB、FTP、本地目录、Google Drive、OneDrive、Dropbox、阿里云盘、百度网盘、115……一共七十多种，表单里的搜索框能按名字找。
 
+**存下来会自动试连一次**：能连上会告诉你「看到几个目录、花了多少毫秒」；连不上就把原因写在表单底部（比如「对方端口没开，或者 IP / 端口写错了」「账号或密码不对（401）」「这个路径在网盘上不存在（404）」），配置照样存着，改完再点一次「存下来」即可。列表里每个网盘都带状态徽章，随时可以点「测连接」重测，结果会记在 `/config/cloud_probe.json`，重启也还认。
+
+试连最多等 15 秒（连不上就不让你干等）；建任务时浏览网盘目录也是同样的快速失败，读不到会直接说原因，不会一直转圈。
+
 配置落在 `/config/rclone/rclone.conf`，跟着 `./config` 目录走，升级镜像、重启容器都不会丢。
 
 > **要浏览器授权的那几种**（Google Drive、OneDrive 等）：在你自己电脑上跑一次 `rclone authorize "onedrive"`，它会弹浏览器让你登录，完了在终端里打出一串 `{...}`，把这段粘到表单「高级选项 → token」里即可。国内网盘的通行做法是先用 Alist / OpenList 这类网关把网盘挂成 WebDAV，再用「WebDAV」类型接进来，更省事。
@@ -281,6 +285,11 @@ docker exec -it syncark rclone config
 | 设置页显示「镜像里没装 rclone」 | 用的是旧镜像，拉 `latest` 或 `1.3.0` 之后重启容器 |
 | 远端列表是空的 | 配置没落在 `/config/rclone/rclone.conf`；网页加完点一下「刷新」 |
 | 加的时候报 `required` 相关 | 表单里带 `*` 的必填项没填，补上再存 |
+| 试连提示「对方端口没开」 | `url` 里的 IP / 端口写错，或对方服务（Alist、群晖 WebDAV）没开；群晖默认 `:5005` 是 WebDAV，`:5006` 是 HTTPS |
+| 试连提示「账号或密码不对（401）」 | 用户名密码错，或者该账号没开 WebDAV 权限 |
+| 试连提示「这个路径在网盘上不存在（404）」 | `url` 少写了路径，群晖通常要写成 `http://IP:5005/dav` |
+| 试连提示「HTTPS 证书不认」 | 自签证书，勾「高级选项 → skip_verify」再存 |
+| 试连提示「密码没按 rclone 的方式加密」 | 手工改过 `rclone.conf`，把密码写成明文了，点「改参数」重填一次密码 |
 | 报 `directory not found` | 网盘侧那层目录不存在。拉到本机时会自动建目录，但网盘侧的目录得先有（或先传一次） |
 | 报 `401` / `invalid token` | 授权过期，重跑 `rclone config` → `r`（reconnect） |
 | 速度只有几百 K | 服务商限速，或者开了 `--bwlimit`。先看任务里限速框是不是填了 |

@@ -915,8 +915,17 @@ function jumpTo(id){
   const el = $(id);
   if (el) el.scrollIntoView({behavior:'smooth', block:'start'});
 }
-async function api(path, data){
-  const r = await fetch(path, data ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)} : {});
+async function api(path, data, timeoutMs){
+  const ctl = new AbortController();
+  const tid = setTimeout(()=>ctl.abort(), timeoutMs || 60000);
+  let r;
+  try {
+    r = await fetch(path, Object.assign(data ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)} : {}, {signal: ctl.signal}));
+  } catch(e){
+    clearTimeout(tid);
+    return {ok:false, error: e && e.name === 'AbortError' ? '等太久了，先断开：网络或对方没在服务' : ('请求失败：' + (e && e.message || e))};
+  }
+  clearTimeout(tid);
   if (r.status === 401) { let j = {}; try { j = await r.json(); } catch(e) {}
                           showLogin(j.node_name); return {ok:false, auth_required:true}; }
   return r.json();
@@ -1156,6 +1165,7 @@ function renderModules(){
   }).join('');
   renderAgent();
   renderCloud();
+  if (moduleOn('cloud') && !S.cloudDetailLoaded){ S.cloudDetailLoaded = true; refreshCloudDetail(); }
 }
 
 /* 网盘：rclone 装没装、配了几个远端、怎么加 */
@@ -1169,14 +1179,25 @@ function renderCloud(){
   const head = ok
     ? `<span style="color:var(--green);font-weight:650">● rclone ${esc(c.version || '')}</span> · 配了 ${remotes.length} 个网盘`
     : `<span style="color:var(--red);font-weight:650">● ${esc(c.error || 'rclone 不可用')}</span>`;
-  const rows = remotes.length ? remotes.map(r=>`
+  const detail = S.cloudDetail || [];
+  const rows = remotes.length ? remotes.map(r=>{
+    const d = detail.find(x=>x.name===r) || {};
+    const t = d.test;
+    const ago = t && t.at ? relAgo(t.at) : '';
+    const badge = !t ? `<span class="pill" style="background:var(--blue-soft);color:var(--muted)">未试连</span>`
+      : t.ok ? `<span class="pill" style="background:var(--green-soft);color:var(--green)">通了 · ${t.count} 个目录${ago ? ' · ' + ago : ''}</span>`
+      : `<span class="pill" style="background:var(--red-soft);color:var(--red)">连不上${ago ? ' · ' + ago : ''}</span>`;
+    const why = t && !t.ok ? `<div class="s" style="color:var(--red)">${esc(t.error)}</div>` : '';
+    return `
     <div class="item" style="margin:8px 0 0">
-      <div class="t">☁️ ${esc(r)}<button class="btn primary" style="margin-left:auto"
+      <div class="t">☁️ ${esc(r)} <span class="hint" style="margin:0 0 0 6px;font-weight:500">${esc(d.type||'')}</span> ${badge}
+        <button class="btn primary" style="margin-left:auto"
         onclick="openTask(null,'cloud')">建同步任务</button>
+        <button class="btn" onclick="rcTest('${esc(r)}')">测连接</button>
         <button class="btn" onclick="rcOpen('${esc(r)}')">改参数</button>
         <button class="btn danger" onclick="rcDel('${esc(r)}')">删除</button></div>
-      <div class="s">点「建同步任务」能直接浏览 ${esc(r)}: 里面的目录</div>
-    </div>`).join('')
+      <div class="s">点「建同步任务」能直接浏览 ${esc(r)}: 里面的目录</div>${why}
+    </div>`;}).join('')
     : `<div class="empty" style="padding:10px 0">还没有配网盘。在容器里跑一次 rclone config 加一个，配置放 /config/rclone/rclone.conf 就会一直留着。</div>`;
   box.innerHTML = `
     <details style="margin:8px 0 0" ${remotes.length ? '' : 'open'}>
@@ -1194,10 +1215,28 @@ function renderCloud(){
     ${rows}`;
 }
 
-async function loadCloud(){
+async function loadCloud(silent){
   const r = await api('/api/cloud/status', {});
-  if (r && r.installed !== undefined){ S.cloud = r; renderCloud(); }
-  toast(r && r.installed ? 'rclone 正常' : (r.error || '读不到 rclone 状态'));
+  if (r && r.installed !== undefined){
+    S.cloud = r;
+    const rd = await api('/api/cloud/remotes', {});
+    if (rd && rd.ok) S.cloudDetail = rd.items || [];
+    renderCloud();
+  }
+  if (!silent) toast(r && r.installed ? 'rclone 正常' : ((r && r.error) || '读不到 rclone 状态'));
+}
+
+async function refreshCloudDetail(){
+  const rd = await api('/api/cloud/remotes', {});
+  if (rd && rd.ok){ S.cloudDetail = rd.items || []; S.cloudDetailLoaded = true; renderCloud(); }
+}
+
+async function rcTest(name){
+  toast('正在试连 ' + name + '，最多 15 秒…');
+  const r = await api('/api/cloud/test', {name});
+  await refreshCloudDetail();
+  if (!r) return toast('没拿到结果', 'err');
+  toast(r.ok ? `${name} 通了，看到 ${r.count} 个目录（${r.ms}ms）` : `${name} 连不上：${r.error}`, r.ok ? '' : 'err');
 }
 
 
@@ -1238,6 +1277,14 @@ async function rcOpen(editName){
       }, 60);
     }
   }
+}
+
+function relAgo(ts){
+  const d = Math.max(0, Math.floor(Date.now()/1000 - ts));
+  if (d < 60) return '刚刚';
+  if (d < 3600) return Math.floor(d/60) + ' 分钟前';
+  if (d < 86400) return Math.floor(d/3600) + ' 小时前';
+  return Math.floor(d/86400) + ' 天前';
 }
 
 function rcClose(){ $('rcMask').classList.remove('on'); }
@@ -1318,11 +1365,20 @@ async function rcSave(){
     if (v !== '') options[el.dataset.k] = v;
   });
   const body = {name, type: rcCurType, options, update: rcEditing ? true : false};
+  const btn = document.querySelector('#rcMask .btn.primary');
+  if (btn){ btn.disabled = true; btn.textContent = '试连中，最多 15 秒…'; }
   const r = await api('/api/cloud/remote/save', body);
+  if (btn){ btn.disabled = false; btn.textContent = '存下来'; }
   if (!r || !r.ok) return toast((r&&r.error)||'没存上');
-  rcClose();
-  toast(rcEditing ? '参数已更新' : '网盘已添加');
-  await loadCloud();
+  const t = r.test || {};
+  if (t.ok){
+    rcClose();
+    toast(`已存下，连上了：看到 ${t.count} 个目录（${t.ms}ms）`);
+  } else {
+    // 配置照样存着（方便改），但把问题摆到脸上
+    $('rcTip').innerHTML = `<b style="color:var(--red)">存下来了，但连不上：${esc(t.error || '未知原因')}</b><br>参数错了就改完再点「存下来」；确认没问题就点「取消」，回头在列表里点「测连接」重试。`;
+  }
+  await loadCloud(true);
   if (typeof refreshRemotes === 'function') refreshRemotes();
   if (typeof loadRemotes === 'function') loadRemotes();
 }
@@ -1368,11 +1424,13 @@ async function cldLoad(){
   }
   const qs = 'remote=' + encodeURIComponent(cldState.remote) +
              '&path=' + encodeURIComponent(cldState.path) + '&dirs_only=1';
-  const r = await api('/api/cloud/ls?' + qs);
+  const r = await api('/api/cloud/ls?' + qs, null, 32000) || {ok:false, error:'没读到结果'};
   if (!r.ok){
-    $('cldList').innerHTML = `<div class="empty">${esc(r.error || '读不到')}
+    $('cldList').innerHTML = `<div class="empty">读不到目录：${esc(r.error || '未知原因')}
+      <div style="margin-top:6px;font-size:12px;color:var(--muted)">网盘地址、账号密码或目录不对都会这样。设置 → 网盘 → 点「测连接」能看具体原因。</div>
       <div class="cta row" style="justify-content:center;gap:8px;margin-top:8px">
-        <button class="btn" onclick="cldLoad()">重试</button></div></div>`;
+        <button class="btn" onclick="cldLoad()">重试</button>
+        <button class="btn" onclick="cldClose();showTab('settings');">去设置里改</button></div></div>`;
     $('cldStat').textContent = '—';
     return;
   }

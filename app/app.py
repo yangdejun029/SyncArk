@@ -33,7 +33,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.3.2"
 
 # 功能模块：界面显隐 + 后端是否加载，都由它们决定
 # base 永远开着（同舟最小可用的形态就是"本机目录搬运"）
@@ -223,6 +223,26 @@ def module_stats():
 
 
 _PROVIDERS_CACHE = None
+_CLOUD_TEST = {}   # 名字 -> {ok, ms, count, error, at}，落盘在 CONFIG_DIR/cloud_probe.json
+
+
+def _probe_file():
+    return CONFIG_DIR / "cloud_probe.json"
+
+
+def _load_probe():
+    try:
+        _CLOUD_TEST.update(json.loads(_probe_file().read_text("utf-8")))
+    except Exception:
+        pass
+
+
+def _save_probe():
+    try:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        _probe_file().write_text(json.dumps(_CLOUD_TEST, ensure_ascii=False), "utf-8")
+    except Exception:
+        pass
 
 
 def _cloud_status():
@@ -2497,7 +2517,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "items": items,
                                    "path": cloud_mod.join_remote(remote, d.get("path") or "")})
         except Exception as e:
-            return self.send_json({"ok": False, "error": str(e), "items": []})
+            return self.send_json({"ok": False, "error": cloud_mod.friendly(e) if cloud_mod else str(e),
+                                   "items": []})
 
     def h_cloud_providers(self):
         global _PROVIDERS_CACHE
@@ -2510,7 +2531,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def h_cloud_remotes(self):
         try:
-            return self.send_json({"ok": True, "items": cloud_mod.remotes_detail()})
+            items = cloud_mod.remotes_detail()
+            for it in items:
+                t = _CLOUD_TEST.get(it["name"])
+                it["test"] = t or None
+            return self.send_json({"ok": True, "items": items})
         except Exception as e:
             return self.send_json({"ok": False, "error": str(e), "items": []})
 
@@ -2528,14 +2553,34 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"ok": False, "error": "先选一个网盘类型"})
                 cloud_mod.create_remote(name, rtype, opts)
             log_line("system", f"[网盘] 存了远端 {name}（{rtype or '更新'}），参数按敏感处理不落日志")
-            return self.send_json({"ok": True, "name": name, "remotes": cloud_mod.list_remotes()})
+            # 存完立刻试连一次：能连上才算配对了，连不上把原因说清楚
+            t = cloud_mod.test_remote(name, d.get("path") or "")
+            _CLOUD_TEST[name] = dict(t, at=int(time.time()))
+            _save_probe()
+            log_line("system", f"[网盘] 试连 {name}：" + ("通，看到 %d 个目录" % t["count"] if t["ok"] else ("不通，" + t["error"])))
+            return self.send_json({"ok": True, "name": name, "test": t,
+                                   "remotes": cloud_mod.list_remotes()})
         except Exception as e:
             return self.send_json({"ok": False, "error": str(e)})
+
+    def h_cloud_test(self, d):
+        name = (d.get("name") or "").strip().rstrip(":")
+        if not name:
+            return self.send_json({"ok": False, "error": "没指定网盘"})
+        if not module_on("cloud"):
+            return self.send_json({"ok": False, "error": "网盘模块还没打开"})
+        t = cloud_mod.test_remote(name, d.get("path") or "")
+        _CLOUD_TEST[name] = dict(t, at=int(time.time()))
+        _save_probe()
+        log_line("system", f"[网盘] 试连 {name}：" + ("通，看到 %d 个目录" % t["count"] if t["ok"] else ("不通，" + t["error"])))
+        return self.send_json(dict(t, name=name))
 
     def h_cloud_remote_del(self, d):
         name = (d.get("name") or "").strip()
         try:
             cloud_mod.delete_remote(name)
+            _CLOUD_TEST.pop(name, None)
+            _save_probe()
             log_line("system", f"[网盘] 删了远端 {name}，配置文件里对应的节已移除")
             return self.send_json({"ok": True, "remotes": cloud_mod.list_remotes()})
         except Exception as e:
@@ -2649,6 +2694,9 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/cloud/remotes":
             return self.h_cloud_remotes()
 
+        if p == "/api/cloud/test":
+            return self.h_cloud_test(d)
+
         if p == "/api/state":
             return self.send_json(snapshot())
         if p == "/api/browse":
@@ -2754,7 +2802,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         _p = self.path.split("?")[0]
         if _p in ("/api/cloud/status", "/api/cloud/ls", "/api/cloud/about", "/api/cloud/providers",
-                  "/api/cloud/remotes", "/api/cloud/remote/save", "/api/cloud/remote/del"):
+                  "/api/cloud/remotes", "/api/cloud/remote/save", "/api/cloud/remote/del",
+                  "/api/cloud/test"):
             if self.guard(_p):
                 return
             try:
@@ -2777,6 +2826,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.h_cloud_remote_save(dd)
             if _p == "/api/cloud/remote/del":
                 return self.h_cloud_remote_del(dd)
+            if _p == "/api/cloud/test":
+                return self.h_cloud_test(dd)
             return self.h_cloud_about(dd)
         p = self.path.split("?")[0]
         d = self.body()
@@ -3336,6 +3387,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     load_config()
+    _load_probe()
     ensure_keypair()
     KNOWN_HOSTS.parent.mkdir(parents=True, exist_ok=True)
     KNOWN_HOSTS.touch()
