@@ -853,6 +853,26 @@
   </div>
 </div>
 
+<div class="mask" id="rcMask">
+  <div class="modal" style="width:min(600px,100%)">
+    <h3 style="margin-bottom:6px">添加网盘</h3>
+    <div class="hint" style="margin:0 0 12px">不需要进容器敲命令。选类型、填几项，存在 /config/rclone/rclone.conf，重启不丢。</div>
+    <label class="field"><span>起个名字（任务里显示这个）</span>
+      <input id="rcName" placeholder="比如 aliyun、onedrive、nas-webdav"></label>
+    <label class="field"><span>哪种网盘</span>
+      <input id="rcFind" placeholder="搜一下：webdav / s3 / onedrive / 阿里云盘" oninput="rcFilter()">
+      <div id="rcQuick" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px"></div>
+      <select id="rcType" onchange="rcPick(this.value)" style="margin-top:8px"></select>
+    </label>
+    <div id="rcForm"></div>
+    <div class="hint" id="rcTip" style="margin:4px 0 0"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:16px;gap:8px">
+      <button class="btn" onclick="rcClose()">取消</button>
+      <button class="btn primary" onclick="rcSave()">存下来</button>
+    </div>
+  </div>
+</div>
+
 <div class="mask" id="askMask">
   <div class="ask">
     <h3 id="askTitle">确认操作</h3>
@@ -1152,7 +1172,9 @@ function renderCloud(){
   const rows = remotes.length ? remotes.map(r=>`
     <div class="item" style="margin:8px 0 0">
       <div class="t">☁️ ${esc(r)}<button class="btn primary" style="margin-left:auto"
-        onclick="openTask(null,'cloud')">建同步任务</button></div>
+        onclick="openTask(null,'cloud')">建同步任务</button>
+        <button class="btn" onclick="rcOpen('${esc(r)}')">改参数</button>
+        <button class="btn danger" onclick="rcDel('${esc(r)}')">删除</button></div>
       <div class="s">点「建同步任务」能直接浏览 ${esc(r)}: 里面的目录</div>
     </div>`).join('')
     : `<div class="empty" style="padding:10px 0">还没有配网盘。在容器里跑一次 rclone config 加一个，配置放 /config/rclone/rclone.conf 就会一直留着。</div>`;
@@ -1162,10 +1184,11 @@ function renderCloud(){
       <div class="hint" style="margin:8px 0 6px">${head}</div>
       <div class="mono" style="font-size:11.5px">配置：${esc(c.config || '/config/rclone/rclone.conf')}${c.config_exists ? '' : '（还没有）'}</div>
       <div class="row" style="margin-top:8px;gap:8px">
+        <button class="btn primary" onclick="rcOpen()">+ 添加网盘</button>
         <button class="btn" onclick="loadCloud()">刷新</button>
-        <button class="btn" onclick="copyText('docker exec -it syncark rclone config')">复制「进容器配网盘」的命令</button>
+        <button class="btn" onclick="copyText('docker exec -it syncark rclone config')">命令行配置（可选）</button>
       </div>
-      <div class="hint">在容器里配一次就行，配置落在 /config 里，重启不丢。加完点「刷新」，远端会出现在下面和任务弹窗里。</div>
+      <div class="hint">点「添加网盘」按表单填就行，不用进容器；实在想用命令行也还是那句 <code>rclone config</code>。配置落在 /config 里，重启不丢。</div>
     </details>
     <div style="margin-top:14px;font-size:13px;font-weight:650">配好的网盘</div>
     ${rows}`;
@@ -1175,6 +1198,133 @@ async function loadCloud(){
   const r = await api('/api/cloud/status', {});
   if (r && r.installed !== undefined){ S.cloud = r; renderCloud(); }
   toast(r && r.installed ? 'rclone 正常' : (r.error || '读不到 rclone 状态'));
+}
+
+
+let rcAll = null, rcCurType = '', rcEditing = '';
+const RC_QUICK = [
+  ['webdav','WebDAV'],['s3','S3 / 对象存储'],['sftp','SFTP（SSH）'],['smb','SMB 共享'],
+  ['drive','Google Drive'],['onedrive','OneDrive'],['local','本地目录'],['ftp','FTP']
+];
+
+async function rcOpen(editName){
+  rcEditing = editName || '';
+  $('rcMask').classList.add('on');
+  $('rcName').value = editName || '';
+  $('rcForm').innerHTML = '';
+  $('rcTip').textContent = '';
+  $('rcQuick').innerHTML = RC_QUICK.map(([k,t])=>
+    `<button class="btn" style="padding:4px 9px;font-size:12px" onclick="rcPick('${k}')">${esc(t)}</button>`).join('');
+  if (!rcAll){
+    $('rcQuick').insertAdjacentHTML('beforeend','<span class="hint" style="margin:0">正在读 rclone 支持的类型…</span>');
+    const r = await api('/api/cloud/providers', {});
+    if (!r || !r.ok){ toast((r&&r.error)||'读不到 rclone 的类型清单'); return; }
+    rcAll = r.items || [];
+    $('rcQuick').innerHTML = RC_QUICK.map(([k,t])=>
+      `<button class="btn" style="padding:4px 9px;font-size:12px" onclick="rcPick('${k}')">${esc(t)}</button>`).join('');
+  }
+  rcFilter();
+  if (editName){
+    const rd = await api('/api/cloud/remotes', {});
+    const one = ((rd&&rd.items)||[]).find(x=>x.name===editName);
+    if (one){
+      rcPick(one.type);
+      setTimeout(()=>{
+        $('rcForm').querySelectorAll('[data-k]').forEach(el=>{
+          const v = (one.options||{})[el.dataset.k];
+          if (v !== undefined && v !== '***' && String(v) !== '') el.value = String(v);
+        });
+        $('rcTip').textContent = '改完点「存下来」。密码类是加密存的，重新填一次才会更新。';
+      }, 60);
+    }
+  }
+}
+
+function rcClose(){ $('rcMask').classList.remove('on'); }
+
+async function rcDel(name){
+  const ans = await askConfirm({title: `删掉网盘「${name}」？`,
+    text: '只删配置里这一节，<b>网盘上的文件一个都不动</b>。用到它的任务会变成「网盘没配」。',
+    ok: '删掉', danger: true});
+  if (!ans) return;
+  const r = await api('/api/cloud/remote/del', {name});
+  if (!r || !r.ok) return toast((r&&r.error)||'没删掉');
+  toast('已删除');
+  await loadCloud();
+}
+
+function rcFilter(){
+  if (!rcAll) return;
+  const q = ($('rcFind').value || '').trim().toLowerCase();
+  const list = rcAll.filter(p => !q || p.name.includes(q) || (p.desc||'').toLowerCase().includes(q)
+    || ['阿里','百度','115','坚果','夸克'].some(w => q.includes(w) && /aliyun|baidu|115|nut|quark/i.test(p.name)));
+  $('rcType').innerHTML = list.map(p=>`<option value="${p.name}">${esc(p.name)} · ${esc((p.desc||'').slice(0,40))}</option>`).join('')
+    || '<option value="">没匹配的类型</option>';
+  if (rcCurType && list.some(p=>p.name===rcCurType)) $('rcType').value = rcCurType;
+  else if (list.length) rcPick(list[0].name);
+}
+
+function rcPick(name){
+  rcCurType = name;
+  const sel = $('rcType');
+  if (sel && [...sel.options].some(o=>o.value===name)) sel.value = name;
+  const p = (rcAll||[]).find(x=>x.name===name);
+  if (!p){ $('rcForm').innerHTML=''; return; }
+  const simple = p.options.filter(o=>!o.advanced);
+  const adv = p.options.filter(o=>o.advanced);
+  const field = o => {
+    const id = 'rc_' + o.name;
+    if (o.type === 'bool'){
+      return `<label class="field"><span>${esc(o.name)}${o.required?' *':''}</span>
+        <select id="${id}" data-k="${o.name}" data-t="bool">
+          <option value="">（默认）</option><option value="true">是</option><option value="false">否</option>
+        </select></label>`;
+    }
+    if (o.examples && o.examples.length){
+      return `<label class="field"><span>${esc(o.name)}${o.required?' *':''}</span>
+        <select id="${id}" data-k="${o.name}">
+          <option value="">（默认）</option>
+          ${o.examples.map(e=>`<option value="${esc(e.v)}">${esc(e.v)} — ${esc((e.h||'').slice(0,40))}</option>`).join('')}
+        </select></label>`;
+    }
+    const t = o.password ? 'password' : (o.type === 'int' || o.type === 'SizeSuffix' || o.type === 'Duration') ? 'text' : 'text';
+    return `<label class="field"><span>${esc(o.name)}${o.required?' *':''}</span>
+      <input id="${id}" data-k="${o.name}" type="${t}" value="${esc(o.default||'')}"
+        placeholder="${esc((o.help||'').slice(0,70))}"></label>`;
+  };
+  const tokenish = p.options.some(o=>o.name==='token');
+  $('rcTip').textContent = tokenish
+    ? '这类网盘要浏览器授权：在自己电脑上跑一次 rclone authorize "' + p.name + '"，把括号里那串结果粘到下面的 token 里。'
+    : '按上面几项填就行，密码类会自动加密存在配置文件里。';
+  $('rcForm').innerHTML = simple.map(field).join('')
+    + (adv.length ? `<details style="margin-top:4px"><summary style="cursor:pointer;font-size:12.5px;color:var(--muted);font-weight:600">高级选项（一般不用填，${adv.length} 项）</summary><div style="margin-top:10px">${adv.map(field).join('')}</div></details>` : '');
+}
+
+async function rcSave(){
+  const name = ($('rcName').value||'').trim();
+  if (!name) return toast('给这个网盘起个名字');
+  if (/[:/]/.test(name)) return toast('名字里不能带冒号或斜杠');
+  if (!rcCurType) return toast('先选一种网盘类型');
+  const miss = [];
+  $('rcForm').querySelectorAll('[data-k]').forEach(el=>{
+    const p = (rcAll||[]).find(x=>x.name===rcCurType) || {options:[]};
+    const o = p.options.find(x=>x.name===el.dataset.k) || {};
+    if (o.required && !(el.value||'').trim()) miss.push(el.dataset.k);
+  });
+  if (miss.length) return toast('还差必填项：' + miss.join('、'));
+  const options = {};
+  $('rcForm').querySelectorAll('[data-k]').forEach(el=>{
+    const v = (el.value||'').trim();
+    if (v !== '') options[el.dataset.k] = v;
+  });
+  const body = {name, type: rcCurType, options, update: rcEditing ? true : false};
+  const r = await api('/api/cloud/remote/save', body);
+  if (!r || !r.ok) return toast((r&&r.error)||'没存上');
+  rcClose();
+  toast(rcEditing ? '参数已更新' : '网盘已添加');
+  await loadCloud();
+  if (typeof refreshRemotes === 'function') refreshRemotes();
+  if (typeof loadRemotes === 'function') loadRemotes();
 }
 
 let cldState = {remote:'', path:''};

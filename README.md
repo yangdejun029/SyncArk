@@ -234,15 +234,25 @@ sudo systemctl daemon-reload
 
 网盘不认 rsync，这一路交给 rclone：它支持一百多种后端——阿里云盘、百度网盘、OneDrive、Google Drive、S3、WebDAV、SMB……镜像里已经装好，不用另装。
 
-### 先在容器里配一个网盘
+### 加一个网盘：网页上填就行
+
+设置 → 功能模块 → 网盘 → **「+ 添加网盘」**。填三样：起个名字、选哪种网盘、把要的参数填上，点「存下来」就完了——不用进容器敲命令。
+
+表单是按 rclone 自己的元数据现画的：选完类型，它需要哪些项就出现哪些项，必填的带 `*`，不知道填什么就看输入框里的提示；不常用的几十项收在「高级选项」里，一般不用碰。配好的网盘在下面列表里，可以「改参数」「删除」，删除只动配置，**网盘上的文件一个都不动**。
+
+支持什么后端，看 rclone：WebDAV、S3、SFTP、SMB、FTP、本地目录、Google Drive、OneDrive、Dropbox、阿里云盘、百度网盘、115……一共七十多种，表单里的搜索框能按名字找。
+
+配置落在 `/config/rclone/rclone.conf`，跟着 `./config` 目录走，升级镜像、重启容器都不会丢。
+
+> **要浏览器授权的那几种**（Google Drive、OneDrive 等）：在你自己电脑上跑一次 `rclone authorize "onedrive"`，它会弹浏览器让你登录，完了在终端里打出一串 `{...}`，把这段粘到表单「高级选项 → token」里即可。国内网盘的通行做法是先用 Alist / OpenList 这类网关把网盘挂成 WebDAV，再用「WebDAV」类型接进来，更省事。
+
+### 也可以用命令行配（可选）
 
 ```
 docker exec -it syncark rclone config
 ```
 
-跟着向导走一遍（选后端 → 授权 → 起名字）。配置落在 `/config/rclone/rclone.conf`，跟着 `./config` 目录走，升级镜像、重启容器都不会丢。配完回设置页「功能模块 → 网盘」点「刷新」，远端会出现在下面的列表里，也会出现在任务弹窗的下拉框里。
-
-> 阿里云盘、百度网盘这类需要授权码的后端，`rclone config` 会给你一条链接，在浏览器里点完把结果粘回去就行。授权过期了重跑一次 `rclone config` 更新即可。
+跟网页表单写的是同一份 `rclone.conf`，两种方式随便用，互不干扰。
 
 ### 建一个网盘任务
 
@@ -269,7 +279,8 @@ docker exec -it syncark rclone config
 | 现象 | 原因与处理 |
 | --- | --- |
 | 设置页显示「镜像里没装 rclone」 | 用的是旧镜像，拉 `latest` 或 `1.3.0` 之后重启容器 |
-| 远端列表是空的 | 配置没落在 `/config/rclone/rclone.conf`，或者容器里还没跑过 `rclone config` |
+| 远端列表是空的 | 配置没落在 `/config/rclone/rclone.conf`；网页加完点一下「刷新」 |
+| 加的时候报 `required` 相关 | 表单里带 `*` 的必填项没填，补上再存 |
 | 报 `directory not found` | 网盘侧那层目录不存在。拉到本机时会自动建目录，但网盘侧的目录得先有（或先传一次） |
 | 报 `401` / `invalid token` | 授权过期，重跑 `rclone config` → `r`（reconnect） |
 | 速度只有几百 K | 服务商限速，或者开了 `--bwlimit`。先看任务里限速框是不是填了 |

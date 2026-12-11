@@ -13,7 +13,8 @@ rsync 只会跟「另一台机器的目录」说话，网盘不认。所以网�
 几个约定：
 - 配置默认读 /config/rclone/rclone.conf（可用 RCLONE_CONFIG 覆盖），和 rclone 自己一致
 - 远端名字一律带冒号（`gdrive:`），这是 rclone 的语法，不给用户改
-- 只读状态、不建远端、不改 token：配置由用户自己用 rclone config 做，或用网页里的授权链接
+- 既支持命令行 rclone config，也支持网页上建/改/删远端（走 config create/update/delete）
+- 需要浏览器授权的那种网盘，网页上填 token；不想碰命令行也行，用「粘贴 token」那一档
 - 传输只走 copy / sync 两个动作，不碰 mount（容器里挂 FUSE 要额外权限，不值得）
 """
 import json
@@ -232,6 +233,104 @@ def _eta(v):
     if v >= 60:
         return f"{v // 60}m{v % 60:02d}s"
     return f"{v}s"
+
+
+def providers():
+    """rclone 认识的整份后端清单（名称、说明、每一项要填什么），给网页画表单用。
+
+    只留界面上真正要画的信息：把 Dump 掉的无聊字段剔掉，Help 只取第一段。
+    """
+    data = json.loads(_run(["config", "providers"], timeout=60))
+    out = []
+    for p in data:
+        opts = []
+        for o in p.get("Options") or []:
+            if o.get("Hide"):
+                continue
+            opts.append({
+                "name": o.get("Name", ""),
+                "help": (o.get("Help") or "").split("\n\n")[0],
+                "type": o.get("Type", "string"),
+                "default": o.get("DefaultStr") or "",
+                "required": bool(o.get("Required")),
+                "advanced": bool(o.get("Advanced")),
+                "password": bool(o.get("IsPassword")) or bool(o.get("Sensitive")),
+                "exclusive": bool(o.get("Exclusive")),
+                "examples": [{"v": e.get("Value"), "h": e.get("Help")}
+                             for e in (o.get("Examples") or [])][:20],
+            })
+        out.append({"name": p.get("Name", ""), "desc": p.get("Description", ""), "options": opts})
+    return out
+
+
+def dump():
+    """现有远端及其参数（原样，含 token，别直接甩给界面）。"""
+    try:
+        return json.loads(_run(["config", "dump"]))
+    except Exception:
+        return {}
+
+
+SECRET_KEYS = {"token", "pass", "password", "client_secret", "secret", "key", "api_key",
+               "service_account_credentials", "sas_url", "bearer_token"}
+
+
+def remotes_detail():
+    """界面用的远端清单：名字、类型、能公开看的几个参数，敏感值一律遮掉。"""
+    d = dump()
+    out = []
+    for name, cfg in d.items():
+        safe = {}
+        for k, v in cfg.items():
+            if k in ("type",):
+                continue
+            if k.lower() in SECRET_KEYS or "secret" in k.lower() or "token" in k.lower():
+                safe[k] = "***"
+            elif isinstance(v, str) and len(v) > 120:
+                safe[k] = v[:60] + "…"
+            else:
+                safe[k] = v
+        out.append({"name": name, "type": cfg.get("type", ""), "options": safe})
+    return out
+
+
+def _valid_name(name):
+    name = (name or "").strip()
+    if not name or ":" in name or "/" in name or name.startswith("-"):
+        raise ValueError("网盘名字不能为空，也不能带冒号或斜杠")
+    return name
+
+
+def create_remote(name, rtype, options=None):
+    """网页上建一个远端。options 是 {键: 值}，密码类由 rclone 自己 obscure。"""
+    name = _valid_name(name)
+    if not rtype:
+        raise ValueError("要先选网盘类型")
+    args = ["config", "create", name, rtype, "--non-interactive", "--obscure"]
+    for k, v in (options or {}).items():
+        if v is None or v == "":
+            continue
+        args += [k, "true" if v is True else "false" if v is False else str(v)]
+    _run(args, timeout=120)
+    return name
+
+
+def update_remote(name, options=None):
+    name = _valid_name(name)
+    args = ["config", "update", name, "--non-interactive", "--obscure"]
+    for k, v in (options or {}).items():
+        if v is None or v == "":
+            continue
+        args += [k, "true" if v is True else "false" if v is False else str(v)]
+    _run(args, timeout=120)
+    return name
+
+
+def delete_remote(name):
+    name = _valid_name(name)
+    _run(["config", "delete", name], timeout=60)
+    # 删完把多余的节和注释留在文件里也没事，rclone 自己会理
+    return name
 
 
 def auth_url(remote_type="drive"):

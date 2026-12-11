@@ -33,7 +33,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 
 # 功能模块：界面显隐 + 后端是否加载，都由它们决定
 # base 永远开着（同舟最小可用的形态就是"本机目录搬运"）
@@ -220,6 +220,9 @@ def module_stats():
 
         "mobile": {"tasks": kinds.get("phone", 0)},
     }
+
+
+_PROVIDERS_CACHE = None
 
 
 def _cloud_status():
@@ -2496,6 +2499,48 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             return self.send_json({"ok": False, "error": str(e), "items": []})
 
+    def h_cloud_providers(self):
+        global _PROVIDERS_CACHE
+        if _PROVIDERS_CACHE is None:
+            try:
+                _PROVIDERS_CACHE = cloud_mod.providers()
+            except Exception as e:
+                return self.send_json({"ok": False, "error": str(e), "items": []})
+        return self.send_json({"ok": True, "items": _PROVIDERS_CACHE})
+
+    def h_cloud_remotes(self):
+        try:
+            return self.send_json({"ok": True, "items": cloud_mod.remotes_detail()})
+        except Exception as e:
+            return self.send_json({"ok": False, "error": str(e), "items": []})
+
+    def h_cloud_remote_save(self, d):
+        name = (d.get("name") or "").strip()
+        rtype = (d.get("type") or "").strip()
+        opts = d.get("options") or {}
+        if not isinstance(opts, dict):
+            opts = {}
+        try:
+            if d.get("update"):
+                cloud_mod.update_remote(name, opts)
+            else:
+                if not rtype:
+                    return self.send_json({"ok": False, "error": "先选一个网盘类型"})
+                cloud_mod.create_remote(name, rtype, opts)
+            log_line("system", f"[网盘] 存了远端 {name}（{rtype or '更新'}），参数按敏感处理不落日志")
+            return self.send_json({"ok": True, "name": name, "remotes": cloud_mod.list_remotes()})
+        except Exception as e:
+            return self.send_json({"ok": False, "error": str(e)})
+
+    def h_cloud_remote_del(self, d):
+        name = (d.get("name") or "").strip()
+        try:
+            cloud_mod.delete_remote(name)
+            log_line("system", f"[网盘] 删了远端 {name}，配置文件里对应的节已移除")
+            return self.send_json({"ok": True, "remotes": cloud_mod.list_remotes()})
+        except Exception as e:
+            return self.send_json({"ok": False, "error": str(e)})
+
     def h_cloud_about(self, d):
         try:
             remote = (d.get("remote") or "").strip()
@@ -2597,6 +2642,12 @@ class Handler(BaseHTTPRequestHandler):
 
         if p == "/api/cloud/about":
             return self.h_cloud_about(d)
+
+        if p == "/api/cloud/providers":
+            return self.h_cloud_providers()
+
+        if p == "/api/cloud/remotes":
+            return self.h_cloud_remotes()
 
         if p == "/api/state":
             return self.send_json(snapshot())
@@ -2702,7 +2753,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         _p = self.path.split("?")[0]
-        if _p in ("/api/cloud/status", "/api/cloud/ls", "/api/cloud/about"):
+        if _p in ("/api/cloud/status", "/api/cloud/ls", "/api/cloud/about", "/api/cloud/providers",
+                  "/api/cloud/remotes", "/api/cloud/remote/save", "/api/cloud/remote/del"):
             if self.guard(_p):
                 return
             try:
@@ -2717,6 +2769,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.h_cloud_status()
             if _p == "/api/cloud/ls":
                 return self.h_cloud_ls(dd)
+            if _p == "/api/cloud/providers":
+                return self.h_cloud_providers()
+            if _p == "/api/cloud/remotes":
+                return self.h_cloud_remotes()
+            if _p == "/api/cloud/remote/save":
+                return self.h_cloud_remote_save(dd)
+            if _p == "/api/cloud/remote/del":
+                return self.h_cloud_remote_del(dd)
             return self.h_cloud_about(dd)
         p = self.path.split("?")[0]
         d = self.body()
