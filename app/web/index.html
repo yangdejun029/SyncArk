@@ -518,6 +518,7 @@
       <h3>功能模块 <span class="saved" id="svModules"></span></h3>
       <div class="hint" style="margin:-6px 0 12px">关掉的模块不会出现在左侧导航和概览里，后端也不再加载它那部分逻辑；已经建好的任务不会丢，重新打开就回来了。改完立刻生效，不用点保存。</div>
       <div id="modList"></div>
+      <div id="agentBox" style="margin-top:4px"></div>
       <div class="row" style="margin-top:12px;gap:8px">
         <button class="btn" onclick="openOnboard(true)">重新运行引导</button>
       </div>
@@ -659,7 +660,14 @@
       </select>
     </label>
     <div class="hint" id="dirHint" style="margin:-6px 0 12px"></div>
-    <label class="field"><span>目标设备</span><select id="fPeer" onchange="onPeerChange()"></select></label>
+    <div id="fVolWrap" style="display:none">
+      <label class="field"><span>哪块盘（插上就自动同步这块）</span>
+        <select id="fVolume" onchange="validateTask()"></select></label>
+      <label class="field"><span>盘里从哪个目录开始收（留空表示整块盘）</span>
+        <input id="fSub" placeholder="DCIM 或 Photos/2026" oninput="validateTask()"></label>
+      <div class="hint" style="margin:-6px 0 12px">这块盘插到本机后，同舟会自动从盘上这个目录搬到下面填的目标目录。</div>
+    </div>
+    <label class="field" id="fPeerWrap"><span>目标设备</span><select id="fPeer" onchange="onPeerChange()"></select></label>
     <label class="field"><span id="fDstLabel">目标目录（对端机器上，留空则与源目录相同）</span>
       <div class="row" style="gap:8px"><input id="fDst" placeholder="/data/photos" style="flex:1" oninput="updateTwinBtn()">
         <button class="btn browseBtn" onclick="openPicker('fDst')" style="white-space:nowrap">浏览</button>
@@ -951,8 +959,8 @@ function esc(s){ return String(s??'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&
 /* 六个入口：点哪块就去办哪件事。模块没开的收进折叠条，不占地方 */
 const SRC_TILES = [
   {key:'peer', icon:'🖧', name:'另一台电脑 / NAS', desc:'两台同舟互相推拉，走 SSH', mod:'peer', ready:true},
-  {key:'removable', icon:'🖴', name:'U 盘、移动硬盘', desc:'插上就自动同步进来或拷出去', mod:'removable', ready:false, soon:'1.2.0'},
-  {key:'sdcard', icon:'📷', name:'SD 卡、相机卡', desc:'插卡就把素材收进库', mod:'removable', ready:false, soon:'1.2.0'},
+  {key:'removable', icon:'🖴', name:'U 盘、移动硬盘', desc:'插上就自动同步进来或拷出去', mod:'removable', ready:true},
+  {key:'sdcard', icon:'📷', name:'SD 卡、相机卡', desc:'插卡就把素材收进库', mod:'removable', ready:true},
   {key:'cloud', icon:'☁️', name:'网盘', desc:'阿里云盘、百度网盘、OneDrive', mod:'cloud', ready:false, soon:'1.3.0'},
   {key:'mobile', icon:'📱', name:'手机、平板', desc:'扫码连上，照片自动进库', mod:'mobile', ready:false, soon:'1.4.0'},
   {key:'local', icon:'📁', name:'本机目录', desc:'同一台机器里搬，先跑通试试', mod:'base', ready:true},
@@ -971,8 +979,10 @@ function tileStatus(t){
   }
   if (t.key === 'removable'){
     const n = st.volumes;
-    if (n > 0) return {cls:'ok', text:`认出 ${n} 个外接卷 · 自动同步等 1.2.0`};
-    return {cls:'', text:'即将支持 · 排在 1.2.0'};
+    const agOn = !!(S.agent && S.agent.online);
+    if (n > 0) return {cls:'ok', text:`认出 ${n} 个外接卷 · ${st.tasks?`${st.tasks} 个任务`:'点开建任务'}`};
+    if (!agOn) return {cls:'', text:'要装主机代理才认盘 → 去设置'};
+    return {cls:'', text:'现在没插盘 · 插上就认出来'};
   }
   if (t.key === 'local'){
     return st.tasks ? {cls:'ok', text:`${st.tasks} 个本机任务`} : {cls:'', text:'还没建任务 → 建一个'};
@@ -1015,6 +1025,10 @@ function tileClick(key){
   if (!t.ready) return toast(`「${t.name}」安排在 ${t.soon}，还没上线`);
   if (key === 'peer') return showTab('pair');
   if (key === 'local') return openTask();
+  if (key === 'removable' || key === 'sdcard'){
+    if (!(S.agent && S.agent.online)) return toast('先在设置里把「主机代理」跑起来，它才能把插拔告诉我');
+    return openTask(null, 'removable');
+  }
 }
 
 /* 左侧导航按模块显隐：对端模块关了，「设备配对」就没必要占一行 */
@@ -1034,7 +1048,8 @@ function moduleStatusText(k){
   if (k === 'peer') return {cls: st.peers?'ok':'', text: st.peers ? `已配对 ${st.peers} 台设备${st.online?` · ${st.online} 台在线`:''}${st.tasks?` · ${st.tasks} 个任务`:''}` : '已开启，还没配对任何设备'};
   if (k === 'removable'){
     const n = st.volumes;
-    if (n > 0) return {cls:'ok', text:`现在就认出了 ${n} 个外接卷 · 插上就跑要等 1.2.0 的主机程序`};
+    const agOn = !!(S.agent && S.agent.online);
+    if (n > 0) return {cls:'ok', text:`认到 ${n} 个外接卷 · ${agOn?'插上就跑已生效':'主机代理没跑，只能手动点'}${st.tasks?` · ${st.tasks} 个卷任务`:''}`};
     if (n === 0) return {cls:'', text:'已开启 · 现在没插外接盘，插一块它就能认出来'};
     return {cls:'', text:'已开启，但这台机器上看不到块设备（容器里需要挂 /dev 或用主机代理）'};
   }
@@ -1064,6 +1079,73 @@ function renderModules(){
       </label>
     </div>`;
   }).join('');
+  renderAgent();
+}
+
+/* 主机代理：状态、token、认到的卷。卷那一行右边直接可以建任务 */
+function renderAgent(){
+  const box = $('agentBox');
+  if (!box) return;
+  if (!module_on_removable()){ box.innerHTML = ''; return; }
+  const ag = S.agent || {};
+  const vols = S.agent_volumes || [];
+  const online = !!ag.online;
+  const seen = ag.last_seen ? Math.max(0, Math.round(Date.now()/1000 - ag.last_seen)) : 0;
+  const stLine = online
+    ? `<span style="color:var(--green);font-weight:650">● 代理在线</span> · ${esc(ag.host||'?')} · 最近 ${seen}s 前上报`
+    : `<span style="color:var(--amber);font-weight:650">● 代理没在跑</span> · 插拔事件现在传不进来，下面手动也能建任务`;
+  const volHtml = vols.length ? vols.map(v=>`
+    <div class="item" style="margin:8px 0 0">
+      <div class="t">🖴 ${esc(v.label || v.name || '未命名卷')}
+        <span class="pill gray">${esc(v.fstype || '?')}</span>
+        <span class="hint" style="margin:0">可用 ${humanSize(v.free)} / ${humanSize(v.total)}</span>
+        <button class="btn primary" style="margin-left:auto" onclick="openTask(null,'removable')">建同步任务</button>
+      </div>
+      <div class="s">${esc(v.mountpoint)}${v.writable ? '' : ' · 只读'}${v.exists === false ? ' · 挂载点容器里看不到（需要 bind mount）' : ''}</div>
+    </div>`).join('') : `<div class="empty" style="padding:10px 0">现在没插盘。插上一块，代理会在几秒内认出来。</div>`;
+
+  box.innerHTML = `
+    <details style="margin:8px 0 0" ${online ? '' : 'open'}>
+      <summary style="cursor:pointer;font-size:13px;font-weight:650">主机代理 ${online?'（在线）':'（没跑）'} · Token</summary>
+      <div class="hint" style="margin:8px 0 6px">${stLine}</div>
+      <div class="mono" style="font-size:11.5px" id="agentTok">${esc(S.agent_token || '点下面的按钮取一次')}</div>
+      <div class="row" style="margin-top:8px;gap:8px">
+        <button class="btn" onclick="loadAgentToken()">显示 Token</button>
+        <button class="btn" onclick="copyText($('agentTok').textContent)">复制</button>
+        <button class="btn danger" onclick="regenAgentToken()">重新生成</button>
+      </div>
+      <div class="hint">在宿主机上跑这一行就行（脚本在仓库的 <code>agent/</code> 目录）：</div>
+      <div class="mono" style="font-size:11.5px">SYNCARK_URL=http://${esc(S.ip)}:${S.web_port} SYNCARK_TOKEN=&lt;上面的 token&gt; ./syncark-agent.py</div>
+      <div class="hint">容器要能看到盘的挂载路径（compose 里把 /media 或 /mnt bind 进去），否则代理报得上来、容器搬不动。</div>
+    </details>
+    <div style="margin-top:14px;font-size:13px;font-weight:650">认到的卷</div>
+    ${volHtml}`;
+}
+
+function module_on_removable(){
+  return !!(S.modules && S.modules.removable);
+}
+
+function humanSize(n){
+  n = Number(n) || 0;
+  if (n <= 0) return '—';
+  const u = ['B','KB','MB','GB','TB'];
+  let i = 0;
+  while (n >= 1024 && i < u.length-1){ n /= 1024; i++; }
+  return (i ? n.toFixed(1) : Math.round(n)) + u[i];
+}
+
+async function loadAgentToken(){
+  const r = await api('/api/agent/token', {});
+  if (r && r.token){ S.agent_token = r.token; renderAgent(); }
+}
+
+async function regenAgentToken(){
+  if (!await askConfirm({title:'重新生成代理 Token', ok:'重新生成',
+      text:'生成后旧的 token 立刻失效，正在跑的代理会报不上来，需要把新 token 填进它的配置再重启。'})) return;
+  const r = await api('/api/agent/token', {regenerate:true});
+  if (r && r.token){ S.agent_token = r.token; renderAgent(); }
+  toast('已生成新的 token，记得更新代理那边');
 }
 
 async function saveModule(key, on){
@@ -1404,7 +1486,7 @@ async function refresh(){
           <button class="btn" onclick="openTask('${t.id}')">编辑</button>
           <button class="btn danger" onclick="delTask('${t.id}')">删除</button>
         </span></div>
-      <div class="tsum">${t.trigger==='manual' ? '仅手动' : '每 '+t.interval+'s'} · 上次 ${fmtTime(t.last_run)} · ${t.last_files||0} 个文件 / ${t.last_size||'0'} · 下次 ${nextRunText(t, st)}</div>
+      <div class="tsum">${t.trigger==='manual' ? '仅手动' : (t.trigger==='attach' ? '等这块盘插上就跑' : '每 '+t.interval+'s')} · 上次 ${fmtTime(t.last_run)} · ${t.last_files||0} 个文件 / ${t.last_size||'0'} · ${t.trigger==='attach' ? (volPresent(t) ? '盘在位，插着就等下一轮' : '盘现在不在位') : '下次 '+nextRunText(t, st)}</div>
       ${progress}
       <div class="tbody ${open ? '' : 'hide'}">
         ${routeHtml(t, peer)}
@@ -1552,8 +1634,11 @@ async function clearHistory(){
 }
 
 /* ---------- 任务 ---------- */
-function openTask(id){
+let volMode = false; window.volMode = false;   // 这次弹窗是不是在给"可移动介质"建任务
+
+function openTask(id, fromVolume){
   editing = id || null;
+  volMode = (fromVolume === 'removable'); window.volMode = volMode;
   const tl = S.tasks || [], peers = S.peers || [];
   $('mTitle').textContent = id ? '编辑任务' : '新建同步任务';
   $('fPeer').innerHTML = `<option value="${LOCAL_PEER}">本机 · 同一台机器内的另一个目录</option>` +
@@ -1578,7 +1663,32 @@ function openTask(id){
   $('fProgress').value = t ? (t.progress || '') : '';
   $('fDel').checked = !!(t&&t.delete);
   $('fOn').checked = t ? !!t.enabled : true;
-  $('fTrigger').value = t ? (t.trigger || 'interval') : 'interval';
+  if (!$('fTrigger').querySelector('option[value="attach"]'))
+    $('fTrigger').insertAdjacentHTML('beforeend', '<option value="attach">插上就跑（这块盘一接上立刻同步）</option>');
+  $('fTrigger').value = t ? (t.trigger || 'interval') : (volMode ? 'attach' : 'interval');
+  onTriggerChange();
+  volMode = volMode || (!!t && t.src_kind === 'removable'); window.volMode = volMode;
+  $('fVolWrap').style.display = volMode ? '' : 'none';
+  $('fPeerWrap').style.display = volMode ? 'none' : '';
+  if (volMode){
+    const vols = S.agent_volumes || [];
+    const cur = t ? t.volume_key : '';
+    $('fVolume').innerHTML = vols.length
+      ? vols.map(v=>`<option value="${esc(v.key)}">${esc(v.label||v.name||'未命名')} · ${esc(v.mountpoint)}</option>`).join('')
+      : '<option value="">（现在没插盘，插上再说）</option>';
+    if (cur && ![...$('fVolume').options].some(o=>o.value===cur))
+      $('fVolume').insertAdjacentHTML('afterbegin', `<option value="${esc(cur)}">${esc(cur)}（不在位）</option>`);
+    if (cur) $('fVolume').value = cur;
+    $('fSub').value = t ? (t.src_sub || '') : '';
+    $('fDir').closest('label').style.display = 'none';
+    $('fSrcLabel').textContent = '源：见上方「哪块盘」';
+    $('fSrc').closest('label').style.display = 'none';
+    $('fDstLabel').textContent = '搬到本机哪个目录（容器内路径）';
+    $('fDst').value = t ? t.dst : '/data/相机卡';
+    if ($('dstHint')){ $('dstHint').style.display=''; $('dstHint').textContent = '这块盘插到本机后自动搬到这个目录；目标目录不存在会先建好。'; }
+  } else {
+    $('fSrc').closest('label').style.display = '';
+  }
   if (t) $('fPeer').value = (t.src_kind === 'local' || !t.peer_id) ? LOCAL_PEER : t.peer_id;
   else if (!peers.length) $('fPeer').value = LOCAL_PEER;   // 还没配设备时，默认从本机内部试起
   onDirChange();
@@ -1630,6 +1740,14 @@ function routeHtml(t, peer){
 
 function taskKind(t){
   return t.src_kind || (t.peer_id ? 'ssh' : 'local');
+}
+
+/* 这块盘现在插着吗（按 volume_key / 标签对一下代理报上来的卷） */
+function volPresent(t){
+  const k = t.volume_key || '';
+  return (S.agent_volumes || []).some(v =>
+    (v.key && v.key === k) || (v.uuid && 'uuid:'+v.uuid === k) ||
+    (v.label && v.label === k) || v.mountpoint === k);
 }
 
 function nextRunText(t, st){
@@ -2146,7 +2264,9 @@ function onPeerChange(){
   if (loc){
     $('fSrcLabel').textContent = '源目录（本机，容器内路径）';
     $('fDstLabel').textContent = '目标目录（本机，容器内路径）';
-    $('dstHint').textContent = '本机内部搬运，不过网络：把一个目录里的东西整到另一个目录。目标目录不存在会自动建。';
+    $('dstHint').textContent = window.volMode
+      ? '这块盘插到本机后自动搬到这个目录；目标目录不存在会先建好。'
+      : '本机内部搬运，不过网络：把一个目录里的东西整到另一个目录。目标目录不存在会自动建。';
     $('fDst').placeholder = '/data/backup/photos';
     const del = $('fDel');
     del.disabled = false;
@@ -2159,8 +2279,8 @@ function onPeerChange(){
 }
 
 function onTriggerChange(){
-  const manual = $('fTrigger').value === 'manual';
-  if ($('fIntWrap')) $('fIntWrap').style.display = manual ? 'none' : '';
+  const v = $('fTrigger').value;
+  if ($('fIntWrap')) $('fIntWrap').style.display = (v === 'manual' || v === 'attach') ? 'none' : '';
   validateTask();
 }
 
@@ -2199,6 +2319,16 @@ function validateTask(){
     const dup = (S.tasks||[]).find(t => t.name === name && t.id !== editing);
     if (dup){ errs.push('已经有一个叫「' + name + '」的任务了'); bad.add('fName'); }
   }
+  if (volMode){
+    if (!$('fVolume').value){ errs.push('还没选盘：先在设置里开「可移动介质」并让主机代理跑起来'); bad.add('fVolume'); }
+    if (!dst){ errs.push('要填搬到本机哪个目录'); bad.add('fDst'); }
+    ['fName','fDst','fVolume'].forEach(id=>{ const el=$(id); if (el) el.classList.toggle('bad', bad.has(id)); });
+    const box0 = $('fErr');
+    box0.classList.toggle('on', errs.length > 0);
+    box0.innerHTML = errs.length ? ('⚠ ' + errs.join('<br>⚠ ')) : '';
+    if ($('fSave')) $('fSave').disabled = errs.length > 0;
+    return errs.length === 0;
+  }
   if (!src){ errs.push('源目录要填'); bad.add('fSrc'); }
   else if (!src.startsWith('/')){ errs.push('源目录要写容器内的绝对路径，以 / 开头，例如 /data/photos'); bad.add('fSrc'); }
   if (dst && !dst.startsWith('/')){ errs.push('目标目录也要以 / 开头'); bad.add('fDst'); }
@@ -2224,11 +2354,14 @@ function validateTask(){
 async function saveTask(){
   if (!validateTask()) return toast('还有几项要改一下', 'err');
   const task = {
-    id: editing, name: $('fName').value.trim(), src: $('fSrc').value.trim(),
+    id: editing, name: $('fName').value.trim(),
+    src: volMode ? '/' : $('fSrc').value.trim(),
     dst: $('fDst').value.trim(),
-    peer_id: isLocalTarget() ? '' : $('fPeer').value,
-    src_kind: isLocalTarget() ? 'local' : 'ssh',
+    peer_id: (volMode || isLocalTarget()) ? '' : $('fPeer').value,
+    src_kind: volMode ? 'removable' : (isLocalTarget() ? 'local' : 'ssh'),
     trigger: $('fTrigger').value,
+    volume_key: volMode ? $('fVolume').value : '',
+    src_sub: volMode ? $('fSub').value.trim() : '',
     interval: parseInt($('fInt').value||'300',10), excludes: $('fExc').value,
     bwlimit: $('fBw').value.trim(), delete: $('fDel').checked, enabled: $('fOn').checked,
     direction: $('fDir').value,

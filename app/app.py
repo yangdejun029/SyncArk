@@ -29,7 +29,7 @@ try:
 except Exception:      # 卷检测只是可选能力，导不进来不能拖垮主程序
     _list_volumes = None
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 # 功能模块：界面显隐 + 后端是否加载，都由它们决定
 # base 永远开着（同舟最小可用的形态就是"本机目录搬运"）
@@ -60,7 +60,7 @@ PURPOSES = {
 SRC_KINDS = {
     "local":     {"label": "本机", "icon": "📁", "ready": True},
     "ssh":       {"label": "对端", "icon": "🖧", "ready": True},
-    "removable": {"label": "移动盘", "icon": "🖴", "ready": False},
+    "removable": {"label": "移动盘", "icon": "🖴", "ready": True},
     "cloud":     {"label": "网盘", "icon": "☁️", "ready": False},
     "phone":     {"label": "手机", "icon": "📱", "ready": False},
 }
@@ -91,6 +91,8 @@ running_procs = {}    # task_id -> Popen，用于取消本轮
 cancel_requested = set()
 retry_state = {}      # task_id -> {"tries": n, "at": ts}  失败后的自动重试
 _speed_track = {}     # task_id -> (已传字节, 时间)，用来自己算速度
+agent_volumes = []    # 主机代理上报的当前卷快照
+agent_seen = {"host": "", "platform": "", "last_seen": 0}
 start_lock = threading.Lock()
 pending_start = set()
 
@@ -117,6 +119,9 @@ def default_config():
         # 功能模块（1.1.0）：界面只显示打开的那几个，后端也只加载它们的逻辑
         "modules": {"base": True, "peer": True, "removable": False, "cloud": False, "mobile": False},
         "onboarded": False,
+        # 主机代理（1.2.0）：跑在宿主机上，负责发现插拔并报给容器，容器负责搬文件
+        "agent": {"enabled": True, "token": secrets.token_hex(16),
+                  "host": "", "platform": "", "last_seen": 0},
         "ui_browse": True,
         "progress_enabled": True,
         "ui_diag": True,
@@ -177,10 +182,16 @@ def module_on(key):
     return bool((cfg.get("modules") or {}).get(key))
 
 
+def agent_online():
+    return bool(agent_seen.get("last_seen")) and (time.time() - agent_seen["last_seen"] < 45)
+
+
 def _volume_count():
-    """只有模块开着才去扫盘，关着就报 -1（前端显示"—"）。"""
+    """模块关着报 -1（前端显示"—"）；代理在跑就用它的数，否则本地扫一遍。"""
     if not module_on("removable"):
         return -1
+    if agent_online():
+        return len(agent_volumes)
     if _list_volumes is None:
         return -1
     try:
@@ -222,7 +233,8 @@ def new_id(prefix):
 ALLOW_PUBLIC_CONSOLE = os.environ.get("ALLOW_PUBLIC_CONSOLE") == "1"
 
 # 这几条是机器对机器要用的（配对、版本探测、公钥刷新），即使控制台限制成内网也要能通
-PUBLIC_OK_PATHS = {"/api/info", "/api/login_info", "/api/pair_request", "/api/keys/apply"}
+PUBLIC_OK_PATHS = {"/api/info", "/api/login_info", "/api/pair_request", "/api/keys/apply",
+                   "/api/agent/ping", "/api/agent/report"}
 
 _LOCAL_NETS = [ipaddress.ip_network(n) for n in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
@@ -1372,15 +1384,33 @@ def forget_host(peer_id):
         return {"ok": False, "error": str(e)}
 
 
+def volume_mount(key):
+    """按卷标识找它当前挂在哪。代理没上报或卷已拔出就返回空串。"""
+    if not key:
+        return ""
+    for v in agent_volumes:
+        if key in (v.get("key"), v.get("label"), v.get("uuid"), v.get("mountpoint")):
+            return v.get("mountpoint") or ""
+    return ""
+
+
 def run_task(task_id, manual=False):
     with cfg_lock:
         task = next((t for t in cfg["tasks"] if t["id"] == task_id), None)
         peer = next((p for p in cfg["peers"] if p["id"] == task["peer_id"]), None) if task else None
+        task_cfg = task          # 写结果要落到配置里这一份
+        task = dict(task) if task else task   # 读的时候用副本：可移动介质的源路径每轮重算，别写回配置
     local = bool(task) and (task.get("src_kind") == "local" or not task.get("peer_id"))
     if not task or (not peer and not local):
         return {"ok": False, "error": "任务或目标节点不存在"}
     if local:
         peer = None
+    if task.get("src_kind") == "removable":
+        mp = volume_mount(task.get("volume_key"))
+        if not mp:
+            return {"ok": False, "error": "这块盘现在不在位，等它插回来再跑"}
+        sub = (task.get("src_sub") or "").strip("/")
+        task["src"] = os.path.join(mp, sub) if sub else mp
     link_desc = (f"{task['src']} ↔ 本机:{task.get('dst') or ''}" if peer is None
                  else f"{task['src']} ↔ {peer['name']}:{task.get('dst') or task['src']}")
     if running.get(task_id):
@@ -1423,6 +1453,15 @@ def run_task(task_id, manual=False):
         direction = task.get("direction", "push")
         if not Path(task["src"]).is_dir():
             raise RuntimeError(f"本机目录不存在：{task['src']}")
+        # 本机搬运时目标目录顺手建出来：rsync 只会建最后一级，父目录没有就报 mkdir failed
+        if peer is None:
+            _dst = (task.get("dst") or "").rstrip("/")
+            if _dst and not Path(_dst).exists():
+                try:
+                    os.makedirs(_dst, exist_ok=True)
+                    log_line(task_id, f"目标目录不存在，已自动建好：{_dst}")
+                except Exception as e:
+                    raise RuntimeError(f"目标目录建不出来：{_dst}（{e}）")
         cmds = build_commands(task, peer)
         if not cmds:
             raise RuntimeError(f"方向配置不合法：{direction}")
@@ -1477,9 +1516,9 @@ def run_task(task_id, manual=False):
                 cancel_requested.discard(task_id)
                 log_line(task_id, "本轮已被手动停止")
                 with cfg_lock:
-                    task["last_run"] = time.time()
-                    task["last_result"] = "cancelled"
-                    task["last_error"] = "已手动停止这一轮"
+                    task_cfg["last_run"] = time.time()
+                    task_cfg["last_result"] = "cancelled"
+                    task_cfg["last_error"] = "已手动停止这一轮"
                     save_config()
                 status.update({"state": "cancelled", "finished": time.time(),
                                "pct": status.get("pct", 0), "phase": "", "speed": "", "eta": ""})
@@ -1549,12 +1588,12 @@ def run_task(task_id, manual=False):
         else:
             portable_wait = False
         with cfg_lock:
-            task["last_run"] = time.time()
-            task["last_result"] = ("waiting" if portable_wait else ("ok" if ok else "error"))
-            task["last_files"] = total_files
-            task["last_size"] = total_size
-            task["last_code"] = last_code
-            task["last_error"] = "" if ok else (err or "同步失败")
+            task_cfg["last_run"] = time.time()
+            task_cfg["last_result"] = ("waiting" if portable_wait else ("ok" if ok else "error"))
+            task_cfg["last_files"] = total_files
+            task_cfg["last_size"] = total_size
+            task_cfg["last_code"] = last_code
+            task_cfg["last_error"] = "" if ok else (err or "同步失败")
             save_config()
         status.update({"state": "waiting" if portable_wait else ("ok" if ok else "error"),
                        "finished": time.time(),
@@ -1584,13 +1623,13 @@ def run_task(task_id, manual=False):
             threshold = 3
         if ok:
             streak = 0
-            if task.get("fail_streak"):
+            if task_cfg.get("fail_streak"):
                 with cfg_lock:
-                    task["fail_streak"] = 0
+                    task_cfg["fail_streak"] = 0
         else:
-            streak = int(task.get("fail_streak") or 0) + 1
+            streak = int(task_cfg.get("fail_streak") or 0) + 1
             with cfg_lock:
-                task["fail_streak"] = streak
+                task_cfg["fail_streak"] = streak
             save_config()
         fail_notify = (not ok) and (streak % threshold == 0)
         if not ok and not fail_notify:
@@ -1603,8 +1642,8 @@ def run_task(task_id, manual=False):
             body = (f"{head}\n设备：{cfg['node_name']}\n任务：{task.get('name')}\n"
                     f"路径：{link_desc}\n"
                     f"结果：{total_files} 个文件 / {total_size}\n时间：{time.strftime('%Y-%m-%d %H:%M')}")
-            if not ok and task.get("last_error"):
-                body += f"\n错误：{task['last_error']}"
+            if not ok and task_cfg.get("last_error"):
+                body += f"\n错误：{task_cfg['last_error']}"
             send_notify(body)
 
         if ok:
@@ -2165,6 +2204,10 @@ def snapshot():
         "src_kinds": SRC_KINDS,
         "triggers": TRIGGERS,
         "onboarded": bool(cfg.get("onboarded")),
+        "agent": {"online": agent_online(), "enabled": bool((cfg.get("agent") or {}).get("enabled", True)),
+                  "host": agent_seen.get("host", ""), "platform": agent_seen.get("platform", ""),
+                  "last_seen": agent_seen.get("last_seen", 0)},
+        "agent_volumes": agent_volumes,
     }
 
 
@@ -2246,6 +2289,8 @@ class Handler(BaseHTTPRequestHandler):
             return False
         if p in ("/", "/index.html", "/api/login", "/api/login_info"):
             return False
+        if p.startswith("/api/agent/"):
+            return False      # 主机代理是机器对机器，走自己的 token，见 agent_ok()
         self.send_json({"ok": False, "error": "请先登录", "auth_required": True,
                         "node_name": cfg["node_name"]}, 401)
         return True
@@ -2253,6 +2298,48 @@ class Handler(BaseHTTPRequestHandler):
     def set_cookie(self, tok, days=AUTH_DAYS):
         self.send_header("Set-Cookie",
                          f"{AUTH_COOKIE}={tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age={int(days*86400)}")
+
+    def handle_agent_report(self, d):
+        """代理报一次快照：更新卷列表、记日志、按需触发"插上就跑"的任务。"""
+        global agent_volumes
+        vols = [v for v in (d.get("volumes") or []) if isinstance(v, dict)]
+        events = [e for e in (d.get("events") or []) if isinstance(e, dict)]
+        agent_seen.update({"host": str(d.get("host") or "")[:80],
+                           "platform": str(d.get("platform") or "")[:40],
+                           "last_seen": time.time()})
+        ag = cfg.setdefault("agent", {})
+        ag["host"] = agent_seen["host"]
+        ag["platform"] = agent_seen["platform"]
+        ag["last_seen"] = agent_seen["last_seen"]
+        agent_volumes = vols
+        triggered = []
+        for ev in events:
+            v = ev.get("volume") or {}
+            label = v.get("label") or v.get("name") or "未命名卷"
+            mp = v.get("mountpoint") or ""
+            if ev.get("event") == "add":
+                log_line("system", f"检测到接入：{label} → {mp}")
+                for t in list(cfg.get("tasks", [])):
+                    if t.get("src_kind") != "removable" or not t.get("enabled") or t.get("paused"):
+                        continue
+                    if t.get("volume_key") not in (v.get("key"), v.get("label"), v.get("uuid"), mp):
+                        continue
+                    if start_task_async(t["id"], manual=False):
+                        triggered.append(t["id"])
+                        log_line(t["id"], f"{label} 插上了，按规则立刻开跑")
+            elif ev.get("event") == "remove":
+                log_line("system", f"设备已移除：{label}（原挂载点 {mp}）")
+        try:
+            save_config()
+        except Exception:
+            pass
+        return self.send_json({"ok": True, "triggered": triggered, "volumes": len(vols)})
+
+    def agent_ok(self):
+        """主机代理的鉴权：请求头里带 token，和配置里的一致才放行。"""
+        tok = self.headers.get("X-SyncArk-Token") or ""
+        want = ((cfg.get("agent") or {}).get("token") or "")
+        return bool(want) and secrets.compare_digest(tok, want)
 
     def body(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -2279,6 +2366,20 @@ class Handler(BaseHTTPRequestHandler):
                 "node_name": cfg["node_name"], "ssh_port": cfg["ssh_port"],
                 "web_port": cfg["web_port"], "version": APP_VERSION,
             })
+        if p == "/api/agent/ping":
+            # 代理自检用，不需要 token，只回版本，不泄露任何配置
+            return self.send_json({"ok": True, "name": "syncark", "version": APP_VERSION,
+                                   "node_name": cfg["node_name"]})
+
+        if p == "/api/agent/token":
+            ag = cfg.get("agent") or {}
+            return self.send_json({"ok": True, "enabled": bool(ag.get("enabled", True)),
+                                   "token": ag.get("token", ""),
+                                   "host": agent_seen.get("host", ""),
+                                   "platform": agent_seen.get("platform", ""),
+                                   "last_seen": agent_seen.get("last_seen", 0),
+                                   "volumes": agent_volumes})
+
         if p == "/api/volumes":
             if not module_on("removable"):
                 return self.send_json({"ok": False, "error": "可移动介质模块还没打开", "volumes": []})
@@ -2399,6 +2500,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.deny_public(p)
         if self.guard(p):
             return
+
+        if p == "/api/agent/report":
+            if not self.agent_ok():
+                return self.send_json({"ok": False, "error": "token 不对"}, 401)
+            if not ((cfg.get("agent") or {}).get("enabled", True)):
+                return self.send_json({"ok": False, "error": "这台机器上的代理上报没打开"}, 403)
+            return self.handle_agent_report(d)
 
         if p == "/api/login":
             ip = self.client_address[0]
@@ -2613,15 +2721,18 @@ class Handler(BaseHTTPRequestHandler):
 
         if p == "/api/tasks/save":
             t = d.get("task") or {}
-            if not t.get("src"):
-                return self.send_json({"ok": False, "error": "同步目录必须填"})
-            # 来源类型：目前只有本机目录和对端设备真的能跑，其余先拒掉，别建出跑不动的空任务
             kind = t.get("src_kind") or ("ssh" if t.get("peer_id") else "local")
+            if kind != "removable" and not t.get("src"):
+                return self.send_json({"ok": False, "error": "同步目录必须填"})
+            if kind == "removable" and not t.get("volume_key"):
+                return self.send_json({"ok": False, "error": "要选一个卷（插着的盘）"})
             if kind not in SRC_KINDS:
                 return self.send_json({"ok": False, "error": "未知的来源类型"})
             if not SRC_KINDS[kind]["ready"]:
                 return self.send_json({"ok": False,
                                        "error": f"「{SRC_KINDS[kind]['label']}」这类来源还没上线，等下一个版本"})
+            if kind == "removable" and not module_on("removable"):
+                return self.send_json({"ok": False, "error": "先到设置里把「可移动介质」模块打开"})
             if kind == "ssh" and not t.get("peer_id"):
                 return self.send_json({"ok": False, "error": "选了「另一台设备」就必须指定目标设备"})
             if kind == "local":
@@ -2644,16 +2755,26 @@ class Handler(BaseHTTPRequestHandler):
                                 if k in t})
                     old["src_kind"] = kind
                     old["trigger"] = trigger
+                    if kind == "removable":
+                        old["volume_key"] = t.get("volume_key") or ""
+                        old["src_sub"] = (t.get("src_sub") or "").strip("/")
+                        old["direction"] = "push"
+                        old["peer_id"] = ""
+                        old["src"] = ""
                     if old.get("direction") not in DIRECTIONS:
                         old["direction"] = "push"
                     if old["direction"] == "both":
                         old["delete"] = False
                     task = old
                 else:
+                    _src = t.get("src") or "/" if kind == "removable" else t["src"]
                     task = {
                         "id": new_id("t"), "name": t.get("name") or "未命名任务",
-                        "src": t["src"], "dst": t.get("dst") or t["src"], "peer_id": t["peer_id"],
+                        "src": _src, "dst": t.get("dst") or _src,
+                        "peer_id": "" if kind == "removable" else t["peer_id"],
                         "src_kind": kind, "trigger": trigger,
+                        "volume_key": t.get("volume_key") if kind == "removable" else "",
+                        "src_sub": (t.get("src_sub") or "").strip("/") if kind == "removable" else "",
                         "direction": t.get("direction") if t.get("direction") in DIRECTIONS else "push",
                         "interval": int(t.get("interval") or 300), "excludes": t.get("excludes", ""),
                         "delete": bool(t.get("delete")), "enabled": bool(t.get("enabled", True)),
@@ -2814,6 +2935,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(browse_mkdir(d.get("path", ""), d.get("name", "")))
             except Exception as e:
                 return self.send_json({"ok": False, "error": str(e)})
+
+        if p == "/api/agent/token":
+            ag = cfg.setdefault("agent", {})
+            if d.get("regenerate"):
+                ag["token"] = secrets.token_hex(16)
+                save_config()
+                log_line("system", "主机代理的 token 已重新生成，旧 token 立即失效")
+                return self.send_json({"ok": True, "token": ag["token"]})
+            if "enabled" in d:
+                ag["enabled"] = bool(d["enabled"])
+                save_config()
+            return self.send_json({"ok": True, "token": ag.get("token", ""),
+                                   "enabled": bool(ag.get("enabled", True))})
 
         if p == "/api/history/clear":
             return self.send_json({"ok": history_clear(d.get("task", ""))})

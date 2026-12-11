@@ -115,13 +115,92 @@ docker run -d --name syncark --restart unless-stopped --network host \
 | --- | --- | --- |
 | 基础目录同步 | 本机目录之间的搬运 | 常开，不能关 |
 | 对端设备 | 设备配对、推送 / 拉取 / 双向、SSH 调度 | 已可用 |
-| 可移动介质 | U 盘、移动硬盘、SD 卡插上自动同步 | 排队中（1.2.0） |
+| 可移动介质 | U 盘、移动硬盘、SD 卡插上自动同步（要配一台主机代理） | 已可用 |
 | 网盘 | rclone 远端与网盘任务 | 排队中（1.3.0） |
 | 手机接入 | WebDAV 地址、二维码、上传页 | 排队中（1.4.0） |
 
 关掉某个模块的效果：左侧导航不再显示它、概览里它的入口收进「还没开启的入口」折叠条、后端也不再加载它那部分逻辑。已经建好的任务不会删除，重新打开模块就回来了。想重走一遍引导，设置里点「重新运行引导」。
 
 概览页的「数据从哪来」一排方块：另一台电脑 / NAS、U 盘移动硬盘、SD 卡相机卡、网盘、手机平板、本机目录。已开启的排在上面并显示当前状况（配对了几台设备、有几个任务），未开启的收在下面的折叠条里，点一下直接跳到对应的功能开关。
+
+## 可移动介质：插上就跑
+
+U 盘、移动硬盘、SD 卡插进那台机器，同舟自动把里面的东西搬过来。这条链路分两头：
+
+- **容器**：照常跑控制台和 rsync，负责搬文件；
+- **主机代理**：跑在宿主机上的一个小脚本，负责「看盘」，它只能访问宿主机，所以盘插进来看得见。
+
+### 为什么需要主机代理
+
+容器里的 `/dev` 和挂载点是隔离的，宿主机的盘插上，容器里看不见。代理在宿主机上每 2 秒扫一次块设备，发现变化就把「哪块盘、什么卷标、挂载在哪、多少容量」报给容器；容器据此决定要不要开跑。代理只上报，不碰文件，权限很小。
+
+### 装代理
+
+宿主机需要 Python 3.8+ 和 rsync：
+
+```
+# 从仓库拷两个文件到宿主机
+scp agent/syncark-agent.py app/volumes.py user@nas:/volume1/docker/syncark-agent/
+
+# 设置页 → 功能模块 → 可移动介质 → 主机代理，取一个 Token
+SYNCARK_URL=http://192.168.1.10:18089 SYNCARK_TOKEN=<token> ./syncark-agent.py
+```
+
+跑通了会看到「已把当前状态报给控制台」，设置页那行变成「● 代理在线」。
+
+参数也能写进同目录的 `agent.json`：
+
+```json
+{"url": "http://192.168.1.10:18089", "token": "……", "interval": 2}
+```
+
+开机自启用 systemd（Linux）：
+
+```ini
+[Unit]
+Description=SyncArk Agent
+After=network-online.target
+
+[Service]
+WorkingDirectory=/volume1/docker/syncark-agent
+Environment=SYNCARK_URL=http://192.168.1.10:18089
+Environment=SYNCARK_TOKEN=……
+ExecStart=/usr/bin/python3 /volume1/docker/syncark-agent/syncark-agent.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Windows 上用「任务计划程序」建一个「登录时运行」，程序填 `pythonw.exe syncark-agent.py`。
+
+### 让容器看得见盘
+
+代理只负责报，搬文件的是容器。所以 compose 里得把盘的挂载点 bind 进去，否则代理报得上来、容器却搬不动（设置页会提示「挂载点容器里看不到」）：
+
+```yaml
+    volumes:
+      - /volume1/docker/syncark/data:/data
+      - /volumeUSB1/usbshare:/usb            # 群晖的 USB 口
+      # - /media:/media                      # 通用 Linux
+```
+
+### 建一个插上就跑的任务
+
+设置页「认到的卷」里点「建同步任务」，或者在概览的「U 盘、移动硬盘」方块里点进去：
+
+| 项 | 说明 |
+| --- | --- |
+| 哪块盘 | 选卷标。认的是 UUID，换 USB 口、重启都不会错 |
+| 盘里从哪个目录开始收 | 留空是整块盘，填 `DCIM` 就只收相机那个目录 |
+| 目标目录 | 容器内路径，不存在会自动建 |
+| 触发方式 | 「插上就跑」= 这块盘一接上立刻同步一轮 |
+
+排除规则、扩展名过滤、断点续传这些和普通任务一样。建议把下载器的临时扩展名（`.!qB`、`.part`、`.aria2`）留在「不同步的扩展名」里，盘里还在写的文件不会被搬走。
+
+### 盘拔了会怎样
+
+任务不会失败退出，日志写一句「这块盘现在不在位，等它插回来再跑」，卡片上显示「盘现在不在位」。插回来继续，不会重复搬已经搬过的。
 
 ## 同步任务
 
@@ -291,14 +370,14 @@ SyncArk 是从 lan-sync 拆出来的独立项目，配置格式完全一样，�
 
 ## 镜像与更新
 
-镜像：`ghcr.io/yangdejun029/syncark`，同时提供 `linux/amd64` 与 `linux/arm64`，标签为 `latest` 和版本号（如 `1.1.0`）。
+镜像：`ghcr.io/yangdejun029/syncark`，同时提供 `linux/amd64` 与 `linux/arm64`，标签为 `latest` 和版本号（如 `1.2.0`）。
 
 ```bash
 docker compose -f docker-compose.image.yml pull
 docker compose -f docker-compose.image.yml up -d
 ```
 
-想固定版本，把 compose 里的镜像地址改成 `ghcr.io/yangdejun029/syncark:1.1.0`。
+想固定版本，把 compose 里的镜像地址改成 `ghcr.io/yangdejun029/syncark:1.2.0`。
 
 自己构建：推送到 GitHub 后 `.github/workflows/docker-publish.yml` 会自动构建双架构镜像并推到 GHCR；首次完成后需在该镜像的 Packages 页面把可见性改为 Public，否则拉取需要先 `docker login ghcr.io`。
 
