@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""同舟 SyncArk · 主机代理
+"""同舟 SyncArk · 主机代理（源文件）
+
+给别人直接用的版本是 dist/syncark-agent.py（单文件，卷检测已内联进去）。
+改完这里跑一遍 `python3 scripts/build-agent.py` 重新生成。
 
 跑在宿主机上（不是容器里），干三件事：
 

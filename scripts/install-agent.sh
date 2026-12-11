@@ -23,10 +23,8 @@ command -v rsync   >/dev/null || say "提醒：没找到 rsync，同步时需要
 
 say "装到 $DIR"
 mkdir -p "$DIR"
-for f in agent/syncark-agent.py app/volumes.py; do
-  say "下载 $f"
-  curl -fsSL "$REPO_RAW/$f" -o "$DIR/$(basename "$f")" || die "下载失败：$f"
-done
+say "下载单文件代理"
+curl -fsSL "$REPO_RAW/dist/syncark-agent.py" -o "$DIR/syncark-agent.py" || die "下载失败"
 chmod +x "$DIR/syncark-agent.py"
 
 # 先跑一次自检，确认连得上

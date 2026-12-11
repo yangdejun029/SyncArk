@@ -29,7 +29,7 @@ try:
 except Exception:      # 卷检测只是可选能力，导不进来不能拖垮主程序
     _list_volumes = None
 
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.2"
 
 # 功能模块：界面显隐 + 后端是否加载，都由它们决定
 # base 永远开着（同舟最小可用的形态就是"本机目录搬运"）

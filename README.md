@@ -146,28 +146,30 @@ NAS 插上 U 盘会自动挂载到 `/volumeUSB1`、`/media/usb0` 这类位置。
 
 ### 方式二：装个主机代理（容器看不见盘时再用）
 
-容器是隔离的，有些场景它就是看不见宿主机的盘（自定义挂载路径、非 Linux 宿主、Windows）。这时候在宿主机上跑一个小脚本，它负责「看盘」，容器负责「搬文件」：
+容器是隔离的，有些场景它就是看不见宿主机的盘（自定义挂载路径、非 Linux 宿主、Windows）。这时候在宿主机上跑一个小脚本，它负责「看盘」，容器负责「搬文件」。
+
+**就是一个文件**，下载下来 `chmod +x` 就能跑，不需要 Python 包、不需要放在特定目录：
 
 ```
-# 一行装好：下载脚本 + 写 systemd 单元 + 启动
+curl -fsSL -O https://raw.githubusercontent.com/yangdejun029/SyncArk/main/dist/syncark-agent.py
+chmod +x syncark-agent.py
+
+./syncark-agent.py --once --pretty        # 先看一眼认到什么盘
+SYNCARK_URL=http://192.168.1.10:18089 SYNCARK_TOKEN=<token> ./syncark-agent.py --check
+SYNCARK_URL=http://192.168.1.10:18089 SYNCARK_TOKEN=<token> ./syncark-agent.py
+```
+
+要开机自启，一条命令搞定（会自动下载、写 systemd 单元、启动、打印状态）：
+
+```
 curl -fsSL https://raw.githubusercontent.com/yangdejun029/SyncArk/main/scripts/install-agent.sh \
   | sudo SYNCARK_URL=http://192.168.1.10:18089 bash
 ```
 
-脚本会问你要一个 Token（设置页 → 功能模块 → 可移动介质 → 主机代理 → 复制），然后自己写好 `systemd` 单元并启动。看到「已把当前状态报给控制台」，设置页那行就变成「● 代理在线」。
-
-手动跑也行，需要 Python 3.8+，**两个文件放在同一个目录**（代理要 import 卷检测模块）：
-
-```
-scp agent/syncark-agent.py app/volumes.py user@nas:/volume1/docker/syncark-agent/
-cd /volume1/docker/syncark-agent
-SYNCARK_URL=http://192.168.1.10:18089 SYNCARK_TOKEN=<token> ./syncark-agent.py
-```
-
-参数也能写进同目录的 `agent.json`：
+参数也能写进同目录的 `agent.json`，省得每次都带环境变量：
 
 ```json
-{"url": "http://192.168.1.10:18089", "token": "……", "interval": 2}
+{"url": "http://192.168.1.10:18089", "token": "……", "interval": 3}
 ```
 
 两种方式同时开着不会打架：代理在线时由代理负责触发，容器不再重复扫。
