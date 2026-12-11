@@ -33,7 +33,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.3.8"
+APP_VERSION = "1.3.9"
 
 # 功能模块：界面显隐 + 后端是否加载，都由它们决定
 # base 永远开着（同舟最小可用的形态就是"本机目录搬运"）
@@ -104,7 +104,7 @@ local_volumes = []    # 容器自己看到的卷（/media 之类的 bind mount �
 local_vol_keys = None # 上一轮的本机卷 key 集合，用来判断"新插进来一块"
 agent_seen = {"host": "", "platform": "", "last_seen": 0}
 start_lock = threading.Lock()
-pending_start = set()
+pending_start = set()      # 已受理、还没真正开跑的任务，防止同一个任务被连点两次
 
 
 # ---------------------------------------------------------------- 配置
@@ -293,7 +293,7 @@ def build_cloud_cmds(task, direction):
     if task.get("skip_temp", DEFAULT_SKIP_TEMP):
         excludes += TEMP_PATTERNS
     mode = "sync" if task.get("delete") else "copy"
-    bw = str(task.get("bwlimit") or "").strip()
+    bw = _bw_value(task.get("bwlimit"))
     if direction == "pull":
         dst = (task.get("dst") or "").rstrip("/")
         if not dst:
@@ -530,6 +530,10 @@ def pubkey():
     return p.read_text("utf-8").strip() if p.exists() else ""
 
 
+LOG_MAX_BYTES = 2 * 1024 * 1024
+_log_tick = {}
+
+
 def log_line(task_id, text):
     buf = task_logs.setdefault(task_id, deque(maxlen=800))
     stamp = time.strftime("%m-%d %H:%M:%S")
@@ -537,6 +541,16 @@ def log_line(task_id, text):
         buf.append(f"[{stamp}] {line}")
     try:
         LOG_DIR.mkdir(parents=True, exist_ok=True)
+        # 常驻的 NAS 上一跑就是几个月，日志不看着点能长到几百兆。
+        # 每 200 次写查一下大小，到 2MB 就换一份，只留上一份（.log.1）。
+        _log_tick[task_id] = _log_tick.get(task_id, 0) + 1
+        if _log_tick[task_id] % 200 == 1:
+            p = LOG_DIR / f"{task_id}.log"
+            if p.exists() and p.stat().st_size > LOG_MAX_BYTES:
+                try:
+                    os.replace(p, LOG_DIR / f"{task_id}.log.1")
+                except Exception:
+                    pass
         with open(LOG_DIR / f"{task_id}.log", "a", encoding="utf-8") as f:
             f.write("\n".join(f"[{stamp}] {l}" for l in str(text).rstrip().splitlines()) + "\n")
     except Exception:
@@ -1237,6 +1251,24 @@ ARCHIVE_KEEP_DAYS = int(os.environ.get("ARCHIVE_KEEP_DAYS", "7"))
 DIRECTIONS = ("push", "pull", "both")
 
 
+def _bw_value(v):
+    """把界面填的限速翻成 rsync 认的写法。
+
+    纯数字按 KB/s（老行为），也接受 100K / 10M / 1G 这类写法；
+    rsync 的 --bwlimit 支持 K/M/G 后缀，rclone 也认，所以两家共用一份。
+    解析不了就抛中文提示——以前这里直接 int() 会抛 "invalid literal for int()"，
+    用户看到的是异常栈，根本不知道自己填错了。
+    """
+    s = str(v or "").strip().lower().replace("/s", "")
+    if not s:
+        return ""
+    m = re.match(r"^(\d+(?:\.\d+)?)\s*([kmg]?)(?:b)?$", s)
+    if not m:
+        raise RuntimeError(f"限速「{v}」看不懂：填 500 表示 500KB/s，也可以写 10M、1G")
+    num, unit = m.group(1), m.group(2).upper()
+    return f"{num}{unit}" if unit else num
+
+
 def _opts(task):
     o = ["rsync", "-a", "--numeric-ids", "--human-readable", "--stats", "--modify-window=2",
          "--exclude=.rsync-partial", f"--exclude={ARCHIVE_NAME}"]
@@ -1263,8 +1295,9 @@ def _opts(task):
         o.append("--compress")
     elif comp == "smart":
         o += ["--compress", "--skip-compress=" + ",".join(SKIP_COMPRESS_EXTS)]
-    if task.get("bwlimit"):
-        o.append(f"--bwlimit={int(task['bwlimit'])}")
+    _bw = _bw_value(task.get("bwlimit"))
+    if _bw:
+        o.append(f"--bwlimit={_bw}")
     if task.get("skip_temp", DEFAULT_SKIP_TEMP):
         for pat in TEMP_PATTERNS:
             o.append(f"--exclude={pat}")
@@ -1932,6 +1965,13 @@ def run_task(task_id, manual=False):
         return {"ok": False, "error": "这一轮还没跑完"}
 
     running[task_id] = True
+    pending_start.discard(task_id)      # 真正开跑了，占位转正
+    try:
+        with cfg_lock:
+            task_cfg["running_since"] = time.time()
+            save_config()
+    except Exception:
+        pass
     # 一开跑就上发条：done_loop 靠轮询会漏掉跑得很快的任务
     if not done_state["armed"]:
         done_state["armed"] = True
@@ -2275,6 +2315,12 @@ def run_task(task_id, manual=False):
         return {"ok": False, "error": str(e)}
     finally:
         running[task_id] = False
+        try:
+            if task_cfg.pop("running_since", None) is not None:
+                with cfg_lock:
+                    save_config()
+        except Exception:
+            pass
 
 
 def running_count():
@@ -2325,8 +2371,9 @@ def start_task_async(task_id, manual=False):
         pending_start.add(task_id)
 
     def go():
-        with start_lock:
-            pending_start.discard(task_id)
+        # 注意：这里不能提前把 pending_start 清掉。清早了、running 又还没置位，
+        # 中间那段空窗里再点一次就会被放行，两个 rsync 同时往一个目录写。
+        # 交给 run_task 在 running[task_id] = True 的同一刻清（见下）。
         try:
             run_task(task_id, manual)
         finally:
@@ -2396,7 +2443,7 @@ def scheduler_loop():
                 poll_local_volumes()
             now = time.time()
             for t in list(cfg.get("tasks", [])):
-                if not t.get("enabled") or t.get("paused") or running.get(t["id"]):
+                if not t.get("enabled") or t.get("paused") or running.get(t["id"]) or t["id"] in pending_start:
                     continue
                 if t.get("trigger") == "manual":     # 仅手动：只认「立即同步」，定时器不管它
                     continue
@@ -3803,7 +3850,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if p == "/api/tasks/run":
             tid = d.get("id")
-            if running.get(tid):
+            if running.get(tid) or tid in pending_start:
                 return self.send_json({"ok": False, "error": "这一轮还没跑完"})
             if not start_task_async(tid, manual=True):
                 return self.send_json({"ok": False,
@@ -4010,8 +4057,31 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json({"ok": False, "error": "not found"}, 404)
 
 
+def recover_interrupted():
+    """上次进程是被硬停的（断电、docker restart、OOM）：把那些跑到一半的任务标出来。
+
+    不这么做的话，界面上还挂着"上次成功"，其实这一轮根本没跑完，
+    以为数据已经到齐了才最要命。
+    """
+    hit = 0
+    with cfg_lock:
+        for t in cfg.get("tasks") or []:
+            if t.pop("running_since", None):
+                t["last_result"] = "interrupted"
+                t["last_error"] = "上次没跑完：程序在同步中途重启或断电了，可以再跑一次"
+                hit += 1
+        if hit:
+            save_config()
+    if hit:
+        log_line("system", f"发现 {hit} 个任务上次是被中途打断的，已标记成「未跑完」")
+
+
 def main():
     load_config()
+    try:
+        recover_interrupted()
+    except Exception as e:
+        log_line("system", f"检查未完成任务时出错：{e}")
     _load_probe()
     ensure_keypair()
     try:

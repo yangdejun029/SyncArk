@@ -320,7 +320,7 @@
     <h2>同舟 SyncArk</h2>
     <div class="hint" style="margin:0 0 16px">同步的渡船 · 数据上船，插上就走</div>
     <div class="hint" id="loginNode" style="margin:0 0 12px">—</div>
-    <label class="field"><span>用户名</span><input id="loginUser" value="admin" autocomplete="username"></label>
+    <label class="field"><span>用户名</span><input id="loginUser" placeholder="用户名" autocomplete="username"></label>
     <label class="field"><span>密码</span><input id="loginPass" type="password" autocomplete="current-password"
       onkeydown="if(event.key==='Enter')doLogin()"></label>
     <div class="switch" style="margin:2px 0 16px"><input type="checkbox" id="loginRemember" checked><label for="loginRemember">30 天内免登录</label></div>
@@ -743,7 +743,7 @@
         <option value="off">这条任务不显示（几十万小文件能省掉一次预扫描）</option>
       </select>
     </label>
-    <label class="field"><span>限速 KB/s（留空不限）</span><input id="fBw" placeholder=""></label>
+    <label class="field"><span>限速（留空不限）</span><input id="fBw" placeholder="填 500 就是 500KB/s，也可以写 10M、1G"></label>
     <div class="switch" style="margin-bottom:10px"><input type="checkbox" id="fDel"><label for="fDel">目标端严格镜像（源端删除的文件，对方也删）</label></div>
     <div class="switch" style="margin-bottom:10px"><input type="checkbox" id="fKeep" onchange="onKeepChange()"><label for="fKeep">保留历史版本（被覆盖或删除的文件留档，可随时翻回）</label></div>
     <label class="field" id="fKeepDaysWrap" style="display:none"><span>留档保留天数</span><input id="fKeepDays" value="7"></label>
@@ -1055,6 +1055,7 @@ function toggleTheme(){
 }
 applyTheme(localStorage.getItem('ls-theme') || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
 
+let loginFails = 0;
 function showLogin(nodeName){
   $('loginMask').classList.add('on');
   if (nodeName) $('loginNode').textContent = nodeName + ' · 需要登录';
@@ -1065,8 +1066,15 @@ async function doLogin(){
   const r = await api('/api/login', {user: $('loginUser').value.trim(),
                                      password: $('loginPass').value,
                                      remember: $('loginRemember').checked});
-  if (!r.ok) { $('loginErr').textContent = r.error || '登录失败'; return; }
+  if (!r.ok) {
+    loginFails++;
+    $('loginErr').textContent = loginFails >= 2
+      ? '用户名或密码不对。用户名不一定还是 admin，是你当初设的那个；真忘了就去服务器上把 config.json 里的 auth.enabled 改成 false 再登录'
+      : (r.error || '登录失败');
+    return;
+  }
   $('loginPass').value = '';
+  loginFails = 0;
   $('loginMask').classList.remove('on');
   refresh();
 }
@@ -1953,7 +1961,8 @@ async function refresh(){
   $('ovLast').textContent = lastT ? fmtTime(lastT.last_run) : '—';
   const anyRunning = Object.values(S.status||{}).some(x=>x && (x.running || x.state==='running'));
   scheduleRefresh(anyRunning ? 1000 : 3000);
-  if (!S.onboarded && !onbShown){ onbShown = true; openOnboard(); }
+  // 已经建过任务或配过对端的老用户，不再拿引导挡在前面
+  if (!S.onboarded && !onbShown && !(S.tasks||[]).length && !(S.peers||[]).length){ onbShown = true; openOnboard(); }
   $('ovSize').textContent = lastT ? `${lastT.last_files||0} 个文件 / ${lastT.last_size||'0'}` : '—';
 
   // 最近同步：一块大字
@@ -1973,6 +1982,9 @@ async function refresh(){
     } else if (lastT.last_result === 'error'){
       bcls = 'err'; bnum = '上次失败';
       bsub = (lastT.last_error || '看任务卡片里的原因').slice(0, 70);
+    } else if (lastT.last_result === 'interrupted'){
+      bcls = 'err'; bnum = '上次没跑完';
+      bsub = (lastT.last_error || '同步中途被打断，建议再跑一次').slice(0, 70);
     } else {
       bnum = lastT.last_result === 'cancelled' ? '上次被停止' : '—';
       bsub = fmtTime(lastT.last_run);
@@ -2001,7 +2013,7 @@ async function refresh(){
     let key = 'never';
     if (st.running || st.state === 'running') key = 'running';
     else if (t.last_result === 'ok') key = 'done';
-    else if (t.last_result === 'error') key = 'error';
+    else if (t.last_result === 'error' || t.last_result === 'interrupted') key = 'error';
     return {t, st, key};
   });
   const counts = {all: withState.length, never:0, running:0, done:0, error:0};
@@ -2048,6 +2060,7 @@ async function refresh(){
     else if (t.paused) badge = '<span class="badge off">已暂停</span>';
     else if (key === 'done') badge = '<span class="badge ok">已同步</span>';
     else if (t.last_result === 'cancelled') badge = '<span class="badge off">已停止</span>';
+    else if (t.last_result === 'interrupted') badge = '<span class="badge err">未跑完</span>';
     else if (t.last_result === 'waiting') badge = '<span class="badge off">⏳ 等待上线</span>';
     else if (key === 'error') badge = '<span class="badge err">失败</span>';
     else badge = '<span class="badge off">未同步</span>';
@@ -3053,6 +3066,7 @@ function validateTask(){
   const name = $('fName').value.trim(), src = $('fSrc').value.trim(), dst = $('fDst').value.trim();
   const int = parseInt($('fInt').value || '0', 10);
   const bw = $('fBw').value.trim();
+  if (bw && !/^\d+(\.\d+)?\s*[kmgKMG]?[bB]?$/.test(bw)) errs.push('限速看不懂：填 500 表示 500KB/s，也可以写 10M、1G');
   if (!name){ errs.push('任务名不能空，方便以后在列表里认出来'); bad.add('fName'); }
   else {
     const dup = (S.tasks||[]).find(t => t.name === name && t.id !== editing);
