@@ -602,12 +602,12 @@
           <option value="all">每轮同步都通知</option>
         </select>
       </label>
-      <label class="field"><span>消息格式（企业微信群机器人、钉钉生效）</span>
+      <label class="field"><span>消息格式（企业微信、钉钉、飞书、Telegram、PushPlus、Server酱、ntfy、Gotify）</span>
         <select id="setNotifyFmt" onchange="notifySubOn(this)">
           <option value="text">纯文本（兼容性最好）</option>
           <option value="markdown">富文本（标题加粗、成功失败带颜色）</option>
         </select></label>
-      <div class="hint" style="margin:-6px 0 14px">富文本只影响企业微信和钉钉；其他渠道、以及 Server酱 这类只收纯文本的，照旧发文字。</div>
+      <div class="hint" style="margin:-6px 0 14px">每家按自己的原生格式发：企业微信用 markdown 并给成功/失败上色，钉钉用三级标题，飞书用 post 卡片，Telegram 用 HTML，PushPlus 带色 HTML，Server酱 / ntfy / Gotify 用 markdown，Bark 把失败消息提成高优先级。通用 Webhook 仍发纯文本。切回纯文本就全部退回文字。</div>
       <label class="field" style="margin:4px 0 14px"><span>连续失败几次才通知（中间不吵你）</span><input id="setFailStreak" type="number" min="1" max="50" onchange="notifySubOn(this)"></label>
       <div class="switch" style="margin:4px 0 6px">
         <input type="checkbox" id="setOnStart" onchange="notifySubOn(this)"><label for="setOnStart">任务开始同步时也发一条（知道它动起来了）</label>

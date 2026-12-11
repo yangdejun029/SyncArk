@@ -33,7 +33,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.3.6"
+APP_VERSION = "1.3.7"
 
 # 功能模块：界面显隐 + 后端是否加载，都由它们决定
 # base 永远开着（同舟最小可用的形态就是"本机目录搬运"）
@@ -847,6 +847,69 @@ def _md_color(head):
     return "info"
 
 
+def _notify_kind(text):
+    """这条消息是成功、失败还是过程提示，用来决定颜色和优先级。"""
+    head = (text.splitlines() or [""])[0]
+    if "❌" in head or "失败" in head or "异常" in head:
+        return "fail"
+    if "🔄" in head or "开始" in head:
+        return "info"
+    if "⏸" in head or "等待" in head or "离线" in head or "⚠" in head:
+        return "warn"
+    return "ok"
+
+
+def _esc_md(s):
+    """正文里的 < & 会被 markdown/HTML 当成标签，转义掉，显示时还是原字符。"""
+    return str(s).replace("&", "&amp;").replace("<", "&lt;")
+
+
+def _plain_md(text):
+    """通用 markdown：首行加粗，其余做成列表。给 Server酱 / ntfy / Gotify 用。"""
+    lines = [l.rstrip() for l in text.splitlines() if l.strip()]
+    if not lines:
+        return text
+    return "**" + _esc_md(lines[0].strip()) + "**\n\n" + "\n".join(f"- {_esc_md(l)}" for l in lines[1:])
+
+
+def _feishu_post(text, title):
+    """飞书 post 富文本：首行加粗，一行一段。飞书不支持正文字色，只能靠加粗分层。"""
+    lines = [l.rstrip() for l in text.splitlines()]
+    head = lines[0].strip() if lines else title
+    content = [[{"tag": "text", "text": head, "style": ["bold"]}]]
+    for l in lines[1:]:
+        if l.strip():
+            content.append([{"tag": "text", "text": l}])
+    return {"zh_cn": {"title": title, "content": content}}
+
+
+def _tg_html(text):
+    """Telegram 的 HTML 模式：首行加粗，特殊字符要转义，否则会被当成标签。"""
+    import html as _html
+    lines = [l.rstrip() for l in text.splitlines()]
+    if not lines:
+        return _html.escape(text)
+    out = ["<b>" + _html.escape(lines[0].strip()) + "</b>"]
+    out.extend(_html.escape(l) for l in lines[1:] if l.strip())
+    return "\n".join(out)
+
+
+def _pushplus_html(text):
+    """PushPlus 本来就是 html 模板，干脆带上颜色。"""
+    import html as _html
+    colors = {"ok": "#2b8a3e", "fail": "#c92a2a", "warn": "#e8590c", "info": "#495057"}
+    lines = [l.rstrip() for l in text.splitlines()]
+    if not lines:
+        return text.replace("\n", "<br>")
+    head = lines[0].strip()
+    c = colors.get(_notify_kind(text), "#222")
+    out = [f'<div style="font-weight:600;font-size:15px;color:{c}">{_html.escape(head)}</div>']
+    for l in lines[1:]:
+        if l.strip():
+            out.append(f'<div style="margin-top:4px;color:#333">{_html.escape(l)}</div>')
+    return "".join(out)
+
+
 def _wecom_markdown(text):
     """企业微信 markdown：首行加粗上色，其余每行做成引用，手机上更好扫。"""
     lines = [l.rstrip() for l in text.splitlines()]
@@ -854,10 +917,10 @@ def _wecom_markdown(text):
         return text
     head = lines[0].strip()
     rest = [l for l in lines[1:] if l.strip()]
-    out = [f'**<font color="{_md_color(head)}">{head}</font>**']
+    out = [f'**<font color="{_md_color(head)}">{_esc_md(head)}</font>**']
     if rest:
         out.append("")
-        out.extend(f"> {l}" for l in rest)
+        out.extend(f"> {_esc_md(l)}" for l in rest)
     return "\n".join(out)
 
 
@@ -868,8 +931,8 @@ def _dingtalk_markdown(text):
         return text
     head = lines[0].strip()
     rest = [l for l in lines[1:] if l.strip()]
-    out = [f"### {head}"]
-    out.extend(f"- {l}" for l in rest)
+    out = [f"### {_esc_md(head)}"]
+    out.extend(f"- {_esc_md(l)}" for l in rest)
     return "\n".join(out)
 
 
@@ -893,9 +956,13 @@ def _channel_request(ch, text, title="同舟 SyncArk"):
         return (url, body({"msgtype": "text",
                            "text": {"content": _clip(text, 2048, by_bytes=True)}}), j, "POST")
     if t == "feishu":
-        return (str(p.get("webhook", "")).strip(),
-                body({"msg_type": "text",
-                      "content": {"text": _clip(text, CHANNEL_LIMITS["feishu"])}}), j, "POST")
+        url = str(p.get("webhook", "")).strip()
+        if _notify_format() == "markdown":
+            return (url, body({"msg_type": "post",
+                               "content": {"post": _feishu_post(_clip(text, CHANNEL_LIMITS["feishu"]), title)}}),
+                    j, "POST")
+        return (url, body({"msg_type": "text",
+                           "content": {"text": _clip(text, CHANNEL_LIMITS["feishu"])}}), j, "POST")
     if t == "dingtalk":
         url = str(p.get("webhook", "")).strip()
         secret = str(p.get("secret", "")).strip()
@@ -920,36 +987,49 @@ def _channel_request(ch, text, title="同舟 SyncArk"):
         key = str(p.get("sendkey", "")).strip()
         return (f"https://sctapi.ftqq.com/{key}.send",
                 urllib.parse.urlencode({"title": title,
-                                        "desp": _clip(text, CHANNEL_LIMITS["serverchan"])}).encode(),
+                                        "desp": _clip(_plain_md(text) if _notify_format() == "markdown" else text,
+                                                      CHANNEL_LIMITS["serverchan"])}).encode(),
                 {"Content-Type": "application/x-www-form-urlencoded"}, "POST")
     if t == "pushplus":
         return ("https://www.pushplus.plus/send",
                 body({"token": str(p.get("token", "")).strip(), "title": title,
-                      "content": _clip(text, CHANNEL_LIMITS["pushplus"]).replace("\n", "<br>"),
+                      "content": _clip(_pushplus_html(text) if _notify_format() == "markdown"
+                                       else _esc_md(text).replace("\n", "<br>"), CHANNEL_LIMITS["pushplus"]),
                       "template": "html"}), j, "POST")
     if t == "telegram":
-        return (f"https://api.telegram.org/bot{str(p.get('token', '')).strip()}/sendMessage",
-                body({"chat_id": str(p.get("chat_id", "")).strip(),
-                      "text": _clip(text, CHANNEL_LIMITS["telegram"])}), j, "POST")
+        url = f"https://api.telegram.org/bot{str(p.get('token', '')).strip()}/sendMessage"
+        if _notify_format() == "markdown":
+            return (url, body({"chat_id": str(p.get("chat_id", "")).strip(),
+                               "text": _clip(_tg_html(text), CHANNEL_LIMITS["telegram"]),
+                               "parse_mode": "HTML"}), j, "POST")
+        return (url, body({"chat_id": str(p.get("chat_id", "")).strip(),
+                           "text": _clip(text, CHANNEL_LIMITS["telegram"])}), j, "POST")
     if t == "bark":
         base = str(p.get("url", "")).strip().rstrip("/")
         # 以前是把标题和正文拼在路径里，正文一出现 / 就被当成路径分隔符，直接 404；
         # 改成 POST 到 base，内容放 body。
-        return (base, body({"title": title,
-                            "body": _clip(text, CHANNEL_LIMITS["bark"]),
-                            "group": "SyncArk"}), j, "POST")
+        payload = {"title": title, "body": _clip(text, CHANNEL_LIMITS["bark"]), "group": "SyncArk"}
+        if _notify_format() == "markdown":
+            # Bark 没有富文本，但能让失败消息穿透专注模式，先响起来
+            payload["level"] = "timeSensitive" if _notify_kind(text) == "fail" else "active"
+        return (base, body(payload), j, "POST")
     if t == "ntfy":
         base = str(p.get("url", "https://ntfy.sh")).strip().rstrip("/")
         topic = str(p.get("topic", "")).strip()
         # 用 JSON publish：标题里的中文走 body，不用再往 HTTP 头里塞 UTF-8
+        md = _notify_format() == "markdown"
         return (base, body({"topic": topic, "title": title,
-                            "message": _clip(text, CHANNEL_LIMITS["ntfy"]),
-                            "priority": 3}), j, "POST")
+                            "message": _clip(_plain_md(text) if md else text, CHANNEL_LIMITS["ntfy"]),
+                            "priority": 5 if (md and _notify_kind(text) == "fail") else 3}), j, "POST")
     if t == "gotify":
         base = str(p.get("url", "")).strip().rstrip("/")
         return (f"{base}/message?token={str(p.get('token', '')).strip()}",
-                body({"title": title, "message": _clip(text, CHANNEL_LIMITS["gotify"]),
-                      "priority": 5}), j, "POST")
+                body({"title": title,
+                      "message": _clip(_plain_md(text) if _notify_format() == "markdown" else text,
+                                       CHANNEL_LIMITS["gotify"]),
+                      "priority": 7 if (_notify_format() == "markdown" and _notify_kind(text) == "fail") else 5,
+                      **({"extras": {"client::display": {"contentType": "text/markdown"}}}
+                         if _notify_format() == "markdown" else {})}), j, "POST")
     return (str(p.get("url", "")).strip(),
             body({"text": _clip(text, CHANNEL_LIMITS["generic"])}), j, "POST")
 
