@@ -33,7 +33,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.3.4"
+APP_VERSION = "1.3.5"
 
 # 功能模块：界面显隐 + 后端是否加载，都由它们决定
 # base 永远开着（同舟最小可用的形态就是"本机目录搬运"）
@@ -801,6 +801,36 @@ CHANNEL_TYPES = {
 }
 
 
+# 各平台的单条消息上限（字符数；企业微信按字节算，单独处理）。
+# 超了平台会整条退回，所以宁可截断加省略号，也别让通知发不出去。
+CHANNEL_LIMITS = {
+    "wecom": 2000,        # 2048 字节，中文按 3 字节算，留点余量
+    "dingtalk": 18000,    # 20000 字符
+    "feishu": 20000,
+    "telegram": 3900,     # 4096 字符
+    "serverchan": 30000,  # 32KB
+    "pushplus": 18000,
+    "gotify": 30000,
+    "ntfy": 4000,
+    "bark": 3000,
+    "generic": 20000,
+}
+
+
+def _clip(text, limit, by_bytes=False):
+    """把消息裁到平台能收下的长度，末尾标一下被截断了。"""
+    if not limit:
+        return text
+    if by_bytes:
+        raw = text.encode("utf-8")
+        if len(raw) <= limit:
+            return text
+        return raw[:max(0, limit - 3)].decode("utf-8", "ignore") + "…"
+    if len(text) <= limit:
+        return text
+    return text[:max(0, limit - 1)] + "…"
+
+
 def _channel_request(ch, text, title="同舟 SyncArk"):
     """把一条消息翻译成各平台要的请求。返回 (url, data, headers, method)。"""
     t = ch.get("type")
@@ -813,10 +843,12 @@ def _channel_request(ch, text, title="同舟 SyncArk"):
     if t == "wecom":
         key = str(p.get("key", "")).strip()
         return (f"https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key={key}",
-                body({"msgtype": "text", "text": {"content": text}}), j, "POST")
+                body({"msgtype": "text",
+                      "text": {"content": _clip(text, 2048, by_bytes=True)}}), j, "POST")
     if t == "feishu":
         return (str(p.get("webhook", "")).strip(),
-                body({"msg_type": "text", "content": {"text": text}}), j, "POST")
+                body({"msg_type": "text",
+                      "content": {"text": _clip(text, CHANNEL_LIMITS["feishu"])}}), j, "POST")
     if t == "dingtalk":
         url = str(p.get("webhook", "")).strip()
         secret = str(p.get("secret", "")).strip()
@@ -827,34 +859,73 @@ def _channel_request(ch, text, title="同舟 SyncArk"):
             ts = str(int(time.time() * 1000))
             sign = base64.b64encode(hmac.new(secret.encode(), f"{ts}\n{secret}".encode(),
                                              hashlib.sha256).digest())
-            url += f"&timestamp={ts}&sign={urllib.parse.quote_plus(sign)}"
-        return url, body({"msgtype": "text", "text": {"content": text}}), j, "POST"
+            # 有人复制的是不带 access_token 的半截地址，这时得用 ? 起头，不能直接接 &
+            sep = "&" if "?" in url else "?"
+            url += f"{sep}timestamp={ts}&sign={urllib.parse.quote_plus(sign)}"
+        return url, body({"msgtype": "text",
+                          "text": {"content": _clip(text, CHANNEL_LIMITS["dingtalk"])}}), j, "POST"
     if t == "serverchan":
         key = str(p.get("sendkey", "")).strip()
         return (f"https://sctapi.ftqq.com/{key}.send",
-                urllib.parse.urlencode({"title": title, "desp": text}).encode(),
+                urllib.parse.urlencode({"title": title,
+                                        "desp": _clip(text, CHANNEL_LIMITS["serverchan"])}).encode(),
                 {"Content-Type": "application/x-www-form-urlencoded"}, "POST")
     if t == "pushplus":
         return ("https://www.pushplus.plus/send",
                 body({"token": str(p.get("token", "")).strip(), "title": title,
-                      "content": text.replace("\n", "<br>"), "template": "html"}), j, "POST")
+                      "content": _clip(text, CHANNEL_LIMITS["pushplus"]).replace("\n", "<br>"),
+                      "template": "html"}), j, "POST")
     if t == "telegram":
         return (f"https://api.telegram.org/bot{str(p.get('token', '')).strip()}/sendMessage",
-                body({"chat_id": str(p.get("chat_id", "")).strip(), "text": text}), j, "POST")
+                body({"chat_id": str(p.get("chat_id", "")).strip(),
+                      "text": _clip(text, CHANNEL_LIMITS["telegram"])}), j, "POST")
     if t == "bark":
         base = str(p.get("url", "")).strip().rstrip("/")
-        return (f"{base}/{urllib.parse.quote(title)}/{urllib.parse.quote(text)}", None, {}, "GET")
+        # 以前是把标题和正文拼在路径里，正文一出现 / 就被当成路径分隔符，直接 404；
+        # 改成 POST 到 base，内容放 body。
+        return (base, body({"title": title,
+                            "body": _clip(text, CHANNEL_LIMITS["bark"]),
+                            "group": "SyncArk"}), j, "POST")
     if t == "ntfy":
         base = str(p.get("url", "https://ntfy.sh")).strip().rstrip("/")
         topic = str(p.get("topic", "")).strip()
-        return (f"{base}/{topic}", text.encode(),
-                {"Title": title.encode("utf-8").decode("latin-1", "ignore"),
-                 "Content-Type": "text/plain; charset=utf-8"}, "POST")
+        # 用 JSON publish：标题里的中文走 body，不用再往 HTTP 头里塞 UTF-8
+        return (base, body({"topic": topic, "title": title,
+                            "message": _clip(text, CHANNEL_LIMITS["ntfy"]),
+                            "priority": 3}), j, "POST")
     if t == "gotify":
         base = str(p.get("url", "")).strip().rstrip("/")
         return (f"{base}/message?token={str(p.get('token', '')).strip()}",
-                body({"title": title, "message": text, "priority": 5}), j, "POST")
-    return (str(p.get("url", "")).strip(), body({"text": text}), j, "POST")
+                body({"title": title, "message": _clip(text, CHANNEL_LIMITS["gotify"]),
+                      "priority": 5}), j, "POST")
+    return (str(p.get("url", "")).strip(),
+            body({"text": _clip(text, CHANNEL_LIMITS["generic"])}), j, "POST")
+
+
+def _channel_err_text(raw):
+    """平台把原因写在 body 里，尽量把它翻出来，比 "HTTP 400" 有用。"""
+    try:
+        j = json.loads(raw)
+        if isinstance(j, dict):
+            for k in ("message", "errmsg", "msg", "error", "description", "info", "detail"):
+                v = j.get(k)
+                if isinstance(v, str) and v.strip():
+                    return v.strip()[:120]
+    except Exception:
+        pass
+    return ""
+
+
+def _channel_http_hint(code):
+    return {
+        400: "请求格式不对，检查地址和参数",
+        401: "没有权限，Key / Token 可能不对",
+        403: "被拒绝了，检查 Key / Token 或机器人是否被移除",
+        404: "地址不对，Webhook 路径可能少了一段",
+        413: "内容太长，被平台拒收",
+        429: "发得太频繁，被平台限流了",
+        500: "平台自己出错了，晚点再试",
+    }.get(code, "")
 
 
 def send_to_channel(ch, text, title="同舟 SyncArk"):
@@ -874,8 +945,26 @@ def send_to_channel(ch, text, title="同舟 SyncArk"):
         except Exception:
             pass
         return True, ""
+    except urllib.error.HTTPError as e:
+        # 平台喜欢用 4xx 把原因写在 body 里，光看 "HTTP Error 403" 没法排查
+        try:
+            raw = e.read().decode("utf-8", "ignore")
+        except Exception:
+            raw = ""
+        why = _channel_err_text(raw)
+        if why:
+            return False, f"HTTP {e.code}：{why}"
+        hint = _channel_http_hint(e.code)
+        return False, f"HTTP {e.code}{('：' + hint) if hint else ''}{('｜' + raw[:120]) if raw else ''}"
     except Exception as e:
-        return False, str(e)[:160]
+        msg = str(e)
+        if "Connection refused" in msg or "Errno 111" in msg:
+            msg = "连不上这个地址：端口没开，或者地址写错了"
+        elif "Name or service not known" in msg or "nodename nor servname" in msg:
+            msg = "解析不了这个域名"
+        elif "timed out" in msg.lower():
+            msg = "等太久没回应，对方可能不通或在墙外"
+        return False, msg[:160]
 
 
 def notify_channels():
