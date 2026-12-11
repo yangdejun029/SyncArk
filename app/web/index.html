@@ -979,9 +979,9 @@ function tileStatus(t){
   }
   if (t.key === 'removable'){
     const n = st.volumes;
-    const agOn = !!(S.agent && S.agent.online);
+    const agOn = !!(S.agent && S.agent.online) || S.volumes_from === 'local';
     if (n > 0) return {cls:'ok', text:`认出 ${n} 个外接卷 · ${st.tasks?`${st.tasks} 个任务`:'点开建任务'}`};
-    if (!agOn) return {cls:'', text:'要装主机代理才认盘 → 去设置'};
+    if (!agOn) return {cls:'', text:'容器里看不到盘 → 把挂载点 bind 进来，或装主机代理'};
     return {cls:'', text:'现在没插盘 · 插上就认出来'};
   }
   if (t.key === 'local'){
@@ -1026,7 +1026,8 @@ function tileClick(key){
   if (key === 'peer') return showTab('pair');
   if (key === 'local') return openTask();
   if (key === 'removable' || key === 'sdcard'){
-    if (!(S.agent && S.agent.online)) return toast('先在设置里把「主机代理」跑起来，它才能把插拔告诉我');
+    if (!(S.agent && S.agent.online) && S.volumes_from !== 'local')
+      return toast('容器现在还看不到外接盘：把 /media 这类挂载点 bind 进容器（或装主机代理）');
     return openTask(null, 'removable');
   }
 }
@@ -1048,7 +1049,7 @@ function moduleStatusText(k){
   if (k === 'peer') return {cls: st.peers?'ok':'', text: st.peers ? `已配对 ${st.peers} 台设备${st.online?` · ${st.online} 台在线`:''}${st.tasks?` · ${st.tasks} 个任务`:''}` : '已开启，还没配对任何设备'};
   if (k === 'removable'){
     const n = st.volumes;
-    const agOn = !!(S.agent && S.agent.online);
+    const agOn = !!(S.agent && S.agent.online) || (n > 0 && S.volumes_from === 'local');
     if (n > 0) return {cls:'ok', text:`认到 ${n} 个外接卷 · ${agOn?'插上就跑已生效':'主机代理没跑，只能手动点'}${st.tasks?` · ${st.tasks} 个卷任务`:''}`};
     if (n === 0) return {cls:'', text:'已开启 · 现在没插外接盘，插一块它就能认出来'};
     return {cls:'', text:'已开启，但这台机器上看不到块设备（容器里需要挂 /dev 或用主机代理）'};
@@ -1088,12 +1089,12 @@ function renderAgent(){
   if (!box) return;
   if (!module_on_removable()){ box.innerHTML = ''; return; }
   const ag = S.agent || {};
-  const vols = S.agent_volumes || [];
+  const vols = (S.volumes || S.agent_volumes || []);
   const online = !!ag.online;
   const seen = ag.last_seen ? Math.max(0, Math.round(Date.now()/1000 - ag.last_seen)) : 0;
   const stLine = online
     ? `<span style="color:var(--green);font-weight:650">● 代理在线</span> · ${esc(ag.host||'?')} · 最近 ${seen}s 前上报`
-    : `<span style="color:var(--amber);font-weight:650">● 代理没在跑</span> · 插拔事件现在传不进来，下面手动也能建任务`;
+    : `<span style="color:var(--amber);font-weight:650">● 代理没装</span> · 容器自己在看盘（${vols.length} 个）。装代理只是为了更准、更快，以及 Windows 用`;
   const volHtml = vols.length ? vols.map(v=>`
     <div class="item" style="margin:8px 0 0">
       <div class="t">🖴 ${esc(v.label || v.name || '未命名卷')}
@@ -1671,7 +1672,7 @@ function openTask(id, fromVolume){
   $('fVolWrap').style.display = volMode ? '' : 'none';
   $('fPeerWrap').style.display = volMode ? 'none' : '';
   if (volMode){
-    const vols = S.agent_volumes || [];
+    const vols = (S.volumes || S.agent_volumes || []);
     const cur = t ? t.volume_key : '';
     $('fVolume').innerHTML = vols.length
       ? vols.map(v=>`<option value="${esc(v.key)}">${esc(v.label||v.name||'未命名')} · ${esc(v.mountpoint)}</option>`).join('')
@@ -1745,7 +1746,7 @@ function taskKind(t){
 /* 这块盘现在插着吗（按 volume_key / 标签对一下代理报上来的卷） */
 function volPresent(t){
   const k = t.volume_key || '';
-  return (S.agent_volumes || []).some(v =>
+  return ((S.volumes || S.agent_volumes || [])).some(v =>
     (v.key && v.key === k) || (v.uuid && 'uuid:'+v.uuid === k) ||
     (v.label && v.label === k) || v.mountpoint === k);
 }

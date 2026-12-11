@@ -29,7 +29,7 @@ try:
 except Exception:      # 卷检测只是可选能力，导不进来不能拖垮主程序
     _list_volumes = None
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 
 # 功能模块：界面显隐 + 后端是否加载，都由它们决定
 # base 永远开着（同舟最小可用的形态就是"本机目录搬运"）
@@ -92,6 +92,8 @@ cancel_requested = set()
 retry_state = {}      # task_id -> {"tries": n, "at": ts}  失败后的自动重试
 _speed_track = {}     # task_id -> (已传字节, 时间)，用来自己算速度
 agent_volumes = []    # 主机代理上报的当前卷快照
+local_volumes = []    # 容器自己看到的卷（/media 之类的 bind mount 就靠这个，不需要装代理）
+local_vol_keys = None # 上一轮的本机卷 key 集合，用来判断"新插进来一块"
 agent_seen = {"host": "", "platform": "", "last_seen": 0}
 start_lock = threading.Lock()
 pending_start = set()
@@ -194,10 +196,7 @@ def _volume_count():
         return len(agent_volumes)
     if _list_volumes is None:
         return -1
-    try:
-        return len(_list_volumes())
-    except Exception:
-        return -1
+    return len(local_volumes)
 
 
 def module_stats():
@@ -1388,7 +1387,7 @@ def volume_mount(key):
     """按卷标识找它当前挂在哪。代理没上报或卷已拔出就返回空串。"""
     if not key:
         return ""
-    for v in agent_volumes:
+    for v in list(agent_volumes) + list(local_volumes):
         if key in (v.get("key"), v.get("label"), v.get("uuid"), v.get("mountpoint")):
             return v.get("mountpoint") or ""
     return ""
@@ -1740,9 +1739,63 @@ def start_task_async(task_id, manual=False):
     return True
 
 
+def fire_attach(v):
+    """一块盘刚出现：把盯着它的任务都点着。代理上报和本机轮询共用这一份逻辑。"""
+    label = v.get("label") or v.get("name") or "未命名卷"
+    mp = v.get("mountpoint") or ""
+    hit = []
+    for t in list(cfg.get("tasks", [])):
+        if t.get("src_kind") != "removable" or not t.get("enabled") or t.get("paused"):
+            continue
+        if t.get("trigger") != "attach":
+            continue
+        if t.get("volume_key") not in (v.get("key"), v.get("label"), v.get("uuid"), mp):
+            continue
+        if start_task_async(t["id"], manual=False):
+            hit.append(t["id"])
+            log_line(t["id"], f"{label} 插上了，按规则立刻开跑")
+    return hit
+
+
+def poll_local_volumes():
+    """不装代理也能"插上就跑"：容器自己每几秒看一眼，多出来一块盘就触发。
+
+    前提是这块盘的挂载点（或它的上一级，比如 /media）已经 bind mount 进容器。
+    群晖、威联通、飞牛这类 NAS 插上 U 盘会自动挂到 /volumeUSB1 之类，只要把它挂进来就行。
+    """
+    global local_volumes, local_vol_keys
+    if not module_on("removable") or _list_volumes is None:
+        return []
+    if agent_online():          # 代理在跑就让代理负责，避免同一块盘触发两遍
+        return []
+    try:
+        vols = [v for v in _list_volumes() if isinstance(v, dict)]
+    except Exception:
+        return []
+    keys = {v.get("key") for v in vols if v.get("key")}
+    fired = []
+    if local_vol_keys is not None:
+        for v in vols:
+            if v.get("key") and v["key"] not in local_vol_keys:
+                label = v.get("label") or v.get("name") or "未命名卷"
+                log_line("system", f"检测到接入：{label} → {v.get('mountpoint')}")
+                fired += fire_attach(v)
+    local_vol_keys = keys
+    local_volumes = vols
+    return fired
+
+
 def scheduler_loop():
+    try:
+        poll_local_volumes()
+    except Exception:
+        pass
+    tick = 0
     while True:
         try:
+            tick += 1
+            if tick % 2 == 1:      # 循环 3 秒一次，卷扫描 6 秒一次，别把 NAS 的盘吵醒
+                poll_local_volumes()
             now = time.time()
             for t in list(cfg.get("tasks", [])):
                 if not t.get("enabled") or t.get("paused") or running.get(t["id"]):
@@ -2208,6 +2261,8 @@ def snapshot():
                   "host": agent_seen.get("host", ""), "platform": agent_seen.get("platform", ""),
                   "last_seen": agent_seen.get("last_seen", 0)},
         "agent_volumes": agent_volumes,
+        "volumes": agent_volumes if agent_online() else local_volumes,
+        "volumes_from": "agent" if agent_online() else "local",
     }
 
 
@@ -2319,14 +2374,7 @@ class Handler(BaseHTTPRequestHandler):
             mp = v.get("mountpoint") or ""
             if ev.get("event") == "add":
                 log_line("system", f"检测到接入：{label} → {mp}")
-                for t in list(cfg.get("tasks", [])):
-                    if t.get("src_kind") != "removable" or not t.get("enabled") or t.get("paused"):
-                        continue
-                    if t.get("volume_key") not in (v.get("key"), v.get("label"), v.get("uuid"), mp):
-                        continue
-                    if start_task_async(t["id"], manual=False):
-                        triggered.append(t["id"])
-                        log_line(t["id"], f"{label} 插上了，按规则立刻开跑")
+                triggered += fire_attach(v)
             elif ev.get("event") == "remove":
                 log_line("system", f"设备已移除：{label}（原挂载点 {mp}）")
         try:

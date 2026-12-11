@@ -125,28 +125,44 @@ docker run -d --name syncark --restart unless-stopped --network host \
 
 ## 可移动介质：插上就跑
 
-U 盘、移动硬盘、SD 卡插进那台机器，同舟自动把里面的东西搬过来。这条链路分两头：
+U 盘、移动硬盘、SD 卡插进那台机器，同舟自动把里面的东西搬过来。有两条路，选一条就行。
 
-- **容器**：照常跑控制台和 rsync，负责搬文件；
-- **主机代理**：跑在宿主机上的一个小脚本，负责「看盘」，它只能访问宿主机，所以盘插进来看得见。
+### 方式一：什么都不用装（推荐，先试这个）
 
-### 为什么需要主机代理
+NAS 插上 U 盘会自动挂载到 `/volumeUSB1`、`/media/usb0` 这类位置。只要把这个挂载点（或它的上一级）bind 进容器，容器自己就能看见盘，插上自动跑：
 
-容器里的 `/dev` 和挂载点是隔离的，宿主机的盘插上，容器里看不见。代理在宿主机上每 2 秒扫一次块设备，发现变化就把「哪块盘、什么卷标、挂载在哪、多少容量」报给容器；容器据此决定要不要开跑。代理只上报，不碰文件，权限很小。
+```yaml
+    volumes:
+      - /volume1/docker/syncark/data:/data
+      - /volumeUSB1:/usb                 # 群晖：USB 口都在这
+      # - /media:/media                  # 通用 Linux
+      # - /mnt:/mnt                      # 飞牛 / 威联通常见
+      # - /share/external:/share/external # 群晖外接设备
+```
 
-### 装代理
+挂好之后什么都不用配：同舟每 6 秒看一眼，发现多出来一块盘就按任务规则开跑。设置页「可移动介质」那行会显示「认到 N 个外接卷」，概览对应方块也会亮。
 
-宿主机需要 Python 3.8+ 和 rsync：
+这条路的好处是零安装、不开额外端口、不用 root。**缺点是容器只能看到已经挂进容器的路径**，如果你的 NAS 把盘挂在别的目录，得自己加一行 bind。
+
+### 方式二：装个主机代理（容器看不见盘时再用）
+
+容器是隔离的，有些场景它就是看不见宿主机的盘（自定义挂载路径、非 Linux 宿主、Windows）。这时候在宿主机上跑一个小脚本，它负责「看盘」，容器负责「搬文件」：
 
 ```
-# 从仓库拷两个文件到宿主机
-scp agent/syncark-agent.py app/volumes.py user@nas:/volume1/docker/syncark-agent/
+# 一行装好：下载脚本 + 写 systemd 单元 + 启动
+curl -fsSL https://raw.githubusercontent.com/yangdejun029/SyncArk/main/scripts/install-agent.sh \
+  | sudo SYNCARK_URL=http://192.168.1.10:18089 bash
+```
 
-# 设置页 → 功能模块 → 可移动介质 → 主机代理，取一个 Token
+脚本会问你要一个 Token（设置页 → 功能模块 → 可移动介质 → 主机代理 → 复制），然后自己写好 `systemd` 单元并启动。看到「已把当前状态报给控制台」，设置页那行就变成「● 代理在线」。
+
+手动跑也行，需要 Python 3.8+，**两个文件放在同一个目录**（代理要 import 卷检测模块）：
+
+```
+scp agent/syncark-agent.py app/volumes.py user@nas:/volume1/docker/syncark-agent/
+cd /volume1/docker/syncark-agent
 SYNCARK_URL=http://192.168.1.10:18089 SYNCARK_TOKEN=<token> ./syncark-agent.py
 ```
-
-跑通了会看到「已把当前状态报给控制台」，设置页那行变成「● 代理在线」。
 
 参数也能写进同目录的 `agent.json`：
 
@@ -154,40 +170,11 @@ SYNCARK_URL=http://192.168.1.10:18089 SYNCARK_TOKEN=<token> ./syncark-agent.py
 {"url": "http://192.168.1.10:18089", "token": "……", "interval": 2}
 ```
 
-开机自启用 systemd（Linux）：
-
-```ini
-[Unit]
-Description=SyncArk Agent
-After=network-online.target
-
-[Service]
-WorkingDirectory=/volume1/docker/syncark-agent
-Environment=SYNCARK_URL=http://192.168.1.10:18089
-Environment=SYNCARK_TOKEN=……
-ExecStart=/usr/bin/python3 /volume1/docker/syncark-agent/syncark-agent.py
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Windows 上用「任务计划程序」建一个「登录时运行」，程序填 `pythonw.exe syncark-agent.py`。
-
-### 让容器看得见盘
-
-代理只负责报，搬文件的是容器。所以 compose 里得把盘的挂载点 bind 进去，否则代理报得上来、容器却搬不动（设置页会提示「挂载点容器里看不到」）：
-
-```yaml
-    volumes:
-      - /volume1/docker/syncark/data:/data
-      - /volumeUSB1/usbshare:/usb            # 群晖的 USB 口
-      # - /media:/media                      # 通用 Linux
-```
+两种方式同时开着不会打架：代理在线时由代理负责触发，容器不再重复扫。
 
 ### 建一个插上就跑的任务
 
-设置页「认到的卷」里点「建同步任务」，或者在概览的「U 盘、移动硬盘」方块里点进去：
+设置页「认到的卷」里点「建同步任务」，或在概览的「U 盘、移动硬盘」方块点进去：
 
 | 项 | 说明 |
 | --- | --- |
