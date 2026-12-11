@@ -33,7 +33,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.3.5"
+APP_VERSION = "1.3.6"
 
 # 功能模块：界面显隐 + 后端是否加载，都由它们决定
 # base 永远开着（同舟最小可用的形态就是"本机目录搬运"）
@@ -124,7 +124,8 @@ def default_config():
         "notify": {"enabled": False, "webhook": "", "on": "fail",
                    "channels": [], "offline_enabled": False, "offline_hours": 24,
                    "done_enabled": False, "done_idle_min": 3,
-                   "on_start": False, "skip_empty": True, "fail_threshold": 3},
+                   "on_start": False, "skip_empty": True, "fail_threshold": 3,
+                   "format": "text"},
         "auth": {"enabled": False, "user": "admin", "salt": "", "hash": "", "sessions": {}},
         "startup_sync": False,
         "startup_delay": 15,
@@ -831,6 +832,47 @@ def _clip(text, limit, by_bytes=False):
     return text[:max(0, limit - 1)] + "…"
 
 
+def _notify_format():
+    return (cfg.get("notify") or {}).get("format") or "text"
+
+
+def _md_color(head):
+    """按消息首行的语义挑个颜色：成功绿、失败橙红、途中灰。"""
+    if "❌" in head or "失败" in head or "异常" in head:
+        return "warning"
+    if "🔄" in head or "开始" in head:
+        return "comment"
+    if "⏸" in head or "等待" in head or "离线" in head or "⚠" in head:
+        return "warning"
+    return "info"
+
+
+def _wecom_markdown(text):
+    """企业微信 markdown：首行加粗上色，其余每行做成引用，手机上更好扫。"""
+    lines = [l.rstrip() for l in text.splitlines()]
+    if not lines:
+        return text
+    head = lines[0].strip()
+    rest = [l for l in lines[1:] if l.strip()]
+    out = [f'**<font color="{_md_color(head)}">{head}</font>**']
+    if rest:
+        out.append("")
+        out.extend(f"> {l}" for l in rest)
+    return "\n".join(out)
+
+
+def _dingtalk_markdown(text):
+    """钉钉 markdown 不支持 font color，用三级标题 + 列表来分层。"""
+    lines = [l.rstrip() for l in text.splitlines()]
+    if not lines:
+        return text
+    head = lines[0].strip()
+    rest = [l for l in lines[1:] if l.strip()]
+    out = [f"### {head}"]
+    out.extend(f"- {l}" for l in rest)
+    return "\n".join(out)
+
+
 def _channel_request(ch, text, title="同舟 SyncArk"):
     """把一条消息翻译成各平台要的请求。返回 (url, data, headers, method)。"""
     t = ch.get("type")
@@ -842,9 +884,14 @@ def _channel_request(ch, text, title="同舟 SyncArk"):
 
     if t == "wecom":
         key = str(p.get("key", "")).strip()
-        return (f"https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key={key}",
-                body({"msgtype": "text",
-                      "text": {"content": _clip(text, 2048, by_bytes=True)}}), j, "POST")
+        url = f"https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key={key}"
+        if _notify_format() == "markdown":
+            # markdown 的上限是 4096 字节，比 text 的 2048 松一倍
+            return (url, body({"msgtype": "markdown",
+                               "markdown": {"content": _clip(_wecom_markdown(text), 4096, by_bytes=True)}}),
+                    j, "POST")
+        return (url, body({"msgtype": "text",
+                           "text": {"content": _clip(text, 2048, by_bytes=True)}}), j, "POST")
     if t == "feishu":
         return (str(p.get("webhook", "")).strip(),
                 body({"msg_type": "text",
@@ -862,6 +909,11 @@ def _channel_request(ch, text, title="同舟 SyncArk"):
             # 有人复制的是不带 access_token 的半截地址，这时得用 ? 起头，不能直接接 &
             sep = "&" if "?" in url else "?"
             url += f"{sep}timestamp={ts}&sign={urllib.parse.quote_plus(sign)}"
+        if _notify_format() == "markdown":
+            md = _dingtalk_markdown(text)
+            return url, body({"msgtype": "markdown",
+                              "markdown": {"title": title,
+                                           "text": _clip(md, CHANNEL_LIMITS["dingtalk"])}}), j, "POST"
         return url, body({"msgtype": "text",
                           "text": {"content": _clip(text, CHANNEL_LIMITS["dingtalk"])}}), j, "POST"
     if t == "serverchan":
@@ -3704,6 +3756,8 @@ class Handler(BaseHTTPRequestHandler):
                             n["offline_hours"] = max(1, min(720, int(nn["offline_hours"] or 24)))
                         except Exception:
                             pass
+                    if nn.get("format") in ("text", "markdown"):
+                        n["format"] = nn["format"]
                 if "startup_sync" in d:
                     cfg["startup_sync"] = bool(d["startup_sync"])
                 if "startup_delay" in d:

@@ -602,6 +602,12 @@
           <option value="all">每轮同步都通知</option>
         </select>
       </label>
+      <label class="field"><span>消息格式（企业微信群机器人、钉钉生效）</span>
+        <select id="setNotifyFmt" onchange="notifySubOn(this)">
+          <option value="text">纯文本（兼容性最好）</option>
+          <option value="markdown">富文本（标题加粗、成功失败带颜色）</option>
+        </select></label>
+      <div class="hint" style="margin:-6px 0 14px">富文本只影响企业微信和钉钉；其他渠道、以及 Server酱 这类只收纯文本的，照旧发文字。</div>
       <label class="field" style="margin:4px 0 14px"><span>连续失败几次才通知（中间不吵你）</span><input id="setFailStreak" type="number" min="1" max="50" onchange="notifySubOn(this)"></label>
       <div class="switch" style="margin:4px 0 6px">
         <input type="checkbox" id="setOnStart" onchange="notifySubOn(this)"><label for="setOnStart">任务开始同步时也发一条（知道它动起来了）</label>
@@ -1843,6 +1849,7 @@ async function refresh(){
   $('setNotify').checked = !!nf.enabled;
   $('setNotifyOn').value = nf.on || 'fail';
   $('setOffline').checked = !!nf.offline_enabled;
+  if ($('setNotifyFmt')) $('setNotifyFmt').value = nf.format || 'text';
   $('setBrowse').checked = S.ui_browse !== false;
   $('setDiag').checked = S.ui_diag !== false;
   $('setProgress').checked = S.progress_enabled !== false;
@@ -2817,6 +2824,7 @@ async function savePrefs(){
 async function saveNotifySilent(){
   const r = await api('/api/settings', {notify: {
     enabled: $('setNotify').checked, on: $('setNotifyOn').value,
+    format: $('setNotifyFmt') ? $('setNotifyFmt').value : 'text',
     done_enabled: $('setDone').checked, done_idle_min: parseInt($('setDoneIdle').value || '3', 10),
     on_start: $('setOnStart').checked, skip_empty: $('setSkipEmpty').checked,
     fail_threshold: parseInt($('setFailStreak').value || '3', 10),
@@ -2853,6 +2861,7 @@ async function saveNotify(){
                               progress_enabled: $('setProgress').checked});
   const r = await api('/api/settings', {notify: {
     enabled: $('setNotify').checked, on: $('setNotifyOn').value,
+    format: $('setNotifyFmt') ? $('setNotifyFmt').value : 'text',
     done_enabled: $('setDone').checked, done_idle_min: parseInt($('setDoneIdle').value || '3', 10),
     offline_enabled: $('setOffline').checked, offline_hours: parseInt($('setOfflineHours').value || '24', 10)
   }});
@@ -2861,7 +2870,7 @@ async function saveNotify(){
 function syncNotifySubs(){
   const on = $('setNotify').checked;
   const box = $('notifySubs'); if (box) box.style.opacity = on ? 1 : 0.5;
-  ['setNotifyOn','setFailStreak','setOnStart','setSkipEmpty','setDone','setDoneIdle','setOffline','setOfflineHours']
+  ['setNotifyOn','setNotifyFmt','setFailStreak','setOnStart','setSkipEmpty','setDone','setDoneIdle','setOffline','setOfflineHours']
     .forEach(id=>{ const el = $(id); if (el) el.disabled = !on; });
 }
 
