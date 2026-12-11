@@ -33,7 +33,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.3.7"
+APP_VERSION = "1.3.8"
 
 # 功能模块：界面显隐 + 后端是否加载，都由它们决定
 # base 永远开着（同舟最小可用的形态就是"本机目录搬运"）
@@ -832,7 +832,12 @@ def _clip(text, limit, by_bytes=False):
     return text[:max(0, limit - 1)] + "…"
 
 
-def _notify_format():
+def _notify_format(ch=None):
+    """单个渠道可以自己选格式；没选（空）就跟随设置里的全局开关。"""
+    if ch:
+        f = (ch.get("params") or {}).get("format")
+        if f in ("text", "markdown"):
+            return f
     return (cfg.get("notify") or {}).get("format") or "text"
 
 
@@ -872,15 +877,26 @@ def _plain_md(text):
     return "**" + _esc_md(lines[0].strip()) + "**\n\n" + "\n".join(f"- {_esc_md(l)}" for l in lines[1:])
 
 
-def _feishu_post(text, title):
-    """飞书 post 富文本：首行加粗，一行一段。飞书不支持正文字色，只能靠加粗分层。"""
+def _feishu_card(text, title):
+    """飞书 interactive 卡片：顶栏按结果染色（绿/红/橙/灰），正文用 lark_md。
+
+    post 富文本没有颜色，卡片有 header.template，一眼就能看出这轮成没成。
+    """
     lines = [l.rstrip() for l in text.splitlines()]
-    head = lines[0].strip() if lines else title
-    content = [[{"tag": "text", "text": head, "style": ["bold"]}]]
-    for l in lines[1:]:
-        if l.strip():
-            content.append([{"tag": "text", "text": l}])
-    return {"zh_cn": {"title": title, "content": content}}
+    head = (lines[0].strip() if lines else "") or title
+    rest = [l for l in lines[1:] if l.strip()]
+    tpl = {"ok": "green", "fail": "red", "warn": "orange", "info": "grey"}.get(_notify_kind(text), "blue")
+    elements = []
+    if rest:
+        elements.append({"tag": "div",
+                         "text": {"tag": "lark_md", "content": "\n".join(_esc_md(l) for l in rest)}})
+    elements.append({"tag": "note",
+                     "elements": [{"tag": "plain_text", "content": time.strftime("%Y-%m-%d %H:%M:%S")}]})
+    return {"msg_type": "interactive",
+            "card": {"config": {"wide_screen_mode": True},
+                     "header": {"template": tpl,
+                                "title": {"tag": "plain_text", "content": _clip(head, 60)}},
+                     "elements": elements}}
 
 
 def _tg_html(text):
@@ -940,6 +956,9 @@ def _channel_request(ch, text, title="同舟 SyncArk"):
     """把一条消息翻译成各平台要的请求。返回 (url, data, headers, method)。"""
     t = ch.get("type")
     p = ch.get("params") or {}
+
+    def fmt():
+        return _notify_format(ch)
     j = {"Content-Type": "application/json"}
 
     def body(obj):
@@ -948,7 +967,7 @@ def _channel_request(ch, text, title="同舟 SyncArk"):
     if t == "wecom":
         key = str(p.get("key", "")).strip()
         url = f"https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key={key}"
-        if _notify_format() == "markdown":
+        if fmt() == "markdown":
             # markdown 的上限是 4096 字节，比 text 的 2048 松一倍
             return (url, body({"msgtype": "markdown",
                                "markdown": {"content": _clip(_wecom_markdown(text), 4096, by_bytes=True)}}),
@@ -957,10 +976,8 @@ def _channel_request(ch, text, title="同舟 SyncArk"):
                            "text": {"content": _clip(text, 2048, by_bytes=True)}}), j, "POST")
     if t == "feishu":
         url = str(p.get("webhook", "")).strip()
-        if _notify_format() == "markdown":
-            return (url, body({"msg_type": "post",
-                               "content": {"post": _feishu_post(_clip(text, CHANNEL_LIMITS["feishu"]), title)}}),
-                    j, "POST")
+        if fmt() == "markdown":
+            return (url, body(_feishu_card(_clip(text, CHANNEL_LIMITS["feishu"]), title)), j, "POST")
         return (url, body({"msg_type": "text",
                            "content": {"text": _clip(text, CHANNEL_LIMITS["feishu"])}}), j, "POST")
     if t == "dingtalk":
@@ -976,7 +993,7 @@ def _channel_request(ch, text, title="同舟 SyncArk"):
             # 有人复制的是不带 access_token 的半截地址，这时得用 ? 起头，不能直接接 &
             sep = "&" if "?" in url else "?"
             url += f"{sep}timestamp={ts}&sign={urllib.parse.quote_plus(sign)}"
-        if _notify_format() == "markdown":
+        if fmt() == "markdown":
             md = _dingtalk_markdown(text)
             return url, body({"msgtype": "markdown",
                               "markdown": {"title": title,
@@ -987,18 +1004,18 @@ def _channel_request(ch, text, title="同舟 SyncArk"):
         key = str(p.get("sendkey", "")).strip()
         return (f"https://sctapi.ftqq.com/{key}.send",
                 urllib.parse.urlencode({"title": title,
-                                        "desp": _clip(_plain_md(text) if _notify_format() == "markdown" else text,
+                                        "desp": _clip(_plain_md(text) if fmt() == "markdown" else text,
                                                       CHANNEL_LIMITS["serverchan"])}).encode(),
                 {"Content-Type": "application/x-www-form-urlencoded"}, "POST")
     if t == "pushplus":
         return ("https://www.pushplus.plus/send",
                 body({"token": str(p.get("token", "")).strip(), "title": title,
-                      "content": _clip(_pushplus_html(text) if _notify_format() == "markdown"
+                      "content": _clip(_pushplus_html(text) if fmt() == "markdown"
                                        else _esc_md(text).replace("\n", "<br>"), CHANNEL_LIMITS["pushplus"]),
                       "template": "html"}), j, "POST")
     if t == "telegram":
         url = f"https://api.telegram.org/bot{str(p.get('token', '')).strip()}/sendMessage"
-        if _notify_format() == "markdown":
+        if fmt() == "markdown":
             return (url, body({"chat_id": str(p.get("chat_id", "")).strip(),
                                "text": _clip(_tg_html(text), CHANNEL_LIMITS["telegram"]),
                                "parse_mode": "HTML"}), j, "POST")
@@ -1009,7 +1026,7 @@ def _channel_request(ch, text, title="同舟 SyncArk"):
         # 以前是把标题和正文拼在路径里，正文一出现 / 就被当成路径分隔符，直接 404；
         # 改成 POST 到 base，内容放 body。
         payload = {"title": title, "body": _clip(text, CHANNEL_LIMITS["bark"]), "group": "SyncArk"}
-        if _notify_format() == "markdown":
+        if fmt() == "markdown":
             # Bark 没有富文本，但能让失败消息穿透专注模式，先响起来
             payload["level"] = "timeSensitive" if _notify_kind(text) == "fail" else "active"
         return (base, body(payload), j, "POST")
@@ -1017,7 +1034,7 @@ def _channel_request(ch, text, title="同舟 SyncArk"):
         base = str(p.get("url", "https://ntfy.sh")).strip().rstrip("/")
         topic = str(p.get("topic", "")).strip()
         # 用 JSON publish：标题里的中文走 body，不用再往 HTTP 头里塞 UTF-8
-        md = _notify_format() == "markdown"
+        md = fmt() == "markdown"
         return (base, body({"topic": topic, "title": title,
                             "message": _clip(_plain_md(text) if md else text, CHANNEL_LIMITS["ntfy"]),
                             "priority": 5 if (md and _notify_kind(text) == "fail") else 3}), j, "POST")
@@ -1025,11 +1042,11 @@ def _channel_request(ch, text, title="同舟 SyncArk"):
         base = str(p.get("url", "")).strip().rstrip("/")
         return (f"{base}/message?token={str(p.get('token', '')).strip()}",
                 body({"title": title,
-                      "message": _clip(_plain_md(text) if _notify_format() == "markdown" else text,
+                      "message": _clip(_plain_md(text) if fmt() == "markdown" else text,
                                        CHANNEL_LIMITS["gotify"]),
-                      "priority": 7 if (_notify_format() == "markdown" and _notify_kind(text) == "fail") else 5,
+                      "priority": 7 if (fmt() == "markdown" and _notify_kind(text) == "fail") else 5,
                       **({"extras": {"client::display": {"contentType": "text/markdown"}}}
-                         if _notify_format() == "markdown" else {})}), j, "POST")
+                         if fmt() == "markdown" else {})}), j, "POST")
     return (str(p.get("url", "")).strip(),
             body({"text": _clip(text, CHANNEL_LIMITS["generic"])}), j, "POST")
 
@@ -3935,6 +3952,8 @@ class Handler(BaseHTTPRequestHandler):
             ch = d.get("channel") or {}
             ch["type"] = ch.get("type") if ch.get("type") in CHANNEL_TYPES else "generic"
             ch["params"] = ch.get("params") or {}
+            if ch["params"].get("format") not in ("text", "markdown"):
+                ch["params"].pop("format", None)
             with cfg_lock:
                 n = cfg.setdefault("notify", {})
                 chans = [x for x in (n.get("channels") or []) if x.get("id") != ch.get("id")]

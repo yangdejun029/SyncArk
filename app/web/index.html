@@ -765,6 +765,14 @@
     <label class="field"><span>备注名（可留空）</span><input id="chanName" placeholder="例如：家里的群"></label>
     <div id="chanFields"></div>
     <div class="hint" id="chanHint"></div>
+    <label class="field" id="chanFmtWrap"><span>这条渠道的消息格式</span>
+      <select id="chanFmt">
+        <option value="">跟随全局</option>
+        <option value="text">纯文本</option>
+        <option value="markdown">富文本</option>
+      </select>
+    </label>
+    <div class="hint" id="chanFmtHint"></div>
     <div class="row" style="justify-content:flex-end;margin-top:16px;gap:8px">
       <button class="btn" onclick="testChanForm()">测试这条</button>
       <button class="btn" onclick="document.getElementById('chanMask').classList.remove('on')">取消</button>
@@ -2710,8 +2718,14 @@ function renderChanList(){
   const meta = chanTypes();
   $('chanList').innerHTML = list.length ? list.map(c=>{
     const label = (meta[c.type]||{}).label || c.type;
+    const own = (c.params||{}).format || '';
+    const globalFmt = (S.notify||{}).format || 'text';
+    const eff = own || globalFmt;
+    const fmtTxt = c.type === 'generic' ? '固定纯文本'
+      : (own ? (own === 'markdown' ? '富文本' : '纯文本') : ('跟随全局 · ' + (eff === 'markdown' ? '富文本' : '纯文本')));
     return `<div class="item">
       <div class="t">${esc(c.name||label)} <span class="badge ok">${esc(label)}</span>
+        <span class="badge">${esc(fmtTxt)}</span>
         <span style="margin-left:auto" class="row">
           <button class="btn" onclick="testChanById('${c.id}')">测试</button>
           <button class="btn" onclick="openChan('${c.id}')">编辑</button>
@@ -2730,12 +2744,23 @@ function openChan(id){
   $('chanType').value = editingChan ? editingChan.type : 'wecom';
   $('chanName').value = editingChan ? (editingChan.name||'') : '';
   renderChanFields(editingChan ? editingChan.params : {});
+  $('chanFmt').value = (editingChan && (editingChan.params||{}).format) || '';
   $('chanMask').classList.add('on');
 }
 
 function renderChanFields(values){
   const meta = chanTypes()[$('chanType').value] || {fields:[], hint:''};
   const v = values || {};
+  const t = $('chanType').value;
+  // 通用 Webhook 是我们自己定报文，加不加富文本没区别，直接不显示这一项
+  $('chanFmtWrap').style.display = t === 'generic' ? 'none' : '';
+  $('chanFmtHint').style.display = t === 'generic' ? 'none' : '';
+  if (t !== 'generic') {
+    $('chanFmtHint').textContent = t === 'bark'
+      ? 'Bark 没有富文本，选它只是让失败消息用高优先级提醒，能穿透专注模式。'
+      : (t === 'feishu' ? '富文本是彩色卡片：成功绿、失败红、进行中灰，标题就是消息首行。'
+        : '留空就跟着设置里的全局开关走，想单独给这个群换个样式才需要动。');
+  }
   $('chanFields').innerHTML = (meta.fields||[]).map(([k,label,ph])=>
     `<label class="field"><span>${esc(label)}</span>
       <input id="cf_${k}" value="${esc(v[k]||'')}" placeholder="${esc(ph||'')}"></label>`).join('');
@@ -2747,6 +2772,7 @@ function collectChan(){
   const meta = chanTypes()[type] || {fields:[]};
   const params = {};
   (meta.fields||[]).forEach(([k])=>{ params[k] = ($('cf_'+k) ? $('cf_'+k).value.trim() : ''); });
+  if (type !== 'generic' && $('chanFmt').value) params.format = $('chanFmt').value;
   return {id: editingChan ? editingChan.id : '', type,
           name: $('chanName').value.trim() || meta.label, enabled: true, params};
 }
