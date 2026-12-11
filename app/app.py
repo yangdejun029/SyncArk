@@ -28,8 +28,12 @@ try:
     from volumes import list_volumes as _list_volumes
 except Exception:      # 卷检测只是可选能力，导不进来不能拖垮主程序
     _list_volumes = None
+try:
+    import cloud as cloud_mod
+except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
+    cloud_mod = None
 
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.3.0"
 
 # 功能模块：界面显隐 + 后端是否加载，都由它们决定
 # base 永远开着（同舟最小可用的形态就是"本机目录搬运"）
@@ -61,7 +65,7 @@ SRC_KINDS = {
     "local":     {"label": "本机", "icon": "📁", "ready": True},
     "ssh":       {"label": "对端", "icon": "🖧", "ready": True},
     "removable": {"label": "移动盘", "icon": "🖴", "ready": True},
-    "cloud":     {"label": "网盘", "icon": "☁️", "ready": False},
+    "cloud":     {"label": "网盘", "icon": "☁️", "ready": True},
     "phone":     {"label": "手机", "icon": "📱", "ready": False},
 }
 TRIGGERS = {"interval": "按间隔", "manual": "仅手动", "attach": "插上就跑"}
@@ -212,9 +216,55 @@ def module_stats():
         "peer": {"peers": len(peers), "online": sum(1 for p in peers if p.get("online")),
                  "tasks": kinds.get("ssh", 0)},
         "removable": {"tasks": kinds.get("removable", 0), "volumes": _volume_count()},
-        "cloud": {"tasks": kinds.get("cloud", 0)},
+        "cloud": {"tasks": kinds.get("cloud", 0), "remotes": _cloud_remotes()},
+
         "mobile": {"tasks": kinds.get("phone", 0)},
     }
+
+
+def _cloud_status():
+    if cloud_mod is None:
+        return {"installed": False, "error": "网盘模块没加载", "remotes": [], "config": "", "version": ""}
+    try:
+        return cloud_mod.status()
+    except Exception as e:
+        return {"installed": False, "error": str(e), "remotes": [], "config": "", "version": ""}
+
+
+def _cloud_remotes():
+    if not module_on("cloud"):
+        return -1
+    st = _cloud_status()
+    return len(st.get("remotes") or [])
+
+
+def build_cloud_cmds(task, direction):
+    """拼网盘任务的 rclone 命令。返回值形状和 build_commands 一致：[(说明, argv)]。"""
+    if cloud_mod is None:
+        raise RuntimeError("这个镜像里没有网盘模块")
+    if not cloud_mod.bin_path():
+        raise RuntimeError("容器里没装 rclone，网盘同步用不了")
+    remote = (task.get("cloud_remote") or "").strip()
+    if not remote:
+        raise RuntimeError("这个任务还没选网盘（远端）")
+    cpath = (task.get("cloud_path") or "").strip().lstrip("/")
+    spec = cloud_mod.join_remote(remote, cpath)
+    excludes = [x for x in str(task.get("excludes") or "").split() if x]
+    mode = "sync" if task.get("delete") else "copy"
+    bw = str(task.get("bwlimit") or "").strip()
+    if direction == "pull":
+        dst = (task.get("dst") or "").rstrip("/")
+        if not dst:
+            raise RuntimeError("拉取要填本机目标目录")
+        if not Path(dst).exists():
+            os.makedirs(dst, exist_ok=True)
+        args = cloud_mod.build_transfer(spec, dst, mode=mode, excludes=excludes, bwlimit=bw)
+        return [(f"{spec} → 本机 {dst}", args)]
+    src = (task.get("src") or "").rstrip("/")
+    if not src or not Path(src).is_dir():
+        raise RuntimeError(f"本机目录不存在：{src}")
+    args = cloud_mod.build_transfer(src, spec, mode=mode, excludes=excludes, bwlimit=bw)
+    return [(f"本机 {src} → {spec}", args)]
 
 
 def save_config():
@@ -964,6 +1014,12 @@ def run_streaming(args, on_line=None, on_progress=None, timeout=86400, key=None)
             text = seg.decode("utf-8", "ignore").strip()
             if not text:
                 continue
+            if text.startswith("{"):
+                # rclone 的 JSON 日志行：整行交给调用方解析，别当成 rsync 的进度条
+                lines.append(text)
+                if on_line:
+                    on_line(text)
+                continue
             if re.match(r"^[\d,]+ files?(\.*\.*| to consider)$", text) or \
                     ("%" in text and ("xfr" in text or "to-chk" in text or "B/s" in text)):
                 if on_progress:
@@ -1008,6 +1064,17 @@ def _size_bytes(s):
         return -1
     unit = (m.group(2) or "").upper()
     return v * {"": 1, "K": 1024, "M": 1024 ** 2, "G": 1024 ** 3, "T": 1024 ** 4}[unit]
+
+
+def fmt_bytes(n):
+    """字节数 → 1.2G 这种（rsync 的统计也长这样，两个引擎统计口径统一）。"""
+    n = float(n or 0)
+    if n < 1024:
+        return f"{int(n)}B"
+    for unit, size in (("T", 1 << 40), ("G", 1 << 30), ("M", 1 << 20), ("K", 1 << 10)):
+        if n >= size:
+            return f"{n / size:.2f}{unit}"
+    return f"{int(n)}B"
 
 
 def fmt_bytes_rate(bps):
@@ -1448,20 +1515,26 @@ def run_task(task_id, manual=False):
     _use_progress = (_pv == "on") or (_pv != "off" and cfg.get("progress_enabled", True))
     if not _use_progress:
         notify_start()
+    is_cloud = task.get("src_kind") == "cloud"
+    cloud_tally = {"files": 0, "bytes": 0, "deletes": 0, "errors": 0}
+    seen_stats = {"n": 0}
     try:
         direction = task.get("direction", "push")
-        if not Path(task["src"]).is_dir():
-            raise RuntimeError(f"本机目录不存在：{task['src']}")
-        # 本机搬运时目标目录顺手建出来：rsync 只会建最后一级，父目录没有就报 mkdir failed
-        if peer is None:
-            _dst = (task.get("dst") or "").rstrip("/")
-            if _dst and not Path(_dst).exists():
-                try:
-                    os.makedirs(_dst, exist_ok=True)
-                    log_line(task_id, f"目标目录不存在，已自动建好：{_dst}")
-                except Exception as e:
-                    raise RuntimeError(f"目标目录建不出来：{_dst}（{e}）")
-        cmds = build_commands(task, peer)
+        if is_cloud:
+            cmds = build_cloud_cmds(task, direction)
+        else:
+            if not Path(task["src"]).is_dir():
+                raise RuntimeError(f"本机目录不存在：{task['src']}")
+            # 本机搬运时目标目录顺手建出来：rsync 只会建最后一级，父目录没有就报 mkdir failed
+            if peer is None:
+                _dst = (task.get("dst") or "").rstrip("/")
+                if _dst and not Path(_dst).exists():
+                    try:
+                        os.makedirs(_dst, exist_ok=True)
+                        log_line(task_id, f"目标目录不存在，已自动建好：{_dst}")
+                    except Exception as e:
+                        raise RuntimeError(f"目标目录建不出来：{_dst}（{e}）")
+            cmds = build_commands(task, peer)
         if not cmds:
             raise RuntimeError(f"方向配置不合法：{direction}")
 
@@ -1509,8 +1582,35 @@ def run_task(task_id, manual=False):
                 if info.get("pct", 0) >= 100:
                     cur["phase"] = "收尾中"
 
-            code, out = run_streaming(args, on_progress=on_progress,
-                                      timeout=int(task.get("timeout", 86400)), key=task_id)
+            if is_cloud:
+                def on_cloud_line(line, _sid=task_id):
+                    info = cloud_mod.parse_stats_line(line)
+                    if not info:
+                        return
+                    if info.get("_object"):
+                        obj, msg = info["_object"], (info.get("_msg") or "")
+                        if task.get("hist_files") and len(hist_items) < 800 and "Copied" in msg:
+                            hist_items.append({"op": "更新", "path": obj})
+                        return
+                    seen_stats["n"] += 1
+                    cloud_tally["files"] = info.get("files") or 0
+                    cloud_tally["bytes"] = max(cloud_tally["bytes"], info.get("bytes") or 0)
+                    cloud_tally["deletes"] = info.get("deletes") or 0
+                    cloud_tally["errors"] = info.get("errors") or 0
+                    if (info.get("bytes") or 0) > 0:
+                        notify_start()
+                    cur = task_status.setdefault(_sid, {})
+                    now2 = time.time()
+                    cur.update({"phase": "传输中" if (info.get("pct") or 0) < 100 else "收尾中",
+                                "pct": info.get("pct", 0), "speed": info.get("speed", ""),
+                                "eta": info.get("eta", ""), "updated": now2,
+                                "files": info.get("files"), "files_total": info.get("files_total"),
+                                "elapsed": int(now2 - float(cur.get("started") or now2))})
+                code, out = run_streaming(args, on_line=on_cloud_line,
+                                          timeout=int(task.get("timeout", 86400)), key=task_id)
+            else:
+                code, out = run_streaming(args, on_progress=on_progress,
+                                          timeout=int(task.get("timeout", 86400)), key=task_id)
             if task_id in cancel_requested:
                 cancel_requested.discard(task_id)
                 log_line(task_id, "本轮已被手动停止")
@@ -1522,7 +1622,15 @@ def run_task(task_id, manual=False):
                 status.update({"state": "cancelled", "finished": time.time(),
                                "pct": status.get("pct", 0), "phase": "", "speed": "", "eta": ""})
                 return {"ok": False, "cancelled": True}
-            f1, s1 = parse_stats(out)
+            if is_cloud:
+                # rclone 没有 rsync 那套统计行，用最后一条 stats 里的累计值
+                f1 = int(cloud_tally["files"] or 0)
+                s1 = fmt_bytes(cloud_tally["bytes"] or 0)
+                deleted_total += int(cloud_tally["deletes"] or 0)
+                if cloud_tally["errors"]:
+                    code = code or 1
+            else:
+                f1, s1 = parse_stats(out)
             if task.get("hist_files"):
                 for line in out.splitlines():
                     if "|" not in line:
@@ -1543,7 +1651,10 @@ def run_task(task_id, manual=False):
                     if len(hist_items) < 800:
                         hist_items.append({"op": op, "path": name})
                     hist_total += 1
-            if re.search(r"Number of regular files transferred:", out):
+            if is_cloud:
+                if seen_stats["n"]:
+                    stats_seen = True
+            elif re.search(r"Number of regular files transferred:", out):
                 stats_seen = True
             total_files += f1
             try:
@@ -1552,7 +1663,7 @@ def run_task(task_id, manual=False):
             except Exception:
                 pass
             last_code = code
-            keep = [l for l in out.splitlines() if re.search(
+            keep = [l for l in out.splitlines() if not l.lstrip().startswith("{") and re.search(
                 r"transferred file size|regular files transferred|error|denied|failed|No space|Broken pipe", l, re.I)]
             if keep:
                 log_line(task_id, "\n".join(keep))
@@ -1571,7 +1682,11 @@ def run_task(task_id, manual=False):
                     if not cfg.get("portable_mode"):
                         log_line(task_id, f"  诊断：{hint}")
                 else:
-                    err = f"rsync 退出码 {code}" + (f"：{tail[:120]}" if tail else "")
+                    engine = "rclone" if is_cloud else "rsync"
+                    if is_cloud and cloud_tally["errors"]:
+                        err = f"rclone 报了 {cloud_tally['errors']} 个错误" + (f"：{tail[:120]}" if tail else "")
+                    else:
+                        err = f"{engine} 退出码 {code}" + (f"：{tail[:120]}" if tail else "")
                 if not (cfg.get("portable_mode") and code == 255):
                     log_line(task_id, f"  这一步失败，退出码 {code}，后续步骤跳过")
                 break
@@ -2263,6 +2378,7 @@ def snapshot():
         "agent_volumes": agent_volumes,
         "volumes": agent_volumes if agent_online() else local_volumes,
         "volumes_from": "agent" if agent_online() else "local",
+        "cloud": _cloud_status() if module_on("cloud") else {"installed": False, "remotes": []},
     }
 
 
@@ -2354,6 +2470,39 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Set-Cookie",
                          f"{AUTH_COOKIE}={tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age={int(days*86400)}")
 
+    def h_cloud_status(self):
+        if not module_on("cloud"):
+            return self.send_json({"ok": False, "error": "网盘模块还没打开"})
+        st = _cloud_status()
+        st["ok"] = True
+        return self.send_json(st)
+
+    def h_cloud_ls(self, d):
+        if not module_on("cloud"):
+            return self.send_json({"ok": False, "error": "网盘模块还没打开"})
+        if cloud_mod is None or not cloud_mod.bin_path():
+            return self.send_json({"ok": False, "error": "容器里没装 rclone"})
+        remote = (d.get("remote") or "").strip()
+        if not remote:
+            # 没指定远端：把这台机器配了哪些远端返回去，界面拿来当根目录
+            st = _cloud_status()
+            return self.send_json({"ok": True, "items": [
+                {"name": r + ":", "path": r + ":", "is_dir": True, "size": 0, "remote": True}
+                for r in (st.get("remotes") or [])], "ledger": True})
+        try:
+            items = cloud_mod.ls(remote, d.get("path") or "", dirs_only=str(d.get("dirs_only")) in ("1", "true", "True"))
+            return self.send_json({"ok": True, "items": items,
+                                   "path": cloud_mod.join_remote(remote, d.get("path") or "")})
+        except Exception as e:
+            return self.send_json({"ok": False, "error": str(e), "items": []})
+
+    def h_cloud_about(self, d):
+        try:
+            remote = (d.get("remote") or "").strip()
+            return self.send_json({"ok": True, "about": cloud_mod.about(remote) if cloud_mod else {}})
+        except Exception as e:
+            return self.send_json({"ok": False, "error": str(e)})
+
     def handle_agent_report(self, d):
         """代理报一次快照：更新卷列表、记日志、按需触发"插上就跑"的任务。"""
         global agent_volumes
@@ -2399,7 +2548,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- routes
     def do_GET(self):
-        p = self.path.split("?")[0]
+        p, _, qs = self.path.partition("?")
+        d = {k: v[0] for k, v in urllib.parse.parse_qs(qs).items() if v}
         if self.console_blocked(p):
             return self.deny_public(p)
         if self.guard(p):
@@ -2438,6 +2588,15 @@ class Handler(BaseHTTPRequestHandler):
                                        "volumes": _list_volumes()})
             except Exception as e:
                 return self.send_json({"ok": False, "error": str(e), "volumes": []})
+
+        if p == "/api/cloud/status":
+            return self.h_cloud_status()
+
+        if p == "/api/cloud/ls":
+            return self.h_cloud_ls(d)
+
+        if p == "/api/cloud/about":
+            return self.h_cloud_about(d)
 
         if p == "/api/state":
             return self.send_json(snapshot())
@@ -2542,6 +2701,23 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json({"ok": False, "error": "not found"}, 404)
 
     def do_POST(self):
+        _p = self.path.split("?")[0]
+        if _p in ("/api/cloud/status", "/api/cloud/ls", "/api/cloud/about"):
+            if self.guard(_p):
+                return
+            try:
+                dd = self.body() or {}
+                if not isinstance(dd, dict):
+                    dd = {}
+            except Exception:
+                dd = {}
+            qs = self.path.partition("?")[2]
+            dd = {**{k: v[0] for k, v in urllib.parse.parse_qs(qs).items() if v}, **(dd or {})}
+            if _p == "/api/cloud/status":
+                return self.h_cloud_status()
+            if _p == "/api/cloud/ls":
+                return self.h_cloud_ls(dd)
+            return self.h_cloud_about(dd)
         p = self.path.split("?")[0]
         d = self.body()
         if self.console_blocked(p):
@@ -2779,6 +2955,17 @@ class Handler(BaseHTTPRequestHandler):
             if not SRC_KINDS[kind]["ready"]:
                 return self.send_json({"ok": False,
                                        "error": f"「{SRC_KINDS[kind]['label']}」这类来源还没上线，等下一个版本"})
+            if kind == "cloud":
+                if not module_on("cloud"):
+                    return self.send_json({"ok": False, "error": "先到设置里把「网盘」模块打开"})
+                if not (t.get("cloud_remote") or "").strip():
+                    return self.send_json({"ok": False, "error": "要选一个网盘（远端）"})
+                if t.get("direction") not in ("push", "pull"):
+                    return self.send_json({"ok": False, "error": "网盘只支持「传到网盘」或「从网盘拉回来」"})
+                if (t.get("direction") == "pull") and not (t.get("dst") or "").strip():
+                    return self.send_json({"ok": False, "error": "从网盘拉取要填本机目标目录"})
+                if (t.get("direction") == "push") and not (t.get("src") or "").strip():
+                    return self.send_json({"ok": False, "error": "传到网盘要填本机源目录"})
             if kind == "removable" and not module_on("removable"):
                 return self.send_json({"ok": False, "error": "先到设置里把「可移动介质」模块打开"})
             if kind == "ssh" and not t.get("peer_id"):
@@ -2803,6 +2990,12 @@ class Handler(BaseHTTPRequestHandler):
                                 if k in t})
                     old["src_kind"] = kind
                     old["trigger"] = trigger
+                    if kind == "cloud":
+                        old["cloud_remote"] = (t.get("cloud_remote") or "").strip()
+                        old["cloud_path"] = (t.get("cloud_path") or "").strip().strip("/")
+                        old["peer_id"] = ""
+                        old["volume_key"] = ""
+                        old["src_sub"] = ""
                     if kind == "removable":
                         old["volume_key"] = t.get("volume_key") or ""
                         old["src_sub"] = (t.get("src_sub") or "").strip("/")
@@ -2815,14 +3008,16 @@ class Handler(BaseHTTPRequestHandler):
                         old["delete"] = False
                     task = old
                 else:
-                    _src = t.get("src") or "/" if kind == "removable" else t["src"]
+                    _src = t.get("src") or "/" if kind == "removable" else t.get("src") or ""
                     task = {
                         "id": new_id("t"), "name": t.get("name") or "未命名任务",
                         "src": _src, "dst": t.get("dst") or _src,
-                        "peer_id": "" if kind == "removable" else t["peer_id"],
+                        "peer_id": "" if kind in ("removable", "cloud") else t["peer_id"],
                         "src_kind": kind, "trigger": trigger,
                         "volume_key": t.get("volume_key") if kind == "removable" else "",
                         "src_sub": (t.get("src_sub") or "").strip("/") if kind == "removable" else "",
+                        "cloud_remote": (t.get("cloud_remote") or "").strip() if kind == "cloud" else "",
+                        "cloud_path": (t.get("cloud_path") or "").strip().strip("/") if kind == "cloud" else "",
                         "direction": t.get("direction") if t.get("direction") in DIRECTIONS else "push",
                         "interval": int(t.get("interval") or 300), "excludes": t.get("excludes", ""),
                         "delete": bool(t.get("delete")), "enabled": bool(t.get("enabled", True)),

@@ -519,6 +519,7 @@
       <div class="hint" style="margin:-6px 0 12px">关掉的模块不会出现在左侧导航和概览里，后端也不再加载它那部分逻辑；已经建好的任务不会丢，重新打开就回来了。改完立刻生效，不用点保存。</div>
       <div id="modList"></div>
       <div id="agentBox" style="margin-top:4px"></div>
+      <div id="cloudBox" style="margin-top:4px"></div>
       <div class="row" style="margin-top:12px;gap:8px">
         <button class="btn" onclick="openOnboard(true)">重新运行引导</button>
       </div>
@@ -666,6 +667,21 @@
       <label class="field"><span>盘里从哪个目录开始收（留空表示整块盘）</span>
         <input id="fSub" placeholder="DCIM 或 Photos/2026" oninput="validateTask()"></label>
       <div class="hint" style="margin:-6px 0 12px">这块盘插到本机后，同舟会自动从盘上这个目录搬到下面填的目标目录。</div>
+    </div>
+    <div id="fCloudWrap" style="display:none">
+      <label class="field"><span>网盘（远端）</span>
+        <select id="fCloudRemote" onchange="onCloudDirChange()"></select></label>
+      <label class="field"><span>网盘里的目录</span>
+        <div class="row" style="gap:8px">
+          <input id="fCloudPath" placeholder="留空表示整个远端根目录" oninput="onCloudDirChange()">
+          <button class="btn browseBtn" onclick="openCloudPicker()" style="white-space:nowrap">浏览</button>
+        </div></label>
+      <label class="field"><span>方向</span>
+        <select id="fCloudDir" onchange="onCloudDirChange()">
+          <option value="pull">从网盘拉回来（网盘 → 本机）</option>
+          <option value="push">传到网盘（本机 → 网盘）</option>
+        </select></label>
+      <div class="hint" style="margin:-6px 0 12px">网盘这一路走 rclone。只增不删；想镜像删除，勾下面的「删除目标多余文件」。</div>
     </div>
     <label class="field" id="fPeerWrap"><span>目标设备</span><select id="fPeer" onchange="onPeerChange()"></select></label>
     <label class="field"><span id="fDstLabel">目标目录（对端机器上，留空则与源目录相同）</span>
@@ -818,6 +834,25 @@
   </div>
 </div>
 
+<div class="mask" id="cldpk">
+  <div class="modal">
+    <h3 style="margin-bottom:10px">选网盘目录</h3>
+    <div class="crumb" id="cldCrumb"></div>
+    <div class="row" style="margin-bottom:8px;gap:8px">
+      <button class="btn" onclick="cldUp()">↑ 上一级</button>
+      <input id="cldPath" placeholder="例如 Photos/2026" style="flex:1;font-family:ui-monospace,Menlo,monospace"
+             onkeydown="cldJump(event)">
+      <button class="btn" onclick="cldLoad()">刷新</button>
+    </div>
+    <div id="cldList" style="max-height:330px;overflow:auto;border:1px solid var(--line);border-radius:10px"></div>
+    <div class="pkstat" id="cldStat">—</div>
+    <div class="row" style="justify-content:flex-end;margin-top:16px">
+      <button class="btn" onclick="cldClose()">取消</button>
+      <button class="btn primary" onclick="cldPick()">用这个目录</button>
+    </div>
+  </div>
+</div>
+
 <div class="mask" id="askMask">
   <div class="ask">
     <h3 id="askTitle">确认操作</h3>
@@ -961,7 +996,7 @@ const SRC_TILES = [
   {key:'peer', icon:'🖧', name:'另一台电脑 / NAS', desc:'两台同舟互相推拉，走 SSH', mod:'peer', ready:true},
   {key:'removable', icon:'🖴', name:'U 盘、移动硬盘', desc:'插上就自动同步进来或拷出去', mod:'removable', ready:true},
   {key:'sdcard', icon:'📷', name:'SD 卡、相机卡', desc:'插卡就把素材收进库', mod:'removable', ready:true},
-  {key:'cloud', icon:'☁️', name:'网盘', desc:'阿里云盘、百度网盘、OneDrive', mod:'cloud', ready:false, soon:'1.3.0'},
+  {key:'cloud', icon:'☁️', name:'网盘', desc:'阿里云盘、百度网盘、OneDrive', mod:'cloud', ready:true},
   {key:'mobile', icon:'📱', name:'手机、平板', desc:'扫码连上，照片自动进库', mod:'mobile', ready:false, soon:'1.4.0'},
   {key:'local', icon:'📁', name:'本机目录', desc:'同一台机器里搬，先跑通试试', mod:'base', ready:true},
 ];
@@ -983,6 +1018,12 @@ function tileStatus(t){
     if (n > 0) return {cls:'ok', text:`认出 ${n} 个外接卷 · ${st.tasks?`${st.tasks} 个任务`:'点开建任务'}`};
     if (!agOn) return {cls:'', text:'容器里看不到盘 → 把挂载点 bind 进来，或装主机代理'};
     return {cls:'', text:'现在没插盘 · 插上就认出来'};
+  }
+  if (t.key === 'cloud'){
+    const n = st.remotes;
+    if (n > 0) return {cls:'ok', text:`配了 ${n} 个网盘${st.tasks?` · ${st.tasks} 个任务`:' · 点开建任务'}`};
+    if (n === 0) return {cls:'', text:'rclone 在，但还没配网盘 → 去设置'};
+    return {cls:'', text:'这台机器上没装 rclone'};
   }
   if (t.key === 'local'){
     return st.tasks ? {cls:'ok', text:`${st.tasks} 个本机任务`} : {cls:'', text:'还没建任务 → 建一个'};
@@ -1025,6 +1066,13 @@ function tileClick(key){
   if (!t.ready) return toast(`「${t.name}」安排在 ${t.soon}，还没上线`);
   if (key === 'peer') return showTab('pair');
   if (key === 'local') return openTask();
+  if (key === 'cloud'){
+    if (!((S.cloud||{}).remotes||[]).length){
+      showTab('settings'); setTimeout(()=>jumpTo('s-modules'), 60);
+      return toast('先在设置里配一个网盘（容器里跑 rclone config）');
+    }
+    return openTask(null, 'cloud');
+  }
   if (key === 'removable' || key === 'sdcard'){
     if (!(S.agent && S.agent.online) && S.volumes_from !== 'local')
       return toast('容器现在还看不到外接盘：把 /media 这类挂载点 bind 进容器（或装主机代理）');
@@ -1054,7 +1102,13 @@ function moduleStatusText(k){
     if (n === 0) return {cls:'', text:'已开启 · 现在没插外接盘，插一块它就能认出来'};
     return {cls:'', text:'已开启，但这台机器上看不到块设备（容器里需要挂 /dev 或用主机代理）'};
   }
-  if (k === 'cloud') return {cls:'', text:'已开启，等 1.3.0 接入 rclone 后可用'};
+  if (k === 'cloud'){
+    const c = S.cloud || {};
+    const n = st.remotes;
+    if (!c.installed) return {cls:'', text:'镜像里没装 rclone，这块用不了'};
+    if (n > 0) return {cls:'ok', text:`rclone ${c.version||''} · 配了 ${n} 个网盘${st.tasks?` · ${st.tasks} 个任务`:''}`};
+    return {cls:'', text:'rclone 在，还没配网盘 —— 在容器里跑 rclone config 加一个'};
+  }
   if (k === 'mobile') return {cls:'', text:'已开启，等 1.4.0 的 WebDAV 接入后可用'};
   return {cls:'', text:''};
 }
@@ -1081,6 +1135,110 @@ function renderModules(){
     </div>`;
   }).join('');
   renderAgent();
+  renderCloud();
+}
+
+/* 网盘：rclone 装没装、配了几个远端、怎么加 */
+function renderCloud(){
+  const box = $('cloudBox');
+  if (!box) return;
+  if (!moduleOn('cloud')){ box.innerHTML = ''; return; }
+  const c = S.cloud || {};
+  const remotes = c.remotes || [];
+  const ok = c.installed && !c.error;
+  const head = ok
+    ? `<span style="color:var(--green);font-weight:650">● rclone ${esc(c.version || '')}</span> · 配了 ${remotes.length} 个网盘`
+    : `<span style="color:var(--red);font-weight:650">● ${esc(c.error || 'rclone 不可用')}</span>`;
+  const rows = remotes.length ? remotes.map(r=>`
+    <div class="item" style="margin:8px 0 0">
+      <div class="t">☁️ ${esc(r)}<button class="btn primary" style="margin-left:auto"
+        onclick="openTask(null,'cloud')">建同步任务</button></div>
+      <div class="s">点「建同步任务」能直接浏览 ${esc(r)}: 里面的目录</div>
+    </div>`).join('')
+    : `<div class="empty" style="padding:10px 0">还没有配网盘。在容器里跑一次 rclone config 加一个，配置放 /config/rclone/rclone.conf 就会一直留着。</div>`;
+  box.innerHTML = `
+    <details style="margin:8px 0 0" ${remotes.length ? '' : 'open'}>
+      <summary style="cursor:pointer;font-size:13px;font-weight:650">网盘（rclone）</summary>
+      <div class="hint" style="margin:8px 0 6px">${head}</div>
+      <div class="mono" style="font-size:11.5px">配置：${esc(c.config || '/config/rclone/rclone.conf')}${c.config_exists ? '' : '（还没有）'}</div>
+      <div class="row" style="margin-top:8px;gap:8px">
+        <button class="btn" onclick="loadCloud()">刷新</button>
+        <button class="btn" onclick="copyText('docker exec -it syncark rclone config')">复制「进容器配网盘」的命令</button>
+      </div>
+      <div class="hint">在容器里配一次就行，配置落在 /config 里，重启不丢。加完点「刷新」，远端会出现在下面和任务弹窗里。</div>
+    </details>
+    <div style="margin-top:14px;font-size:13px;font-weight:650">配好的网盘</div>
+    ${rows}`;
+}
+
+async function loadCloud(){
+  const r = await api('/api/cloud/status', {});
+  if (r && r.installed !== undefined){ S.cloud = r; renderCloud(); }
+  toast(r && r.installed ? 'rclone 正常' : (r.error || '读不到 rclone 状态'));
+}
+
+let cldState = {remote:'', path:''};
+function openCloudPicker(){
+  const remotes = ((S.cloud||{}).remotes)||[];
+  cldState = {remote: $('fCloudRemote').value || (remotes[0] ? remotes[0]+':' : ''),
+              path: $('fCloudPath').value.trim()};
+  $('cldpk').classList.add('on');
+  cldLoad();
+}
+function cldClose(){ $('cldpk').classList.remove('on'); }
+function cldUp(){
+  const p = cldState.path.replace(/\/+$/,'');
+  if (!p) return;
+  const i = p.lastIndexOf('/');
+  cldState.path = i > 0 ? p.slice(0,i) : '';
+  cldLoad();
+}
+function cldJump(e){
+  if (e.key !== 'Enter') return;
+  cldState.path = $('cldPath').value.trim().replace(/^\/+/,'');
+  cldLoad();
+}
+async function cldEnter(p){
+  if (p === null || p === undefined) return;
+  if (String(p).endsWith(':')){ cldState = {remote: p, path: ''}; }
+  else {
+    const cur = (cldState.path || '').replace(/\/+$/,'');
+    cldState.path = cur ? (cur + '/' + String(p).replace(/^\/+/,'')) : String(p);
+  }
+  cldLoad();
+}
+async function cldLoad(){
+  $('cldPath').value = cldState.path;
+  $('cldList').innerHTML = '<div class="empty">读取中…</div>';
+  if (!cldState.remote){
+    $('cldCrumb').textContent = '';
+    $('cldStat').textContent = '这台机器还没配网盘';
+    $('cldList').innerHTML = '<div class="empty">先去设置里看「网盘」那一节，在容器里跑 rclone config 加一个</div>';
+    return;
+  }
+  const qs = 'remote=' + encodeURIComponent(cldState.remote) +
+             '&path=' + encodeURIComponent(cldState.path) + '&dirs_only=1';
+  const r = await api('/api/cloud/ls?' + qs);
+  if (!r.ok){
+    $('cldList').innerHTML = `<div class="empty">${esc(r.error || '读不到')}
+      <div class="cta row" style="justify-content:center;gap:8px;margin-top:8px">
+        <button class="btn" onclick="cldLoad()">重试</button></div></div>`;
+    $('cldStat').textContent = '—';
+    return;
+  }
+  const items = r.items || [];
+  $('cldCrumb').textContent = cldState.remote + cldState.path;
+  $('cldList').innerHTML = items.length ? items.map(it=>`
+    <div class="pkrow" data-p="${esc(it.path)}" onclick="cldEnter(this.dataset.p)">
+      <span style="font-size:15px">📁</span><span class="nm">${esc(it.name)}</span><span class="go">›</span>
+    </div>`).join('') : '<div class="empty">这里没有子文件夹，可以直接用这一层</div>';
+  $('cldStat').textContent = '共 ' + items.length + ' 个子目录';
+}
+function cldPick(){
+  $('fCloudRemote').value = cldState.remote;
+  $('fCloudPath').value = cldState.path;
+  cldClose();
+  onCloudDirChange();
 }
 
 /* 主机代理：状态、token、认到的卷。卷那一行右边直接可以建任务 */
@@ -1636,10 +1794,12 @@ async function clearHistory(){
 
 /* ---------- 任务 ---------- */
 let volMode = false; window.volMode = false;   // 这次弹窗是不是在给"可移动介质"建任务
+let cloudMode = false; window.cloudMode = false; // 这次弹窗是不是在给"网盘"建任务
 
 function openTask(id, fromVolume){
   editing = id || null;
   volMode = (fromVolume === 'removable'); window.volMode = volMode;
+  cloudMode = (fromVolume === 'cloud'); window.cloudMode = cloudMode;
   const tl = S.tasks || [], peers = S.peers || [];
   $('mTitle').textContent = id ? '编辑任务' : '新建同步任务';
   $('fPeer').innerHTML = `<option value="${LOCAL_PEER}">本机 · 同一台机器内的另一个目录</option>` +
@@ -1669,6 +1829,21 @@ function openTask(id, fromVolume){
   $('fTrigger').value = t ? (t.trigger || 'interval') : (volMode ? 'attach' : 'interval');
   onTriggerChange();
   volMode = volMode || (!!t && t.src_kind === 'removable'); window.volMode = volMode;
+  cloudMode = cloudMode || (!!t && t.src_kind === 'cloud'); window.cloudMode = cloudMode;
+  $('fCloudWrap').style.display = cloudMode ? '' : 'none';
+  if (cloudMode){
+    const remotes = ((S.cloud || {}).remotes) || [];
+    const curR = t ? (t.cloud_remote || '') : (remotes[0] ? remotes[0] + ':' : '');
+    $('fCloudRemote').innerHTML = remotes.length
+      ? remotes.map(r=>`<option value="${esc(r)}:">${esc(r)}</option>`).join('')
+      : `<option value="">（还没配网盘，去设置里看怎么加）</option>`;
+    if (curR) $('fCloudRemote').value = curR;
+    $('fCloudPath').value = t ? (t.cloud_path || '') : '';
+    $('fCloudDir').value = t ? (t.direction === 'push' ? 'push' : 'pull') : 'pull';
+    $('fPeerWrap').style.display = 'none';
+    $('fDir').closest('label').style.display = 'none';
+    onCloudDirChange();
+  }
   $('fVolWrap').style.display = volMode ? '' : 'none';
   $('fPeerWrap').style.display = volMode ? 'none' : '';
   if (volMode){
@@ -1695,6 +1870,12 @@ function openTask(id, fromVolume){
   onDirChange();
   onPeerChange(true);
   onTriggerChange();
+  if (cloudMode){
+    // onPeerChange 会把"本机搬运"那套重新摆回来，网盘模式要在它之后再盖一遍
+    $('fPeerWrap').style.display = 'none';
+    $('fDir').closest('label').style.display = 'none';
+    onCloudDirChange();
+  }
   updateTwinBtn();
   validateTask();
   $('mask').classList.add('on');
@@ -1704,6 +1885,18 @@ function closeModal(){ $('mask').classList.remove('on'); }
 /* 把「谁 → 谁」画成两个块：箭头永远指向数据流动方向，左边是源、右边是目标 */
 function routeHtml(t, peer){
   const localName = (S && S.node_name) || '本机';
+  if (t.src_kind === 'cloud'){
+    const spec = (t.cloud_remote || '') + (t.cloud_path || '');
+    const pull = (t.direction || 'pull') === 'pull';
+    return `<div class="route">
+      <div class="node"><div class="who"><em>${pull ? '源 · 网盘' : '源 · 本机'}</em>
+        <b>${esc(pull ? spec : (t.src || ''))}</b></div>
+        <div class="pth">${pull ? '走 rclone 拉回来' : '本机目录，走 rclone 传上去'}</div></div>
+      <div class="arrow"><i>${pull ? '←' : '→'}</i><span>${pull ? '拉取' : '上传'}</span></div>
+      <div class="node local"><div class="who"><em>${pull ? '目标 · 本机' : '目标 · 网盘'}</em>
+        <b>${esc(pull ? (t.dst || '') : spec)}</b></div>
+        <div class="pth">${pull ? '落到这台机器的目录' : '存到网盘上'}</div></div></div>`;
+  }
   if (!t.peer_id || t.src_kind === 'local'){
     return `<div class="route">
       <div class="node local"><div class="who"><em>源 · 本机</em><b>${esc(localName)}</b></div>
@@ -2279,6 +2472,25 @@ function onPeerChange(){
   validateTask();
 }
 
+/* 网盘任务：方向决定要的是「本机源目录」还是「本机目标目录」 */
+function onCloudDirChange(){
+  if (!cloudMode) return;
+  const pull = $('fCloudDir').value === 'pull';
+  $('fSrc').closest('label').style.display = pull ? 'none' : '';
+  $('fDst').closest('label').style.display = pull ? '' : 'none';
+  if ($('fSrcLabel')) $('fSrcLabel').textContent = '本机源目录（容器内路径）';
+  if ($('fDstLabel')) $('fDstLabel').textContent = '拉到本机哪个目录（容器内路径）';
+  if ($('dstHint')){
+    $('dstHint').style.display = '';
+    $('dstHint').textContent = pull
+      ? '网盘里的文件会拉到这个目录；目录不存在会先建好。'
+      : '本机这个目录会传到网盘上选的那层目录里。';
+  }
+  if (pull && !$('fDst').value) $('fDst').value = '/data/来自网盘';
+  if (!pull && !$('fSrc').value) $('fSrc').value = '/data';
+  validateTask();
+}
+
 function onTriggerChange(){
   const v = $('fTrigger').value;
   if ($('fIntWrap')) $('fIntWrap').style.display = (v === 'manual' || v === 'attach') ? 'none' : '';
@@ -2320,6 +2532,20 @@ function validateTask(){
     const dup = (S.tasks||[]).find(t => t.name === name && t.id !== editing);
     if (dup){ errs.push('已经有一个叫「' + name + '」的任务了'); bad.add('fName'); }
   }
+  if (cloudMode){
+    const remotes = ((S.cloud || {}).remotes) || [];
+    const remote = $('fCloudRemote').value;
+    const pull = $('fCloudDir').value === 'pull';
+    if (!remotes.length) errs.push('还没配任何网盘：先去设置里看「网盘」那一节');
+    else if (!remote) errs.push('要选一个网盘');
+    if (pull && !$('fDst').value.trim()) errs.push('要填拉到本机哪个目录');
+    if (!pull && !$('fSrc').value.trim()) errs.push('要填本机哪个目录传上去');
+    const box1 = $('fErr');
+    box1.classList.toggle('on', errs.length > 0);
+    box1.innerHTML = errs.length ? ('⚠ ' + errs.join('<br>⚠ ')) : '';
+    if ($('fSave')) $('fSave').disabled = errs.length > 0;
+    return errs.length === 0;
+  }
   if (volMode){
     if (!$('fVolume').value){ errs.push('还没选盘：先在设置里开「可移动介质」并让主机代理跑起来'); bad.add('fVolume'); }
     if (!dst){ errs.push('要填搬到本机哪个目录'); bad.add('fDst'); }
@@ -2356,16 +2582,20 @@ async function saveTask(){
   if (!validateTask()) return toast('还有几项要改一下', 'err');
   const task = {
     id: editing, name: $('fName').value.trim(),
-    src: volMode ? '/' : $('fSrc').value.trim(),
+    src: volMode ? '/' : (cloudMode && $('fCloudDir').value === 'pull'
+            ? ($('fCloudRemote').value + ($('fCloudPath').value.trim() || ''))
+            : $('fSrc').value.trim()),
     dst: $('fDst').value.trim(),
-    peer_id: (volMode || isLocalTarget()) ? '' : $('fPeer').value,
-    src_kind: volMode ? 'removable' : (isLocalTarget() ? 'local' : 'ssh'),
+    peer_id: (volMode || cloudMode || isLocalTarget()) ? '' : $('fPeer').value,
+    src_kind: cloudMode ? 'cloud' : (volMode ? 'removable' : (isLocalTarget() ? 'local' : 'ssh')),
     trigger: $('fTrigger').value,
+    direction: cloudMode ? $('fCloudDir').value : $('fDir').value,
     volume_key: volMode ? $('fVolume').value : '',
     src_sub: volMode ? $('fSub').value.trim() : '',
+    cloud_remote: cloudMode ? $('fCloudRemote').value : '',
+    cloud_path: cloudMode ? $('fCloudPath').value.trim() : '',
     interval: parseInt($('fInt').value||'300',10), excludes: $('fExc').value,
     bwlimit: $('fBw').value.trim(), delete: $('fDel').checked, enabled: $('fOn').checked,
-    direction: $('fDir').value,
     keep_versions: $('fKeep').checked,
     keep_days: parseInt($('fKeepDays').value || '7', 10),
     skip_temp: $('fSkipTemp').checked,

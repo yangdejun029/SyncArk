@@ -4,9 +4,11 @@ FROM alpine:3.20
 # openssh    sshd 当接收端，ssh 客户端当发送端
 # iproute2   算本机网段，做局域网自动发现
 # python3    Web 控制台（纯标准库，零第三方依赖）
+# rclone     网盘同步（一百多种后端：阿里云盘、百度网盘、OneDrive、S3、WebDAV…）
 RUN apk add --no-cache \
         bash \
         python3 \
+        rclone \
         rsync \
         openssh-client \
         openssh-server \
@@ -28,6 +30,8 @@ ENV WEB_PORT=18089 \
     TZ=Asia/Shanghai
 
 VOLUME ["/data", "/ssh", "/config"]
+# rclone 的配置默认放 /config/rclone/rclone.conf，和容器一起走，重启不丢
+ENV RCLONE_CONFIG=/config/rclone/rclone.conf
 EXPOSE 18089 19722
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

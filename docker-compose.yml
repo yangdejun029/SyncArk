@@ -20,7 +20,7 @@ services:
       TZ: Asia/Shanghai
     volumes:
       - ./data:/data       # 同步的数据放这里，也可以在下面追加别的宿主目录
-      - ./config:/config   # 配置、密钥、日志
+      - ./config:/config   # 配置、密钥、日志；rclone 的网盘配置也在 ./config/rclone/rclone.conf
       - ./ssh:/ssh         # authorized_keys 与 sshd 主机密钥
       # - /mnt/disk1/photos:/data/photos
     logging:
