@@ -33,7 +33,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.3.10"
+APP_VERSION = "1.3.11"
 
 # 功能模块：界面显隐 + 后端是否加载，都由它们决定
 # base 永远开着（同舟最小可用的形态就是"本机目录搬运"）
@@ -1856,6 +1856,7 @@ def ssh_health():
     except Exception as e:
         add("同步账号可用于登录", False, str(e))
 
+    ours = []
     try:
         ps = subprocess.run(["pgrep", "-af", "sshd"], capture_output=True, text=True, timeout=8).stdout
         ours = [l for l in ps.splitlines() if "sshd_config.lansync" in l]
@@ -1879,7 +1880,12 @@ def ssh_health():
             tail = [x.strip() for x in log.read_text("utf-8", "ignore").splitlines()[-40:] if x.strip()]
             add("sshd 最近日志", True, " / ".join(x[:90] for x in tail[-3:]) or "（空）")
         else:
-            add("sshd 日志文件", False, f"没有 {log}", "点「自动修复对端」")
+            # 容器里的 sshd 是 `-D -e` 起的，日志直接进标准输出（docker logs），本来就不落文件。
+            # 以前这里一律判失败还叫用户点「自动修复」，怎么修都修不好——按真实启动参数判断。
+            if any("-e" in ln.split() for ln in ours):
+                add("sshd 日志", True, "走标准输出（sshd -e），看日志用 docker logs syncark")
+            else:
+                add("sshd 日志文件", False, f"没有 {log}", "点「自动修复对端」")
     except Exception:
         pass
     return {"ok": all(x["ok"] for x in items), "items": items, "log": tail}
@@ -3207,7 +3213,14 @@ class Handler(BaseHTTPRequestHandler):
         t = cloud_mod.test_remote(ent["remote"], d.get("path") or "")
         if t.get("ok"):
             w = cloud_mod.probe_write(ent["remote"], d.get("path") or "")
-            t.update({"writable": w["writable"], "write_error": w["error"]})
+            # 只填了地址、没指定目录时，很多 NAS（群晖、部分 Alist）压根不许往 WebDAV 根目录写，
+            # 探针会返回 405，用户看到"只读"就以为账号没权限。这里换成一句人话。
+            if (not w["writable"]) and not (d.get("path") or "").strip("/"):
+                t.update({"writable": False,
+                          "write_error": "根目录一般不接受直写（群晖这类都这样），不是账号问题；"
+                                         "建任务时指定一个子目录（例如 test/backup）就能正常同步"})
+            else:
+                t.update({"writable": w["writable"], "write_error": w["error"]})
         _CLOUD_TEST[ent["remote"]] = dict(t, at=int(time.time()))
         _save_probe()
         log_line("system", f"[WebDAV] 试连「{ent.get('name')}」："
@@ -3703,10 +3716,13 @@ class Handler(BaseHTTPRequestHandler):
                 _ent0 = dav_find(t.get("dav_id"))
                 if _ent0:
                     t["src"] = _ent0.get("remote", "") + ":" + str(t.get("dav_path") or "").lstrip("/")
-            if kind not in ("removable", "webdav") and not t.get("src"):
+            # 拉取（网盘 / WebDAV）时本机这一侧是"目标"，界面上源目录框是藏起来的，
+            # 这里再要求 src 必填就自相矛盾了：报错还让用户写「网盘名:目录」，可那个输入框根本不存在。
+            _pull_style = (t.get("direction") == "pull" and kind in ("cloud", "webdav"))
+            if kind not in ("removable", "webdav") and not _pull_style and not t.get("src"):
                 if kind == "cloud":
                     return self.send_json({"ok": False,
-                                           "error": "网盘路径没填：从网盘拉取要写成「网盘名:目录」，传到网盘要填本机源目录"})
+                                           "error": "传到网盘要填本机源目录；如果是从网盘拉回来，选好网盘和网盘上的目录就行"})
                 return self.send_json({"ok": False, "error": "同步目录必须填"})
             if kind == "removable" and not t.get("volume_key"):
                 return self.send_json({"ok": False, "error": "要选一个卷（插着的盘）"})
