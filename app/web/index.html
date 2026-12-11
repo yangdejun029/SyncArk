@@ -520,6 +520,7 @@
       <div id="modList"></div>
       <div id="agentBox" style="margin-top:4px"></div>
       <div id="cloudBox" style="margin-top:4px"></div>
+      <div id="davBox" style="margin-top:4px"></div>
       <div class="row" style="margin-top:12px;gap:8px">
         <button class="btn" onclick="openOnboard(true)">重新运行引导</button>
       </div>
@@ -683,6 +684,21 @@
         </select></label>
       <div class="hint" style="margin:-6px 0 12px">网盘这一路走 rclone。只增不删；想镜像删除，勾下面的「删除目标多余文件」。</div>
     </div>
+    <div id="fDavWrap" style="display:none">
+      <label class="field"><span>WebDAV 服务器</span>
+        <select id="fDavServer" onchange="onDavDirChange()"></select></label>
+      <label class="field"><span>服务器上的目录</span>
+        <div class="row" style="gap:8px">
+          <input id="fDavPath" placeholder="留空表示这个地址的根目录" style="flex:1" oninput="onDavDirChange()">
+          <button class="btn browseBtn" onclick="openDavPicker()" style="white-space:nowrap">浏览</button>
+        </div></label>
+      <label class="field"><span>方向</span>
+        <select id="fDavDir" onchange="onDavDirChange()">
+          <option value="pull">从 WebDAV 拉回来（服务器 → 本机）</option>
+          <option value="push">传到 WebDAV（本机 → 服务器）</option>
+        </select></label>
+      <div class="hint" style="margin:-6px 0 12px">WebDAV 是一台给了地址和账号的存储（群晖、飞牛、Alist、Nextcloud 都行）。只增不删；想镜像删除，勾下面的「删除目标多余文件」。</div>
+    </div>
     <label class="field" id="fPeerWrap"><span>目标设备</span><select id="fPeer" onchange="onPeerChange()"></select></label>
     <label class="field"><span id="fDstLabel">目标目录（对端机器上，留空则与源目录相同）</span>
       <div class="row" style="gap:8px"><input id="fDst" placeholder="/data/photos" style="flex:1" oninput="updateTwinBtn();updatePeerDstHint()">
@@ -838,7 +854,7 @@
 
 <div class="mask" id="cldpk">
   <div class="modal">
-    <h3 style="margin-bottom:10px">选网盘目录</h3>
+    <h3 style="margin-bottom:10px" id="cldTitle">选网盘目录</h3>
     <div class="crumb" id="cldCrumb"></div>
     <div class="row" style="margin-bottom:8px;gap:8px">
       <button class="btn" onclick="cldUp()">↑ 上一级</button>
@@ -871,6 +887,30 @@
     <div class="row" style="justify-content:flex-end;margin-top:16px;gap:8px">
       <button class="btn" onclick="rcClose()">取消</button>
       <button class="btn primary" onclick="rcSave()">存下来</button>
+    </div>
+  </div>
+</div>
+
+<div class="mask" id="dvMask">
+  <div class="modal" style="width:min(560px,100%)">
+    <h3 style="margin-bottom:6px" id="dvTitle">添加 WebDAV</h3>
+    <div class="hint" style="margin:0 0 12px">群晖、飞牛、Alist、Nextcloud 这些能给 WebDAV 地址的存储，填地址和账号就能用，不用进容器。</div>
+    <label class="field"><span>起个名字（任务里显示这个）</span>
+      <input id="dvName" placeholder="比如 群晖、飞牛-内网"></label>
+    <label class="field"><span>地址</span>
+      <input id="dvUrl" placeholder="http://192.168.1.10:5005/ 或 https://dav.xxx.com/"></label>
+    <div class="row" style="gap:10px">
+      <label class="field" style="flex:1"><span>账号（可留空）</span><input id="dvUser" autocomplete="off"></label>
+      <label class="field" style="flex:1"><span>密码 <span class="hint" style="margin:0" id="dvPwHint"></span></span>
+        <input id="dvPass" type="password" autocomplete="new-password"></label>
+    </div>
+    <div class="switch" style="margin:2px 0 10px">
+      <input type="checkbox" id="dvSkip"><label for="dvSkip">跳过证书校验（自签 https 证书时勾上）</label>
+    </div>
+    <div class="hint" id="dvTip" style="margin:0"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:16px;gap:8px">
+      <button class="btn" onclick="dvClose()">取消</button>
+      <button class="btn primary" onclick="dvSave()">存下来并试连</button>
     </div>
   </div>
 </div>
@@ -1028,6 +1068,7 @@ const SRC_TILES = [
   {key:'removable', icon:'🖴', name:'U 盘、移动硬盘', desc:'插上就自动同步进来或拷出去', mod:'removable', ready:true},
   {key:'sdcard', icon:'📷', name:'SD 卡、相机卡', desc:'插卡就把素材收进库', mod:'removable', ready:true},
   {key:'cloud', icon:'☁️', name:'网盘', desc:'阿里云盘、百度网盘、OneDrive', mod:'cloud', ready:true},
+  {key:'webdav', icon:'🗄', name:'WebDAV', desc:'群晖、飞牛、Alist 给了地址就能用', mod:'webdav', ready:true},
   {key:'mobile', icon:'📱', name:'手机、平板', desc:'扫码连上，照片自动进库', mod:'mobile', ready:false, soon:'1.4.0'},
   {key:'local', icon:'📁', name:'本机目录', desc:'同一台机器里搬，先跑通试试', mod:'base', ready:true},
 ];
@@ -1055,6 +1096,11 @@ function tileStatus(t){
     if (n > 0) return {cls:'ok', text:`配了 ${n} 个网盘${st.tasks?` · ${st.tasks} 个任务`:' · 点开建任务'}`};
     if (n === 0) return {cls:'', text:'rclone 在，但还没配网盘 → 去设置'};
     return {cls:'', text:'这台机器上没装 rclone'};
+  }
+  if (t.key === 'webdav'){
+    const n = st.servers || 0;
+    if (n > 0) return {cls:'ok', text:`配了 ${n} 台 WebDAV${st.tasks?` · ${st.tasks} 个任务`:' · 点开建任务'}`};
+    return {cls:'', text:'还没配 WebDAV → 去设置里加一台'};
   }
   if (t.key === 'local'){
     return st.tasks ? {cls:'ok', text:`${st.tasks} 个本机任务`} : {cls:'', text:'还没建任务 → 建一个'};
@@ -1104,6 +1150,13 @@ function tileClick(key){
     }
     return openTask(null, 'cloud');
   }
+  if (key === 'webdav'){
+    if (!((S.webdav||{}).items||[]).length){
+      showTab('settings'); setTimeout(()=>jumpTo('s-modules'), 60);
+      return toast('先在设置里加一台 WebDAV（填地址和账号就行）');
+    }
+    return openTask(null, 'webdav');
+  }
   if (key === 'removable' || key === 'sdcard'){
     if (!(S.agent && S.agent.online) && S.volumes_from !== 'local')
       return toast('容器现在还看不到外接盘：把 /media 这类挂载点 bind 进容器（或装主机代理）');
@@ -1140,6 +1193,13 @@ function moduleStatusText(k){
     if (n > 0) return {cls:'ok', text:`rclone ${c.version||''} · 配了 ${n} 个网盘${st.tasks?` · ${st.tasks} 个任务`:''}`};
     return {cls:'', text:'rclone 在，还没配网盘 —— 在容器里跑 rclone config 加一个'};
   }
+  if (k === 'webdav'){
+    const w = S.webdav || {};
+    const n = st.servers || 0;
+    if (!w.installed) return {cls:'', text:'镜像里没装 rclone，WebDAV 用不了'};
+    if (n > 0) return {cls:'ok', text:`配了 ${n} 台 WebDAV${st.tasks?` · ${st.tasks} 个任务`:''}`};
+    return {cls:'', text:'rclone 在，还没配 WebDAV —— 在设置里加一台就行'};
+  }
   if (k === 'mobile') return {cls:'', text:'已开启，等 1.4.0 的 WebDAV 接入后可用'};
   return {cls:'', text:''};
 }
@@ -1167,10 +1227,129 @@ function renderModules(){
   }).join('');
   renderAgent();
   renderCloud();
+  renderDav();
   if (moduleOn('cloud') && !S.cloudDetailLoaded){ S.cloudDetailLoaded = true; refreshCloudDetail(); }
+  if (moduleOn('webdav') && !S.davLoaded){ S.davLoaded = true; loadDav(true); }
 }
 
 /* 网盘：rclone 装没装、配了几个远端、怎么加 */
+/* ---------- WebDAV 途径（和网盘分开） ---------- */
+function davBadge(t){
+  if (!t) return `<span class="pill" style="background:var(--blue-soft);color:var(--muted)">未试连</span>`;
+  const ago = t.at ? relAgo(t.at) : '';
+  if (!t.ok) return `<span class="pill" style="background:var(--red-soft);color:var(--red)">连不上${ago?' · '+ago:''}</span>`;
+  if (t.writable === false)
+    return `<span class="pill" style="background:var(--blue-soft);color:var(--muted)">只读 · ${t.count} 个目录${ago?' · '+ago:''}</span>`;
+  return `<span class="pill" style="background:var(--green-soft);color:var(--green)">可读写 · ${t.count} 个目录${ago?' · '+ago:''}</span>`;
+}
+
+function renderDav(){
+  const box = $('davBox');
+  if (!box) return;
+  if (!moduleOn('webdav')){ box.innerHTML = ''; return; }
+  const w = S.webdav || {};
+  const items = w.items || [];
+  const head = w.installed
+    ? `<span style="color:var(--green);font-weight:650">● rclone ${esc(w.version||'')}</span> · 配了 ${items.length} 台`
+    : `<span style="color:var(--red);font-weight:650">● rclone 不可用，WebDAV 这条途径暂时用不了</span>`;
+  const rows = items.length ? items.map(x=>{
+    const t = x.test;
+    const why = t && !t.ok ? `<div class="s" style="color:var(--red)">${esc(t.error||'')}</div>`
+      : (t && t.ok && t.writable === false)
+        ? `<div class="s" style="color:var(--muted)">这台只能读，适合当来源（从它拉回本机），不能当目标。${t.write_error?'原因：'+esc(t.write_error):''}</div>`
+        : '';
+    const mig = x.migrated ? `<span class="pill" style="background:var(--blue-soft);color:var(--muted)">从网盘迁移</span>` : '';
+    return `
+    <div class="item" style="margin:8px 0 0">
+      <div class="t">🗄 ${esc(x.name)} <span class="hint" style="margin:0 0 0 6px;font-weight:500">${esc(x.url)}</span> ${davBadge(t)} ${mig}
+        <button class="btn primary" style="margin-left:auto" onclick="openTask(null,'webdav')">建同步任务</button>
+        <button class="btn" onclick="dvTest('${esc(x.id)}')">测连接</button>
+        <button class="btn" onclick="dvOpen('${esc(x.id)}')">改参数</button>
+        <button class="btn danger" onclick="dvDel('${esc(x.id)}')">删除</button></div>
+      <div class="s">账号 ${esc(x.user||'（匿名）')} · ${x.has_pass?'已存密码':'没有密码'}${x.skip_verify?' · 跳过证书校验':''}</div>${why}
+    </div>`;}).join('')
+    : `<div class="empty" style="padding:10px 0">还没有 WebDAV。点下面的「+ 添加 WebDAV」，把群晖/飞牛的地址和账号填进去就行。</div>`;
+  box.innerHTML = `
+    <details style="margin:8px 0 0" ${items.length ? '' : 'open'}>
+      <summary style="cursor:pointer;font-size:13px;font-weight:650">WebDAV</summary>
+      <div class="hint" style="margin:8px 0 6px">${head}</div>
+      <div class="hint" style="margin:0 0 6px">和「网盘」分开管：这里只放给了地址就能用的 WebDAV（群晖、飞牛、Alist、Nextcloud…），账号密码存在 /config 里，重启不丢。</div>
+      <div class="row" style="margin-top:8px;gap:8px">
+        <button class="btn primary" onclick="dvOpen()">+ 添加 WebDAV</button>
+        <button class="btn" onclick="loadDav()">刷新</button>
+      </div>
+    </details>
+    <div style="margin-top:14px;font-size:13px;font-weight:650">配好的 WebDAV</div>
+    ${rows}`;
+}
+
+async function loadDav(silent){
+  const r = await api('/api/webdav/list', {});
+  if (r && r.ok){
+    S.webdav = r;
+    renderDav();
+  }
+  if (!silent) toast(r && r.ok ? '已刷新' : ((r&&r.error)||'读不到 WebDAV 列表'));
+}
+
+let dvEditing = '';
+function dvOpen(id){
+  const items = ((S.webdav||{}).items)||[];
+  const one = id ? items.find(x=>x.id===id) : null;
+  dvEditing = id || '';
+  $('dvTitle').textContent = id ? '改 WebDAV 参数' : '添加 WebDAV';
+  $('dvName').value = one ? one.name : '';
+  $('dvUrl').value = one ? one.url : '';
+  $('dvUser').value = one ? (one.user||'') : '';
+  $('dvPass').value = '';
+  $('dvPass').placeholder = one && one.has_pass ? '已存密码，不改就留空' : '';
+  $('dvSkip').checked = !!(one && one.skip_verify);
+  $('dvTip').textContent = '';
+  $('dvMask').classList.add('on');
+}
+function dvClose(){ $('dvMask').classList.remove('on'); }
+
+async function dvSave(){
+  const body = {id: dvEditing, name: $('dvName').value.trim(), url: $('dvUrl').value.trim(),
+                user: $('dvUser').value.trim(), pass: $('dvPass').value,
+                skip_verify: $('dvSkip').checked};
+  if (!body.url) return toast('地址要填', 'err');
+  $('dvTip').textContent = '正在保存并试连，最多 20 秒…';
+  const r = await api('/api/webdav/save', body, 30000);
+  if (!r || !r.ok){
+    $('dvTip').textContent = (r && r.error) || '存不下来';
+    return toast((r&&r.error)||'存不下来', 'err');
+  }
+  S.webdav = {items: r.items || []};
+  const t = r.test || {};
+  $('dvTip').textContent = t.ok
+    ? `存好了，也连通了：看到 ${t.count} 个目录` + (t.writable ? '，可读写' : '，但只能读（不能当目标）')
+    : `存下来了，但连不上：${t.error||'原因不明'}`;
+  renderDav();
+  toast(t.ok ? 'WebDAV 已保存，连接正常' : '已保存，但连不上', t.ok ? '' : 'err');
+  setTimeout(()=>{ if (dvEditing || t.ok) dvClose(); }, 1200);
+  if (!dvEditing) dvEditing = '';
+}
+
+async function dvDel(id){
+  const one = (((S.webdav||{}).items)||[]).find(x=>x.id===id) || {};
+  if (!await askConfirm({title:'删除 WebDAV', danger:true, ok:'删除',
+      text:`删掉「${esc(one.name||'')}」？<br>用它的任务会跑不了，rclone 配置里对应的那段也会摘掉。`})) return;
+  const r = await api('/api/webdav/del', {id});
+  if (!r || !r.ok) return toast((r&&r.error)||'删不掉', 'err');
+  S.webdav = {items: r.items || []};
+  renderDav(); toast('已删除'); refresh();
+}
+
+async function dvTest(id){
+  const one = (((S.webdav||{}).items)||[]).find(x=>x.id===id) || {};
+  toast('正在试连 ' + (one.name||'') + '，最多 15 秒…');
+  const r = await api('/api/webdav/test', {id}, 20000);
+  await loadDav(true);
+  if (!r) return toast('没拿到结果', 'err');
+  toast(r.ok ? `${one.name||''} 通了，看到 ${r.count} 个目录（${r.ms}ms）` : `${one.name||''} 连不上：${r.error}`, r.ok ? '' : 'err');
+}
+
 function renderCloud(){
   const box = $('cloudBox');
   if (!box) return;
@@ -1389,11 +1568,12 @@ async function rcSave(){
   if (typeof loadRemotes === 'function') loadRemotes();
 }
 
-let cldState = {remote:'', path:''};
+let cldState = {remote:'', path:'', kind:'cloud'};
 function openCloudPicker(){
   const remotes = ((S.cloud||{}).remotes)||[];
   cldState = {remote: $('fCloudRemote').value || (remotes[0] ? remotes[0]+':' : ''),
-              path: $('fCloudPath').value.trim()};
+              path: $('fCloudPath').value.trim(), kind:'cloud'};
+  $('cldTitle').textContent = '选网盘目录';
   $('cldpk').classList.add('on');
   cldLoad();
 }
@@ -1424,8 +1604,10 @@ async function cldLoad(){
   $('cldList').innerHTML = '<div class="empty">读取中…</div>';
   if (!cldState.remote){
     $('cldCrumb').textContent = '';
-    $('cldStat').textContent = '这台机器还没配网盘';
-    $('cldList').innerHTML = '<div class="empty">先去设置里看「网盘」那一节，在容器里跑 rclone config 加一个</div>';
+    $('cldStat').textContent = cldState.kind === 'dav' ? '这台机器还没配 WebDAV' : '这台机器还没配网盘';
+    $('cldList').innerHTML = cldState.kind === 'dav'
+      ? '<div class="empty">先去设置 → 功能模块 →「WebDAV」里加一台</div>'
+      : '<div class="empty">先去设置里看「网盘」那一节，在容器里跑 rclone config 加一个</div>';
     return;
   }
   const qs = 'remote=' + encodeURIComponent(cldState.remote) +
@@ -1433,7 +1615,7 @@ async function cldLoad(){
   const r = await api('/api/cloud/ls?' + qs, null, 32000) || {ok:false, error:'没读到结果'};
   if (!r.ok){
     $('cldList').innerHTML = `<div class="empty">读不到目录：${esc(r.error || '未知原因')}
-      <div style="margin-top:6px;font-size:12px;color:var(--muted)">网盘地址、账号密码或目录不对都会这样。设置 → 网盘 → 点「测连接」能看具体原因。</div>
+      <div style="margin-top:6px;font-size:12px;color:var(--muted)">${cldState.kind === 'dav' ? 'WebDAV 地址、账号密码或目录不对都会这样。设置 →「WebDAV」→ 点「测连接」能看具体原因。' : '网盘地址、账号密码或目录不对都会这样。设置 → 网盘 → 点「测连接」能看具体原因。'}</div>
       <div class="cta row" style="justify-content:center;gap:8px;margin-top:8px">
         <button class="btn" onclick="cldLoad()">重试</button>
         <button class="btn" onclick="cldClose();showTab('settings');">去设置里改</button></div></div>`;
@@ -1449,10 +1631,28 @@ async function cldLoad(){
   $('cldStat').textContent = '共 ' + items.length + ' 个子目录';
 }
 function cldPick(){
+  if (cldState.kind === 'dav'){
+    $('fDavServer').value = cldState.remote;
+    $('fDavPath').value = cldState.path;
+    cldClose();
+    return onDavDirChange();
+  }
   $('fCloudRemote').value = cldState.remote;
   $('fCloudPath').value = cldState.path;
   cldClose();
   onCloudDirChange();
+}
+
+/* WebDAV 也走同一个目录浏览弹窗，只是 remote 换成 dav_ 那台 */
+function openDavPicker(){
+  const items = (window._davItems||[]);
+  const cur = $('fDavServer').value;
+  const ent = items.find(x=>x.remote === cur);
+  if (!ent) return toast('先选一台 WebDAV', 'err');
+  cldState = {remote: ent.remote, path: $('fDavPath').value.trim().replace(/^\/+/,''), kind:'dav'};
+  $('cldTitle').textContent = '选 ' + (ent.name || 'WebDAV') + ' 上的目录';
+  $('cldpk').classList.add('on');
+  cldLoad();
 }
 
 /* 主机代理：状态、token、认到的卷。卷那一行右边直接可以建任务 */
@@ -2009,11 +2209,13 @@ async function clearHistory(){
 /* ---------- 任务 ---------- */
 let volMode = false; window.volMode = false;   // 这次弹窗是不是在给"可移动介质"建任务
 let cloudMode = false; window.cloudMode = false; // 这次弹窗是不是在给"网盘"建任务
+let davMode = false; window.davMode = false;     // 这次弹窗是不是在给"WebDAV"建任务
 
 function openTask(id, fromVolume){
   editing = id || null;
   volMode = (fromVolume === 'removable'); window.volMode = volMode;
   cloudMode = (fromVolume === 'cloud'); window.cloudMode = cloudMode;
+  davMode = (fromVolume === 'webdav'); window.davMode = davMode;
   const tl = S.tasks || [], peers = S.peers || [];
   $('mTitle').textContent = id ? '编辑任务' : '新建同步任务';
   $('fPeer').innerHTML = `<option value="${LOCAL_PEER}">本机 · 同一台机器内的另一个目录</option>` +
@@ -2045,6 +2247,7 @@ function openTask(id, fromVolume){
   onTriggerChange();
   volMode = volMode || (!!t && t.src_kind === 'removable'); window.volMode = volMode;
   cloudMode = cloudMode || (!!t && t.src_kind === 'cloud'); window.cloudMode = cloudMode;
+  davMode = davMode || (!!t && t.src_kind === 'webdav'); window.davMode = davMode;
   $('fCloudWrap').style.display = cloudMode ? '' : 'none';
   if (cloudMode){
     const remotes = ((S.cloud || {}).remotes) || [];
@@ -2059,8 +2262,24 @@ function openTask(id, fromVolume){
     $('fDir').closest('label').style.display = 'none';
     onCloudDirChange();
   }
+  $('fDavWrap').style.display = davMode ? '' : 'none';
+  if (davMode){
+    const items = ((S.webdav||{}).items)||[];
+    window._davItems = items;
+    const curR = t ? (t.dav_id||'') : (items[0]?items[0].id:'');
+    $('fDavServer').innerHTML = items.length
+      ? items.map(x=>`<option value="${esc(x.remote)}" data-id="${esc(x.id)}">${esc(x.name)} · ${esc(x.url)}</option>`).join('')
+      : '<option value="">（还没配 WebDAV，去设置里加一台）</option>';
+    const curEnt = items.find(x=>x.id===curR) || items[0];
+    if (curEnt) $('fDavServer').value = curEnt.remote;
+    $('fDavPath').value = t ? (t.dav_path||'') : '';
+    $('fDavDir').value = t ? (t.direction === 'push' ? 'push' : 'pull') : 'pull';
+    $('fPeerWrap').style.display = 'none';
+    $('fDir').closest('label').style.display = 'none';
+    onDavDirChange();
+  }
   $('fVolWrap').style.display = volMode ? '' : 'none';
-  $('fPeerWrap').style.display = volMode ? 'none' : '';
+  $('fPeerWrap').style.display = (volMode || davMode) ? 'none' : '';
   if (volMode){
     const vols = (S.volumes || S.agent_volumes || []);
     const cur = t ? t.volume_key : '';
@@ -2091,6 +2310,11 @@ function openTask(id, fromVolume){
     $('fDir').closest('label').style.display = 'none';
     onCloudDirChange();
   }
+  if (davMode){
+    $('fPeerWrap').style.display = 'none';
+    $('fDir').closest('label').style.display = 'none';
+    onDavDirChange();
+  }
   updateTwinBtn();
   validateTask();
   $('mask').classList.add('on');
@@ -2100,6 +2324,20 @@ function closeModal(){ $('mask').classList.remove('on'); }
 /* 把「谁 → 谁」画成两个块：箭头永远指向数据流动方向，左边是源、右边是目标 */
 function routeHtml(t, peer){
   const localName = (S && S.node_name) || '本机';
+  if (t.src_kind === 'webdav'){
+    // WebDAV 和网盘长得一样，只是标签换掉，别让用户以为又配了一个网盘
+    const ent = (((S.webdav||{}).items)||[]).find(x=>x.id === t.dav_id) || {};
+    const spec = (ent.name || 'WebDAV') + ':' + (t.dav_path || '');
+    const pull = (t.direction || 'pull') === 'pull';
+    return `<div class="route">
+      <div class="node"><div class="who"><em>${pull ? '源 · WebDAV' : '源 · 本机'}</em>
+        <b>${esc(pull ? spec : (t.src || ''))}</b></div>
+        <div class="pth">${pull ? '从这台 WebDAV 拉回来' : '本机目录'}</div></div>
+      <div class="arrow"><i>${pull ? '←' : '→'}</i><span>${pull ? '拉取' : '上传'}</span></div>
+      <div class="node local"><div class="who"><em>${pull ? '目标 · 本机' : '目标 · WebDAV'}</em>
+        <b>${esc(pull ? (t.dst || '') : spec)}</b></div>
+        <div class="pth">${pull ? '落到这台机器的目录' : '存到 WebDAV 上'}</div></div></div>`;
+  }
   if (t.src_kind === 'cloud'){
     const spec = (t.cloud_remote || '') + (t.cloud_path || '');
     const pull = (t.direction || 'pull') === 'pull';
@@ -2694,7 +2932,7 @@ function onPeerChange(){
 const HOSTPATH_RE = /^\/(vol\d*|volume\d*|share|mnt|home|disk|sata|media)(\/|$)/i;
 function updatePeerDstHint(){
   const el = $('dstHint');
-  if (!el || window.cloudMode || window.volMode) return;
+  if (!el || window.cloudMode || window.volMode || window.davMode) return;
   if (isLocalTarget()) return;
   const v = ($('fDst').value || '').trim();
   if (v && HOSTPATH_RE.test(v)){
@@ -2721,6 +2959,25 @@ function onCloudDirChange(){
       : '本机这个目录会传到网盘上选的那层目录里。';
   }
   if (pull && !$('fDst').value) $('fDst').value = '/data/来自网盘';
+  if (!pull && !$('fSrc').value) $('fSrc').value = '/data';
+  validateTask();
+}
+
+function onDavDirChange(){
+  if (!window.davMode) return;
+  const pull = $('fDavDir').value === 'pull';
+  $('fSrc').closest('label').style.display = pull ? 'none' : '';
+  $('fDst').closest('label').style.display = pull ? '' : 'none';
+  if ($('fSrcLabel')) $('fSrcLabel').textContent = '本机源目录（容器内路径）';
+  if ($('fDstLabel')) $('fDstLabel').textContent = '拉到本机哪个目录（容器内路径）';
+  if ($('dstHint')){
+    $('dstHint').style.display = '';
+    $('dstHint').textContent = pull
+      ? 'WebDAV 上的文件会拉到这个目录；目录不存在会先建好。'
+      : '本机这个目录会传到上面选的 WebDAV 目录里。';
+  }
+  $('mkTwinBtn').style.display = 'none';
+  if (pull && !$('fDst').value) $('fDst').value = '/data/来自WebDAV';
   if (!pull && !$('fSrc').value) $('fSrc').value = '/data';
   validateTask();
 }
@@ -2780,6 +3037,20 @@ function validateTask(){
     if ($('fSave')) $('fSave').disabled = errs.length > 0;
     return errs.length === 0;
   }
+  if (davMode){
+    const items = ((S.webdav||{}).items)||[];
+    const cur = $('fDavServer').value;
+    const pull = $('fDavDir').value === 'pull';
+    if (!items.length) errs.push('还没配 WebDAV：先去设置里加一台');
+    else if (!cur) errs.push('要选一台 WebDAV');
+    if (pull && !$('fDst').value.trim()) errs.push('要填拉到本机哪个目录');
+    if (!pull && !$('fSrc').value.trim()) errs.push('要填本机哪个目录传上去');
+    const box2 = $('fErr');
+    box2.classList.toggle('on', errs.length > 0);
+    box2.innerHTML = errs.length ? ('⚠ ' + errs.join('<br>⚠ ')) : '';
+    if ($('fSave')) $('fSave').disabled = errs.length > 0;
+    return errs.length === 0;
+  }
   if (volMode){
     if (!$('fVolume').value){ errs.push('还没选盘：先在设置里开「可移动介质」并让主机代理跑起来'); bad.add('fVolume'); }
     if (!dst){ errs.push('要填搬到本机哪个目录'); bad.add('fDst'); }
@@ -2814,7 +3085,7 @@ function validateTask(){
 
 async function saveTask(){
   if (!validateTask()) return toast('还有几项要改一下', 'err');
-  if (!cloudMode && !volMode && !isLocalTarget()){
+  if (!cloudMode && !davMode && !volMode && !isLocalTarget()){
     const dv = $('fDst').value.trim();
     if (dv && HOSTPATH_RE.test(dv)){
       if (!await askConfirm({title:'目标路径可能是宿主机路径', danger:false, ok:'我知道，照这样存',
@@ -2825,12 +3096,16 @@ async function saveTask(){
     id: editing, name: $('fName').value.trim(),
     src: volMode ? '/' : (cloudMode && $('fCloudDir').value === 'pull'
             ? ($('fCloudRemote').value + ($('fCloudPath').value.trim() || ''))
-            : $('fSrc').value.trim()),
+            : (davMode && $('fDavDir').value === 'pull'
+              ? ($('fDavServer').value + ($('fDavPath').value.trim().replace(/^\/+/,'') || ''))
+              : $('fSrc').value.trim())),
     dst: $('fDst').value.trim(),
-    peer_id: (volMode || cloudMode || isLocalTarget()) ? '' : $('fPeer').value,
-    src_kind: cloudMode ? 'cloud' : (volMode ? 'removable' : (isLocalTarget() ? 'local' : 'ssh')),
+    peer_id: (volMode || cloudMode || davMode || isLocalTarget()) ? '' : $('fPeer').value,
+    src_kind: davMode ? 'webdav' : (cloudMode ? 'cloud' : (volMode ? 'removable' : (isLocalTarget() ? 'local' : 'ssh'))),
     trigger: $('fTrigger').value,
-    direction: cloudMode ? $('fCloudDir').value : $('fDir').value,
+    direction: davMode ? $('fDavDir').value : (cloudMode ? $('fCloudDir').value : $('fDir').value),
+    dav_id: davMode ? ((window._davItems||[]).find(x=>x.remote===$('fDavServer').value)||{}).id || '' : '',
+    dav_path: davMode ? $('fDavPath').value.trim().replace(/^\/+/,'') : '',
     volume_key: volMode ? $('fVolume').value : '',
     src_sub: volMode ? $('fSub').value.trim() : '',
     cloud_remote: cloudMode ? $('fCloudRemote').value : '',

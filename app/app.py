@@ -33,7 +33,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.3.3"
+APP_VERSION = "1.3.4"
 
 # 功能模块：界面显隐 + 后端是否加载，都由它们决定
 # base 永远开着（同舟最小可用的形态就是"本机目录搬运"）
@@ -46,16 +46,19 @@ MODULES = {
                   "desc": "U 盘、移动硬盘、SD 卡插上就自动同步"},
     "cloud":     {"label": "网盘", "icon": "☁️",
                   "desc": "阿里云盘、百度网盘、OneDrive 等（走 rclone）"},
+    "webdav":    {"label": "WebDAV", "icon": "🗄",
+                  "desc": "群晖、飞牛、Alist、Nextcloud 等给了地址就能用的存储"},
     "mobile":    {"label": "手机接入", "icon": "📱",
                   "desc": "手机/平板扫码连上来，照片自动进库（WebDAV）"},
 }
-MODULE_ORDER = ["base", "peer", "removable", "cloud", "mobile"]
+MODULE_ORDER = ["base", "peer", "removable", "cloud", "webdav", "mobile"]
 
 # 用途（用户语言）→ 模块（工程单位）。引导页和设置页都认这张表
 PURPOSES = {
     "backup":   {"label": "把东西备份到另一台电脑 / NAS", "modules": ["peer"]},
     "removable": {"label": "插上 U 盘、移动硬盘或相机卡就自动同步", "modules": ["removable"]},
     "cloud":    {"label": "和网盘同步", "modules": ["cloud"]},
+    "webdav":   {"label": "和 NAS 上的 WebDAV 同步", "modules": ["webdav"]},
     "mobile":   {"label": "手机照片自动进库", "modules": ["mobile"]},
     "local":    {"label": "只在本机整理，或先跑通试试", "modules": []},
 }
@@ -66,6 +69,7 @@ SRC_KINDS = {
     "ssh":       {"label": "对端", "icon": "🖧", "ready": True},
     "removable": {"label": "移动盘", "icon": "🖴", "ready": True},
     "cloud":     {"label": "网盘", "icon": "☁️", "ready": True},
+    "webdav":    {"label": "WebDAV", "icon": "🗄", "ready": True},
     "phone":     {"label": "手机", "icon": "📱", "ready": False},
 }
 TRIGGERS = {"interval": "按间隔", "manual": "仅手动", "attach": "插上就跑"}
@@ -114,6 +118,9 @@ def default_config():
         "peers": [],
         "tasks": [],
         "incoming": [],
+        # WebDAV 服务器（1.3.4）：和"网盘"平级的一条独立途径。
+        # 密码不落在这里，只存在 rclone.conf 对应节的 pass（已是 obscure 过的）
+        "webdav": [],
         "notify": {"enabled": False, "webhook": "", "on": "fail",
                    "channels": [], "offline_enabled": False, "offline_hours": 24,
                    "done_enabled": False, "done_idle_min": 3,
@@ -123,7 +130,8 @@ def default_config():
         "startup_delay": 15,
         "portable_mode": False,
         # 功能模块（1.1.0）：界面只显示打开的那几个，后端也只加载它们的逻辑
-        "modules": {"base": True, "peer": True, "removable": False, "cloud": False, "mobile": False},
+        "modules": {"base": True, "peer": True, "removable": False, "cloud": False,
+                    "webdav": False, "mobile": False},
         "onboarded": False,
         # 主机代理（1.2.0）：跑在宿主机上，负责发现插拔并报给容器，容器负责搬文件
         "agent": {"enabled": True, "token": secrets.token_hex(16),
@@ -161,7 +169,7 @@ def load_config():
     if legacy:
         cfg["onboarded"] = True
         cfg["modules"] = {"base": True, "peer": bool(cfg.get("peers") or cfg.get("tasks")),
-                          "removable": False, "cloud": False, "mobile": False}
+                          "removable": False, "cloud": False, "webdav": False, "mobile": False}
     # 字典型配置（notify / auth / modules）逐键补齐，老配置升级后也能拿到新开关的默认值
     for k in ("notify", "auth", "modules"):
         if isinstance(cfg.get(k), dict):
@@ -217,7 +225,7 @@ def module_stats():
                  "tasks": kinds.get("ssh", 0)},
         "removable": {"tasks": kinds.get("removable", 0), "volumes": _volume_count()},
         "cloud": {"tasks": kinds.get("cloud", 0), "remotes": _cloud_remotes()},
-
+        "webdav": {"tasks": kinds.get("webdav", 0), "servers": len(dav_entries())},
         "mobile": {"tasks": kinds.get("phone", 0)},
     }
 
@@ -249,7 +257,11 @@ def _cloud_status():
     if cloud_mod is None:
         return {"installed": False, "error": "网盘模块没加载", "remotes": [], "config": "", "version": ""}
     try:
-        return cloud_mod.status()
+        st = cloud_mod.status()
+        # 归到 WebDAV 那一条途径的远端，网盘这边就不算了，免得一个东西数两遍
+        claimed = {e.get("remote") for e in dav_entries()}
+        st["remotes"] = [r for r in (st.get("remotes") or []) if r not in claimed]
+        return st
     except Exception as e:
         return {"installed": False, "error": str(e), "remotes": [], "config": "", "version": ""}
 
@@ -258,7 +270,8 @@ def _cloud_remotes():
     if not module_on("cloud"):
         return -1
     st = _cloud_status()
-    return len(st.get("remotes") or [])
+    claimed = {e.get("remote") for e in dav_entries()}
+    return len([r for r in (st.get("remotes") or []) if r not in claimed])
 
 
 def build_cloud_cmds(task, direction):
@@ -293,6 +306,113 @@ def build_cloud_cmds(task, direction):
         raise RuntimeError(f"本机目录不存在：{src}")
     args = cloud_mod.build_transfer(src, spec, mode=mode, excludes=excludes, bwlimit=bw)
     return [(f"本机 {src} → {spec}", args)]
+
+
+# ---------- WebDAV 途径（1.3.4）----------
+# 和「网盘」平级的一条独立途径：用户眼里就是"一台别人给了地址和账号的存储"，
+# 不需要知道底下是 rclone。每台在 rclone.conf 里对应一个 dav_<id> 的节，
+# 密码只存在那儿（已被 rclone obscure 过），config.json 里不留明文。
+DAV_PREFIX = "dav_"
+
+
+def dav_entries():
+    return cfg.setdefault("webdav", [])
+
+
+def dav_find(did):
+    did = (did or "").strip()
+    for e in dav_entries():
+        if e.get("id") == did:
+            return e
+    return None
+
+
+def dav_apply(ent, pass_plain=""):
+    """把一台 WebDAV 写进 rclone.conf。pass_plain 为空表示沿用原来的密码。"""
+    if cloud_mod is None:
+        raise RuntimeError("这个镜像里没有 rclone，WebDAV 用不了")
+    name = ent.get("remote") or (DAV_PREFIX + (ent.get("id") or ""))
+    ent["remote"] = name
+    opts = {"url": (ent.get("url") or "").strip(), "vendor": "other",
+            "user": (ent.get("user") or "").strip(),
+            "skip_verify": bool(ent.get("skip_verify"))}
+    if pass_plain:
+        opts["pass"] = pass_plain
+        ent["has_pass"] = True
+    if name in cloud_mod.list_remotes():
+        cloud_mod.update_remote(name, opts)
+    else:
+        if not pass_plain:
+            raise RuntimeError("第一次添加要填密码")
+        cloud_mod.create_remote(name, "webdav", opts)
+    return name
+
+
+def dav_drop_remote(ent):
+    if cloud_mod is None or not ent.get("remote"):
+        return
+    try:
+        cloud_mod.delete_remote(ent["remote"])
+    except Exception:
+        pass
+
+
+def dav_migrate():
+    """早先按「网盘」加的 webdav 远端，启动时认领成独立的 WebDAV 途径。
+
+    不改名、不重配，只是从此它也出现在 WebDAV 列表里 —— 老配置照旧能用。
+    """
+    if cloud_mod is None:
+        return
+    try:
+        detail = cloud_mod.remotes_detail()
+    except Exception:
+        return
+    known = {e.get("remote") for e in dav_entries()}
+    added = 0
+    for it in detail:
+        if (it.get("type") or "").lower() != "webdav":
+            continue
+        nm = it.get("name") or ""
+        if not nm or nm in known:
+            continue
+        o = it.get("options") or {}
+        dav_entries().append({
+            "id": new_id("d"), "name": nm, "remote": nm,
+            "url": o.get("url", "") or "", "user": o.get("user", "") or "",
+            "skip_verify": str(o.get("skip_verify", "")).lower() in ("true", "1"),
+            "has_pass": bool(o.get("pass")),
+            "migrated": True,
+        })
+        added += 1
+    if added:
+        save_config()
+        log_line("system", f"[WebDAV] 从网盘列表里认领了 {added} 个 WebDAV，已独立成途径")
+
+
+def dav_public():
+    out = []
+    for e in dav_entries():
+        t = _CLOUD_TEST.get(e.get("remote") or "") or {}
+        out.append({"id": e.get("id"), "name": e.get("name"), "remote": e.get("remote"),
+                    "url": e.get("url"), "user": e.get("user"),
+                    "skip_verify": bool(e.get("skip_verify")),
+                    "has_pass": bool(e.get("has_pass")),
+                    "migrated": bool(e.get("migrated")),
+                    "test": (dict(t) if t else None)})
+    return out
+
+
+def build_dav_cmds(task, direction):
+    """WebDAV 任务复用 rclone 引擎，只是"哪台"换成 dav_id。"""
+    ent = dav_find(task.get("dav_id"))
+    if not ent:
+        raise RuntimeError("这台 WebDAV 已经不在列表里了，重新选一台")
+    fake = dict(task)
+    fake["src_kind"] = "cloud"
+    fake["cloud_remote"] = (ent.get("remote") or "") + ":"
+    fake["cloud_path"] = task.get("dav_path") or ""
+    return build_cloud_cmds(fake, direction)
 
 
 def save_config():
@@ -1606,12 +1726,15 @@ def run_task(task_id, manual=False):
     _use_progress = (_pv == "on") or (_pv != "off" and cfg.get("progress_enabled", True))
     if not _use_progress:
         notify_start()
-    is_cloud = task.get("src_kind") == "cloud"
+    _kind = task.get("src_kind") or "local"
+    is_cloud = _kind in ("cloud", "webdav")     # 两者都走 rclone，进度与统计共用
     cloud_tally = {"files": 0, "bytes": 0, "deletes": 0, "errors": 0}
     seen_stats = {"n": 0}
     try:
         direction = task.get("direction", "push")
-        if is_cloud:
+        if _kind == "webdav":
+            cmds = build_dav_cmds(task, direction)
+        elif is_cloud:
             cmds = build_cloud_cmds(task, direction)
         else:
             _dir = task.get("direction", "push")
@@ -2501,6 +2624,7 @@ def snapshot():
         "volumes": agent_volumes if agent_online() else local_volumes,
         "volumes_from": "agent" if agent_online() else "local",
         "cloud": _cloud_status() if module_on("cloud") else {"installed": False, "remotes": []},
+        "webdav": ({"items": dav_public()} if module_on("webdav") else {"items": []}),
     }
 
 
@@ -2626,11 +2750,18 @@ class Handler(BaseHTTPRequestHandler):
                 _PROVIDERS_CACHE = cloud_mod.providers()
             except Exception as e:
                 return self.send_json({"ok": False, "error": str(e), "items": []})
-        return self.send_json({"ok": True, "items": _PROVIDERS_CACHE})
+        # WebDAV 已经独立成一条途径（1.3.4），网盘这边不再列它，免得同一个东西配两遍。
+        # 老的 webdav 远端还在 rclone.conf 里，任务照旧能用。
+        items = [x for x in _PROVIDERS_CACHE
+                 if str(x.get("name") or x.get("Name") or "").lower() != "webdav"]
+        return self.send_json({"ok": True, "items": items})
 
     def h_cloud_remotes(self):
         try:
             items = cloud_mod.remotes_detail()
+            # 已经被 WebDAV 途径认领的远端，在网盘面板里不再重复出现
+            claimed = {e.get("remote") for e in dav_entries()}
+            items = [it for it in items if it.get("name") not in claimed]
             for it in items:
                 t = _CLOUD_TEST.get(it["name"])
                 it["test"] = t or None
@@ -2692,6 +2823,95 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "remotes": cloud_mod.list_remotes()})
         except Exception as e:
             return self.send_json({"ok": False, "error": str(e)})
+
+    # ---------- WebDAV 途径（和网盘分开的一套接口）----------
+    def h_dav_list(self):
+        return self.send_json({"ok": True, "items": dav_public(),
+                               "installed": bool(cloud_mod and cloud_mod.bin_path()),
+                               "version": ((cloud_mod.status() or {}).get("version", "")
+                                           if cloud_mod and cloud_mod.bin_path() else "")})
+
+    def h_dav_save(self, d):
+        if not module_on("webdav"):
+            return self.send_json({"ok": False, "error": "先到设置里把「WebDAV」模块打开"})
+        did = (d.get("id") or "").strip()
+        name = (d.get("name") or "").strip()[:40]
+        url = (d.get("url") or "").strip()
+        user = (d.get("user") or "").strip()
+        pw = d.get("pass") or ""
+        if not url:
+            return self.send_json({"ok": False, "error": "要填地址，例如 http://192.168.1.10:5005/dav"})
+        if not url.lower().startswith(("http://", "https://")):
+            return self.send_json({"ok": False, "error": "地址要以 http:// 或 https:// 开头"})
+        with cfg_lock:
+            ent = dav_find(did)
+            if did and not ent:
+                return self.send_json({"ok": False, "error": "这台 WebDAV 已经不在了，刷新一下"})
+            fresh = False
+            if not ent:
+                ent = {"id": new_id("d"), "name": name or url, "remote": "", "migrated": False}
+                dav_entries().append(ent)
+                fresh = True
+            ent.update({"name": name or ent.get("name") or url, "url": url, "user": user,
+                        "skip_verify": bool(d.get("skip_verify")), "migrated": False})
+            try:
+                dav_apply(ent, pw)
+            except Exception as e:
+                if fresh:
+                    dav_entries().remove(ent)
+                return self.send_json({"ok": False, "error": str(e)})
+            save_config()
+            name_shown = ent.get("name")
+            remote = ent.get("remote")
+        log_line("system", f"[WebDAV] 存了「{name_shown}」（{url}），密码按敏感处理不落日志")
+        t = cloud_mod.test_remote(remote, d.get("path") or "")
+        if t.get("ok"):
+            w = cloud_mod.probe_write(remote, d.get("path") or "")
+            t.update({"writable": w["writable"], "write_error": w["error"]})
+            log_line("system", f"[WebDAV] 试连「{name_shown}」：通，{t['count']} 个目录，"
+                               + ("可写" if w["writable"] else ("只读：" + w["error"])))
+        else:
+            log_line("system", f"[WebDAV] 试连「{name_shown}」不通：{t.get('error')}")
+        _CLOUD_TEST[remote] = dict(t, at=int(time.time()))
+        _save_probe()
+        return self.send_json({"ok": True, "test": t, "items": dav_public()})
+
+    def h_dav_del(self, d):
+        did = (d.get("id") or "").strip()
+        with cfg_lock:
+            ent = dav_find(did)
+            if not ent:
+                return self.send_json({"ok": False, "error": "这台 WebDAV 已经不在了"})
+            # 被任务占着就先不让删，免得任务跑起来找不到目标
+            used = [t.get("name") or t.get("id") for t in cfg.get("tasks", [])
+                    if (t.get("src_kind") == "webdav" and t.get("dav_id") == did)]
+            if used:
+                return self.send_json({"ok": False,
+                                       "error": "还有任务在用这台：" + "、".join(used) + "，先改掉那些任务"})
+            dav_entries().remove(ent)
+            dav_drop_remote(ent)
+            save_config()
+            nm = ent.get("name")
+        _CLOUD_TEST.pop(ent.get("remote") or "", None)
+        _save_probe()
+        log_line("system", f"[WebDAV] 删了「{nm}」，rclone 配置里对应的节也摘掉了")
+        return self.send_json({"ok": True, "items": dav_public()})
+
+    def h_dav_test(self, d):
+        did = (d.get("id") or "").strip()
+        ent = dav_find(did)
+        if not ent:
+            return self.send_json({"ok": False, "error": "这台 WebDAV 已经不在了"})
+        t = cloud_mod.test_remote(ent["remote"], d.get("path") or "")
+        if t.get("ok"):
+            w = cloud_mod.probe_write(ent["remote"], d.get("path") or "")
+            t.update({"writable": w["writable"], "write_error": w["error"]})
+        _CLOUD_TEST[ent["remote"]] = dict(t, at=int(time.time()))
+        _save_probe()
+        log_line("system", f"[WebDAV] 试连「{ent.get('name')}」："
+                           + (f"通，{t['count']} 个目录，" + ("可写" if t.get("writable") else "只读")
+                              if t.get("ok") else ("不通，" + str(t.get("error")))))
+        return self.send_json(dict(t, id=did, name=ent.get("name")))
 
     def h_cloud_about(self, d):
         try:
@@ -2804,6 +3024,9 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/cloud/test":
             return self.h_cloud_test(d)
 
+        if p == "/api/webdav/list":
+            return self.h_dav_list()
+
         if p == "/api/state":
             return self.send_json(snapshot())
         if p == "/api/browse":
@@ -2910,7 +3133,8 @@ class Handler(BaseHTTPRequestHandler):
         _p = self.path.split("?")[0]
         if _p in ("/api/cloud/status", "/api/cloud/ls", "/api/cloud/about", "/api/cloud/providers",
                   "/api/cloud/remotes", "/api/cloud/remote/save", "/api/cloud/remote/del",
-                  "/api/cloud/test"):
+                  "/api/cloud/test", "/api/webdav/list", "/api/webdav/save",
+                  "/api/webdav/del", "/api/webdav/test"):
             if self.guard(_p):
                 return
             try:
@@ -2935,6 +3159,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.h_cloud_remote_del(dd)
             if _p == "/api/cloud/test":
                 return self.h_cloud_test(dd)
+            if _p == "/api/webdav/list":
+                return self.h_dav_list()
+            if _p == "/api/webdav/save":
+                return self.h_dav_save(dd)
+            if _p == "/api/webdav/del":
+                return self.h_dav_del(dd)
+            if _p == "/api/webdav/test":
+                return self.h_dav_test(dd)
             return self.h_cloud_about(dd)
         p = self.path.split("?")[0]
         d = self.body()
@@ -3164,7 +3396,12 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/tasks/save":
             t = d.get("task") or {}
             kind = t.get("src_kind") or ("ssh" if t.get("peer_id") else "local")
-            if kind != "removable" and not t.get("src"):
+            if kind == "webdav" and t.get("direction") == "pull":
+                # 只有「拉回来」时源才是 WebDAV 上的路径；传上去的源是本机目录，别覆盖
+                _ent0 = dav_find(t.get("dav_id"))
+                if _ent0:
+                    t["src"] = _ent0.get("remote", "") + ":" + str(t.get("dav_path") or "").lstrip("/")
+            if kind not in ("removable", "webdav") and not t.get("src"):
                 if kind == "cloud":
                     return self.send_json({"ok": False,
                                            "error": "网盘路径没填：从网盘拉取要写成「网盘名:目录」，传到网盘要填本机源目录"})
@@ -3187,6 +3424,19 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"ok": False, "error": "从网盘拉取要填本机目标目录"})
                 if (t.get("direction") == "push") and not (t.get("src") or "").strip():
                     return self.send_json({"ok": False, "error": "传到网盘要填本机源目录"})
+            if kind == "webdav":
+                if not module_on("webdav"):
+                    return self.send_json({"ok": False, "error": "先到设置里把「WebDAV」模块打开"})
+                if not (t.get("dav_id") or "").strip():
+                    return self.send_json({"ok": False, "error": "要选一台 WebDAV 服务器"})
+                if not dav_find((t.get("dav_id") or "").strip()):
+                    return self.send_json({"ok": False, "error": "选的那台 WebDAV 不在了，去设置里看一眼"})
+                if t.get("direction") not in ("push", "pull"):
+                    return self.send_json({"ok": False, "error": "WebDAV 只支持「传上去」或「拉回来」"})
+                if t.get("direction") == "pull" and not (t.get("dst") or "").strip():
+                    return self.send_json({"ok": False, "error": "从 WebDAV 拉取要填本机目标目录"})
+                if t.get("direction") == "push" and not (t.get("src") or "").strip():
+                    return self.send_json({"ok": False, "error": "传到 WebDAV 要填本机源目录"})
             if kind == "removable" and not module_on("removable"):
                 return self.send_json({"ok": False, "error": "先到设置里把「可移动介质」模块打开"})
             if kind == "ssh" and not t.get("peer_id"):
@@ -3210,6 +3460,7 @@ class Handler(BaseHTTPRequestHandler):
                     old.update({k: t[k] for k in ("name", "src", "dst", "peer_id", "direction", "interval",
                                                   "excludes", "delete", "enabled", "bwlimit", "extra",
                                                   "keep_versions", "keep_days", "skip_temp", "temp_patterns", "skip_sysjunk", "resume",
+                                                  "dav_id", "dav_path",
                                                   "compress", "progress")
                                 if k in t})
                     old["src_kind"] = kind
@@ -3220,6 +3471,18 @@ class Handler(BaseHTTPRequestHandler):
                         old["peer_id"] = ""
                         old["volume_key"] = ""
                         old["src_sub"] = ""
+                    if kind == "webdav":
+                        old["dav_id"] = (t.get("dav_id") or "").strip()
+                        old["dav_path"] = (t.get("dav_path") or "").strip().strip("/")
+                        old["peer_id"] = ""
+                        old["volume_key"] = ""
+                        old["src_sub"] = ""
+                        if old.get("direction") not in DIRECTIONS:
+                            old["direction"] = "push"
+                        if old["direction"] == "pull":
+                            # 拉取时「源」就是那台 WebDAV 上的路径，后端自己拼，别让前端拼错
+                            _e = dav_find(old["dav_id"]) or {}
+                            old["src"] = (_e.get("remote", "") + ":" + old["dav_path"]) if _e else ""
                     if kind == "removable":
                         old["volume_key"] = t.get("volume_key") or ""
                         old["src_sub"] = (t.get("src_sub") or "").strip("/")
@@ -3235,13 +3498,15 @@ class Handler(BaseHTTPRequestHandler):
                     _src = t.get("src") or "/" if kind == "removable" else t.get("src") or ""
                     task = {
                         "id": new_id("t"), "name": t.get("name") or "未命名任务",
-                        "src": _src, "dst": t.get("dst") or _src,
-                        "peer_id": "" if kind in ("removable", "cloud") else t["peer_id"],
+                        "src": _src, "dst": (t.get("dst") or ("" if kind in ("cloud", "webdav") else _src)),
+                        "peer_id": "" if kind in ("removable", "cloud", "webdav") else t.get("peer_id", ""),
                         "src_kind": kind, "trigger": trigger,
                         "volume_key": t.get("volume_key") if kind == "removable" else "",
                         "src_sub": (t.get("src_sub") or "").strip("/") if kind == "removable" else "",
                         "cloud_remote": (t.get("cloud_remote") or "").strip() if kind == "cloud" else "",
                         "cloud_path": (t.get("cloud_path") or "").strip().strip("/") if kind == "cloud" else "",
+                        "dav_id": (t.get("dav_id") or "").strip() if kind == "webdav" else "",
+                        "dav_path": (t.get("dav_path") or "").strip().strip("/") if kind == "webdav" else "",
                         "direction": t.get("direction") if t.get("direction") in DIRECTIONS else "push",
                         "interval": int(t.get("interval") or 300), "excludes": t.get("excludes", ""),
                         "delete": bool(t.get("delete")), "enabled": bool(t.get("enabled", True)),
@@ -3258,6 +3523,10 @@ class Handler(BaseHTTPRequestHandler):
                     }
                     if task["direction"] == "both":
                         task["delete"] = False
+                    if kind == "webdav" and task["direction"] == "pull":
+                        _e = dav_find(task["dav_id"]) or {}
+                        if _e:
+                            task["src"] = _e.get("remote", "") + ":" + task["dav_path"]
                     cfg["tasks"].append(task)
                 save_config()
             return self.send_json({"ok": True, "task": task})
@@ -3503,6 +3772,10 @@ def main():
     load_config()
     _load_probe()
     ensure_keypair()
+    try:
+        dav_migrate()
+    except Exception as e:
+        log_line("system", f"[WebDAV] 迁移旧配置时出错：{e}")
     KNOWN_HOSTS.parent.mkdir(parents=True, exist_ok=True)
     KNOWN_HOSTS.touch()
     ensure_sync_account()
