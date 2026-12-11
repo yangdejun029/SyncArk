@@ -1,6 +1,6 @@
 # 不下载源码，直接拉镜像跑。
 # 用法：docker compose -f docker-compose.image.yml up -d
-# 换版本：GHCR_IMAGE=ghcr.io/yangdejun029/syncark:1.0.0 docker compose -f docker-compose.image.yml up -d
+# 换版本：GHCR_IMAGE=ghcr.io/yangdejun029/syncark:1.1.0 docker compose -f docker-compose.image.yml up -d
 services:
   syncark:
     image: ${GHCR_IMAGE:-ghcr.io/yangdejun029/syncark:latest}

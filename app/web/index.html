@@ -170,7 +170,7 @@
   .subnav button{border:1px solid var(--line);background:var(--card);color:var(--muted);font-size:12.5px;
     font-weight:650;padding:6px 12px;border-radius:99px;cursor:pointer;white-space:nowrap}
   .subnav button:hover{border-color:#cfd8e3;color:var(--text)}
-  .card[id^="s-"]{scroll-margin-top:74px}
+  .card[id^="s-"]{scroll-margin-top:116px}
   .saved{font-size:11.5px;color:var(--green);font-weight:600;opacity:0;transition:opacity .3s;margin-left:auto}
   .saved.on{opacity:1}
   /* 任务卡折叠 */
@@ -246,6 +246,52 @@
   .pkrow .go{color:#b4c0d0;flex:0 0 auto}
   .pkstat{font-size:12px;color:var(--muted);margin-top:8px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
   .pkstat b{color:var(--text);font-weight:650}
+  /* ===== 数据从哪来（1.1.0） ===== */
+  .srctiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:10px}
+  .tile{position:relative;border:1px solid var(--line);border-radius:12px;padding:13px 14px 12px;
+    background:var(--bg);cursor:pointer;transition:.16s;text-align:left;font-family:inherit;color:var(--text)}
+  .tile:hover{border-color:#b9cdfa;background:var(--card);transform:translateY(-1px);
+    box-shadow:0 8px 20px rgba(23,42,73,.08)}
+  .tile .ic{font-size:21px;line-height:1}
+  .tile .nm{font-size:15px;font-weight:750;margin-top:8px;letter-spacing:.2px}
+  .tile .ds{font-size:11.5px;color:var(--muted);margin-top:3px;line-height:1.5}
+  .tile .stt{font-size:11.5px;font-weight:650;margin-top:7px;color:var(--muted)}
+  .tile .stt.on{color:var(--blue)} .tile .stt.ok{color:var(--green)}
+  .tile.soon{background:transparent;border-style:dashed;color:var(--muted)}
+  .tile.soon:hover{transform:none;box-shadow:none;border-color:var(--line);background:transparent}
+  .tile.soon .nm{color:var(--muted)}
+  .tile.hide{display:none}
+  .tilefold{margin-top:10px}
+  .tilefold summary{cursor:pointer;font-size:12.5px;color:var(--muted);font-weight:600;padding:4px 0}
+  /* 功能模块行 */
+  .modrow{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;
+    padding:12px 14px;margin-bottom:9px;background:var(--card)}
+  .modrow .mic{font-size:19px;line-height:1.2;flex:0 0 auto}
+  .modrow .mbd{flex:1;min-width:0}
+  .modrow .mnm{font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .modrow .mds{font-size:12px;color:var(--muted);margin-top:2px;line-height:1.55}
+  .modrow .mst{font-size:11.5px;font-weight:650;color:var(--muted);margin-top:5px}
+  .modrow .mst.ok{color:var(--green)} .modrow .mst.on{color:var(--blue)}
+  .modrow.locked{background:var(--bg)}
+  .modrow input[type=checkbox]{width:auto;flex:0 0 auto;margin-top:3px}
+  /* 引导 */
+  #onbMask .modal{width:min(620px,100%)}
+  .onbstep{display:none} .onbstep.on{display:block}
+  .onbdots{display:flex;gap:6px;margin:0 0 16px}
+  .onbdots i{width:26px;height:4px;border-radius:99px;background:var(--line)}
+  .onbdots i.on{background:var(--blue)}
+  .onbopt{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:9px;
+    cursor:pointer;display:flex;gap:11px;align-items:flex-start;background:var(--card);transition:.15s}
+  .onbopt:hover{border-color:#b9cdfa}
+  .onbopt.on{border-color:var(--blue);background:var(--blue-soft)}
+  .onbopt .box{width:18px;height:18px;border-radius:5px;border:1.5px solid #c3cddb;flex:0 0 auto;
+    margin-top:1px;display:grid;place-items:center;font-size:12px;color:#fff;font-weight:800}
+  .onbopt.on .box{background:var(--blue);border-color:var(--blue)}
+  .onbopt .lb{font-weight:650;font-size:13.5px}
+  .onbopt .ds{font-size:12px;color:var(--muted);margin-top:2px}
+  .onbcap{display:flex;align-items:center;gap:9px;font-size:13px;padding:9px 0;border-bottom:1px dashed var(--line)}
+  .onbcap:last-child{border-bottom:0}
+  .onbcap .chk{color:var(--green);font-weight:800}
   /* 手机 */
   @media(max-width:900px){ .dash{grid-template-columns:1fr} }
   @media(max-width:640px){
@@ -305,6 +351,14 @@
       <div class="stat"><span>失败</span><b id="stErr">0</b></div>
       <div class="stat"><span>对端在线</span><b id="stPeer">0</b></div>
     </div>
+    <div class="card">
+      <h3>数据从哪来 <span class="pill gray" id="srcHint" style="margin-left:auto">选一种开始</span></h3>
+      <div class="srctiles" id="srcTiles"></div>
+      <details class="tilefold" id="srcFold" hidden>
+        <summary>还没开启的入口 <span id="srcFoldN"></span>（点开去设置里打开）</summary>
+        <div class="srctiles" id="srcTilesMore" style="margin-top:8px"></div>
+      </details>
+    </div>
     <div class="dash">
       <div class="card">
         <h3>本机 <span class="pill">你正在看的这台</span></h3>
@@ -341,6 +395,7 @@
       </h3>
       <div class="row" style="gap:8px;margin:4px 0 10px">
         <input id="taskSearch" placeholder="搜索任务名或路径" oninput="onTaskSearch()" style="flex:1;min-width:160px">
+        <select id="taskMedia" onchange="onTaskMedia()" style="width:auto;min-width:120px"></select>
       </div>
       <div id="taskFilter" class="row" style="gap:8px;margin:4px 0 12px;flex-wrap:wrap"></div>
       <div class="selwrap">
@@ -439,6 +494,7 @@
   <section id="tab-settings" hidden>
     <div class="subnav">
       <button onclick="jumpTo('s-basic')">基本</button>
+      <button onclick="jumpTo('s-modules')">功能模块</button>
       <button onclick="jumpTo('s-sec')">公网与安全</button>
       <button onclick="jumpTo('s-mobile')">移动使用</button>
       <button onclick="jumpTo('s-auth')">登录保护</button>
@@ -457,6 +513,15 @@
       <div class="row">
         <button class="btn" onclick="regenCode()">重新生成配对码</button>
       </div>
+    </div>
+    <div class="card" id="s-modules">
+      <h3>功能模块 <span class="saved" id="svModules"></span></h3>
+      <div class="hint" style="margin:-6px 0 12px">关掉的模块不会出现在左侧导航和概览里，后端也不再加载它那部分逻辑；已经建好的任务不会丢，重新打开就回来了。改完立刻生效，不用点保存。</div>
+      <div id="modList"></div>
+      <div class="row" style="margin-top:12px;gap:8px">
+        <button class="btn" onclick="openOnboard(true)">重新运行引导</button>
+      </div>
+      <div class="hint">引导会按「你想干什么」帮你把该开的模块一次开好，比一个个翻开关省事。</div>
     </div>
     <div class="card" id="s-sec">
       <h3>公网与安全 <span class="saved" id="svSec"></span></h3>
@@ -594,14 +659,20 @@
       </select>
     </label>
     <div class="hint" id="dirHint" style="margin:-6px 0 12px"></div>
-    <label class="field"><span>目标设备</span><select id="fPeer"></select></label>
+    <label class="field"><span>目标设备</span><select id="fPeer" onchange="onPeerChange()"></select></label>
     <label class="field"><span id="fDstLabel">目标目录（对端机器上，留空则与源目录相同）</span>
       <div class="row" style="gap:8px"><input id="fDst" placeholder="/data/photos" style="flex:1" oninput="updateTwinBtn()">
         <button class="btn browseBtn" onclick="openPicker('fDst')" style="white-space:nowrap">浏览</button>
         <button class="btn" id="mkTwinBtn" onclick="mkTwinDir()" style="white-space:nowrap;display:none">在这边建同名目录</button></div>
       <div class="hint" style="margin-top:6px" id="dstHint">「浏览」会连到对端那台机器上列目录，选的是对方的路径。</div>
     </label>
-    <label class="field"><span>检查间隔（秒）</span><input id="fInt" value="300"></label>
+    <label class="field"><span>触发方式</span>
+      <select id="fTrigger" onchange="onTriggerChange()">
+        <option value="interval">按间隔自动同步</option>
+        <option value="manual">仅手动（点「立即同步」才跑）</option>
+      </select>
+    </label>
+    <label class="field" id="fIntWrap"><span>检查间隔（秒）</span><input id="fInt" value="300"></label>
     <label class="field"><span>排除规则（空格分隔）</span><input id="fExc" placeholder=".DS_Store @eaDir ._*"></label>
     <div class="switch" style="margin-bottom:10px"><input type="checkbox" id="fSkipTemp" checked onchange="$('fTempWrap').style.display=this.checked?'':'none'"><label for="fSkipTemp">跳过下载器没写完的文件（同步时不会把半截文件搬走）</label></div>
     <label class="field" id="fTempWrap"><span>不同步的扩展名（空格分隔，可加自己的）</span><input id="fTempPat" placeholder=".!qB .part .tmp .aria2"></label>
@@ -687,6 +758,27 @@
   </div>
 </div>
 
+<div class="mask" id="onbMask">
+  <div class="modal">
+    <div class="onbdots" id="onbDots"><i></i><i></i><i></i></div>
+    <div class="onbstep on" id="onbStep1">
+      <h3 style="margin:0 0 6px">同舟想帮你做点什么？</h3>
+      <div class="hint" style="margin:0 0 14px">可以多选。选完会自动把用得上的功能打开，用不到的就不显示，界面清爽点。</div>
+      <div id="onbOpts"></div>
+    </div>
+    <div class="onbstep" id="onbStep2">
+      <h3 style="margin:0 0 6px">会给你打开这些功能</h3>
+      <div class="hint" style="margin:0 0 12px">以后想要别的，在「设置 → 功能模块」里随时能加回来。</div>
+      <div id="onbCaps"></div>
+    </div>
+    <div class="onbstep" id="onbStep3"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:18px;gap:8px">
+      <button class="btn" id="onbSkip" onclick="onbSkip()" style="margin-right:auto">先跳过</button>
+      <button class="btn" id="onbBack" onclick="onbPrev()" style="display:none">上一步</button>
+      <button class="btn primary" id="onbNext" onclick="onbNext()">下一步</button>
+    </div>
+  </div>
+</div>
 <div class="mask" id="picker">
   <div class="modal">
     <h3 id="pkTitle" style="margin-bottom:10px">选择目录</h3>
@@ -855,12 +947,225 @@ function fmtTime(ts){ if(!ts) return '—'; const d = new Date(ts*1000);
   return `${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; }
 function esc(s){ return String(s??'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
+/* ---------- 数据从哪来（1.1.0） ---------- */
+/* 六个入口：点哪块就去办哪件事。模块没开的收进折叠条，不占地方 */
+const SRC_TILES = [
+  {key:'peer', icon:'🖧', name:'另一台电脑 / NAS', desc:'两台同舟互相推拉，走 SSH', mod:'peer', ready:true},
+  {key:'removable', icon:'🖴', name:'U 盘、移动硬盘', desc:'插上就自动同步进来或拷出去', mod:'removable', ready:false, soon:'1.2.0'},
+  {key:'sdcard', icon:'📷', name:'SD 卡、相机卡', desc:'插卡就把素材收进库', mod:'removable', ready:false, soon:'1.2.0'},
+  {key:'cloud', icon:'☁️', name:'网盘', desc:'阿里云盘、百度网盘、OneDrive', mod:'cloud', ready:false, soon:'1.3.0'},
+  {key:'mobile', icon:'📱', name:'手机、平板', desc:'扫码连上，照片自动进库', mod:'mobile', ready:false, soon:'1.4.0'},
+  {key:'local', icon:'📁', name:'本机目录', desc:'同一台机器里搬，先跑通试试', mod:'base', ready:true},
+];
+
+function moduleOn(key){
+  return key === 'base' || !!((S.modules || {})[key]);
+}
+
+function tileStatus(t){
+  const st = (S.module_stats || {})[t.mod] || {};
+  if (!t.ready) return {cls:'', text:'即将支持 · 排在 ' + t.soon};
+  if (t.key === 'peer'){
+    if (!st.peers) return {cls:'', text:'还没配对设备 → 去配一台'};
+    return {cls:'ok', text:`已配对 ${st.peers} 台${st.online?` · ${st.online} 台在线`:''}${st.tasks?` · ${st.tasks} 个任务`:''}`};
+  }
+  if (t.key === 'local'){
+    return st.tasks ? {cls:'ok', text:`${st.tasks} 个本机任务`} : {cls:'', text:'还没建任务 → 建一个'};
+  }
+  return {cls:'', text:''};
+}
+
+function tileHtml(t){
+  const on = moduleOn(t.mod);
+  const stt = tileStatus(t);
+  const cls = 'tile' + ((!t.ready || !on) ? ' soon' : '');
+  const sttText = on ? stt.text : '未开启 · 点这里去打开';
+  return `<button class="${cls}" onclick="tileClick('${t.key}')">
+      <div class="ic">${t.icon}</div>
+      <div class="nm">${esc(t.name)}</div>
+      <div class="ds">${esc(t.desc)}</div>
+      <div class="stt ${on?stt.cls:''}">${esc(sttText)}</div>
+    </button>`;
+}
+
+function renderTiles(){
+  const main = [], more = [];
+  SRC_TILES.forEach(t => (moduleOn(t.mod) ? main : more).push(tileHtml(t)));
+  $('srcTiles').innerHTML = main.join('');
+  $('srcTilesMore').innerHTML = more.join('');
+  $('srcFold').hidden = !more.length;
+  $('srcFoldN').textContent = more.length ? `（${more.length} 个）` : '';
+}
+
+function tileClick(key){
+  const t = SRC_TILES.find(x => x.key === key);
+  if (!t) return;
+  if (!moduleOn(t.mod)){
+    showTab('settings');
+    setTimeout(()=>jumpTo('s-modules'), 60);
+    const lb = (S.module_meta || {})[t.mod];
+    toast(`在「功能模块」里打开「${lb ? lb.label : t.mod}」就能用了`);
+    return;
+  }
+  if (!t.ready) return toast(`「${t.name}」安排在 ${t.soon}，还没上线`);
+  if (key === 'peer') return showTab('pair');
+  if (key === 'local') return openTask();
+}
+
+/* 左侧导航按模块显隐：对端模块关了，「设备配对」就没必要占一行 */
+function applyModuleNav(){
+  const pairBtn = document.querySelector('nav button[data-tab="pair"]');
+  const on = moduleOn('peer');
+  if (pairBtn) pairBtn.style.display = on ? '' : 'none';
+  if (!on && (location.hash || '').replace('#','') === 'pair') showTab('overview');
+}
+
+/* ---------- 功能模块 ---------- */
+function moduleStatusText(k){
+  const st = (S.module_stats || {})[k] || {};
+  const on = moduleOn(k);
+  if (!on) return {cls:'', text:'已关闭 —— 导航和概览里都不显示'};
+  if (k === 'base') return {cls:'ok', text: st.tasks ? `本机任务 ${st.tasks} 个` : '已开启，还没有本机任务'};
+  if (k === 'peer') return {cls: st.peers?'ok':'', text: st.peers ? `已配对 ${st.peers} 台设备${st.online?` · ${st.online} 台在线`:''}${st.tasks?` · ${st.tasks} 个任务`:''}` : '已开启，还没配对任何设备'};
+  if (k === 'removable') return {cls:'', text:'已开启，等 1.2.0 的主机程序上线就能用'};
+  if (k === 'cloud') return {cls:'', text:'已开启，等 1.3.0 接入 rclone 后可用'};
+  if (k === 'mobile') return {cls:'', text:'已开启，等 1.4.0 的 WebDAV 接入后可用'};
+  return {cls:'', text:''};
+}
+
+function renderModules(){
+  const box = $('modList');
+  if (!box) return;
+  const meta = S.module_meta || {}, order = S.module_order || [];
+  box.innerHTML = order.map(k=>{
+    const m = meta[k] || {};
+    const on = moduleOn(k);
+    const stt = moduleStatusText(k);
+    const locked = !!m.always;
+    return `<div class="modrow ${locked?'locked':''}">
+      <div class="mic">${m.icon||''}</div>
+      <div class="mbd">
+        <div class="mnm">${esc(m.label||k)}${locked?'<span class="pill gray">常开</span>':''}</div>
+        <div class="mds">${esc(m.desc||'')}</div>
+        <div class="mst ${stt.cls}">${esc(stt.text)}</div>
+      </div>
+      <label class="switch" style="gap:0">
+        <input type="checkbox" ${on?'checked':''} ${locked?'disabled':''} onchange="saveModule('${k}', this.checked)">
+      </label>
+    </div>`;
+  }).join('');
+}
+
+async function saveModule(key, on){
+  const r = await api('/api/settings', {modules: {[key]: !!on}});
+  if (r && r.state) S = r.state;
+  markSaved('svModules');
+  toast(on ? '已开启，入口会出现在导航和概览里' : '已关闭，入口收起来了（已有任务不会删）');
+  refresh();
+}
+
+/* ---------- 首次使用引导 ---------- */
+let onbPicked = new Set();
+let onbStep = 1;
+let onbShown = false;
+
+function openOnboard(force){
+  onbPicked = new Set();
+  onbStep = 1;
+  $('onbMask').classList.add('on');
+  renderOnb();
+}
+
+function onbPurposes(){
+  const p = S.purposes || {};
+  return Object.keys(p).map(k => ({key:k, label:p[k].label, modules:p[k].modules || []}));
+}
+
+function renderOnb(){
+  const list = onbPurposes();
+  $('onbOpts').innerHTML = list.map(o=>`
+    <div class="onbopt ${onbPicked.has(o.key)?'on':''}" onclick="onbToggle('${o.key}')">
+      <div class="box">${onbPicked.has(o.key)?'✓':''}</div>
+      <div><div class="lb">${esc(o.label)}</div>
+        <div class="ds">${o.modules.length ? '需要开启：' + o.modules.map(k=>((S.module_meta||{})[k]||{}).label || k).join('、') : '不需要额外模块，本机就能跑'}</div>
+      </div></div>`).join('');
+
+  const mods = new Set(['base']);
+  list.filter(o=>onbPicked.has(o.key)).forEach(o=>o.modules.forEach(m=>mods.add(m)));
+  $('onbCaps').innerHTML = (S.module_order||[]).map(k=>{
+    const m = (S.module_meta||{})[k] || {};
+    const will = mods.has(k);
+    return `<div class="onbcap"><span class="chk" style="color:${will?'var(--green)':'#c3cddb'}">${will?'✓':'—'}</span>
+      <span>${m.icon||''} <b>${esc(m.label||k)}</b></span>
+      <span class="hint" style="margin:0 0 0 auto">${will?'会打开':'保持关闭'}</span></div>`;
+  }).join('');
+
+  const hasPeer = mods.has('peer');
+  $('onbStep3').innerHTML = `<h3>从这一步开始</h3>
+    <div class="hint" style="margin:-8px 0 14px">这些是现在就能做的，选一个直接过去。</div>
+    <div class="row" style="gap:8px">
+      ${hasPeer ? '<button class="btn primary" onclick="onbGo(\'pair\')">配一台设备</button>' : ''}
+      <button class="btn ${hasPeer?'':'primary'}" onclick="onbGo(\'task\')">建一个本机任务试试</button>
+      <button class="btn" onclick="onbGo(\'overview\')">先看看界面</button>
+    </div>
+    <div class="hint">以后想要别的功能，去「设置 → 功能模块」随时打开，不用重装。</div>`;
+
+  for (let i=1;i<=3;i++){
+    const el = $('onbStep'+i);
+    if (el) el.classList.toggle('on', i === onbStep);
+  }
+  document.querySelectorAll('#onbDots i').forEach((el,i)=>el.classList.toggle('on', i < onbStep));
+  $('onbBack').style.display = onbStep > 1 ? '' : 'none';
+  $('onbNext').textContent = onbStep === 1 ? '下一步' : (onbStep === 2 ? '就这么定' : '完成');
+  $('onbNext').disabled = onbStep === 1 && onbPicked.size === 0;
+}
+
+function onbToggle(k){
+  if (onbPicked.has(k)) onbPicked.delete(k); else onbPicked.add(k);
+  renderOnb();
+}
+
+function onbPrev(){
+  if (onbStep > 1){ onbStep--; renderOnb(); }
+}
+
+async function onbFinish(mods){
+  await api('/api/settings', {modules: mods, onboarded: true});
+  $('onbMask').classList.remove('on');
+  refresh();
+}
+
+async function onbNext(){
+  if (onbStep < 3){ onbStep++; renderOnb(); return; }
+  const mods = {base:true, peer:false, removable:false, cloud:false, mobile:false};
+  onbPurposes().filter(o=>onbPicked.has(o.key)).forEach(o=>o.modules.forEach(m=>mods[m]=true));
+  await onbFinish(mods);
+  toast('就这样，界面已经按你的用法收拾好了');
+}
+
+async function onbSkip(){
+  await onbFinish({});
+  toast('先跳过，随时能在「设置 → 功能模块」里挑');
+}
+
+async function onbGo(where){
+  const mods = {base:true, peer:false, removable:false, cloud:false, mobile:false};
+  onbPurposes().filter(o=>onbPicked.has(o.key)).forEach(o=>o.modules.forEach(m=>mods[m]=true));
+  await onbFinish(mods);
+  if (where === 'pair') showTab('pair');
+  else if (where === 'task') openTask();
+  else showTab('overview');
+}
+
 /* ---------- 登录/刷新 ---------- */
 async function refresh(){
   S = await api('/api/state');
   if (!S || S.auth_required) return;
   $('hdrNode').textContent = S.node_name;
   $('hdrIp').textContent = S.ip;
+  renderTiles();
+  renderModules();
+  applyModuleNav();
   $('ovName').textContent = S.node_name;
   $('ovIp').textContent = S.ip + ':' + S.web_port;
   $('ovCode').textContent = S.pair_code;
@@ -968,6 +1273,7 @@ async function refresh(){
   $('ovLast').textContent = lastT ? fmtTime(lastT.last_run) : '—';
   const anyRunning = Object.values(S.status||{}).some(x=>x && (x.running || x.state==='running'));
   scheduleRefresh(anyRunning ? 1000 : 3000);
+  if (!S.onboarded && !onbShown){ onbShown = true; openOnboard(); }
   $('ovSize').textContent = lastT ? `${lastT.last_files||0} 个文件 / ${lastT.last_size||'0'}` : '—';
 
   // 最近同步：一块大字
@@ -1025,7 +1331,23 @@ async function refresh(){
     `<button class="btn ${taskFilter===k?'primary':''}" onclick="setTaskFilter('${k}')">${label} <span style="opacity:.65">${counts[k]}</span></button>`
   ).join('');
 
+  const mediaSets = {};
+  withState.forEach(x => { mediaSets[taskKind(x.t)] = (mediaSets[taskKind(x.t)]||0) + 1; });
+  const mSel = $('taskMedia');
+  if (mSel){
+    const want = ['', ...Object.keys(mediaSets)];
+    if (mSel.dataset.sig !== want.join(',')){
+      mSel.dataset.sig = want.join(',');
+      const kd = S.src_kinds || {};
+      mSel.innerHTML = `<option value="">全部来源</option>` + Object.keys(mediaSets).map(k=>{
+        const d = kd[k] || {label:k, icon:''};
+        return `<option value="${k}">${d.icon||''} ${esc(d.label)}（${mediaSets[k]}）</option>`;
+      }).join('');
+    }
+    mSel.value = taskMedia;
+  }
   const visible = withState.filter(x => (taskFilter==='all' || x.key===taskFilter) &&
+    (!taskMedia || taskKind(x.t) === taskMedia) &&
     (!taskQuery || ((x.t.name||'') + ' ' + (x.t.src||'') + ' ' + (x.t.dst||'')).toLowerCase().includes(taskQuery)));
   visibleTasks = visible.map(x => x.t);
   const emptyHtml = () => {
@@ -1056,9 +1378,12 @@ async function refresh(){
       </div>
       <div class="s" style="margin-top:2px">${esc(st.phase||'准备中')}${scanning?'':' · '+pct+'%'}${st.speed?' · '+esc(st.speed):''}${st.eta?' · 剩 '+esc(st.eta):''}${st.files_total?' · 文件 '+st.files_done+'/'+st.files_total:''}${(st.started&&S.now)?' · 已等 '+Math.max(0,Math.round(S.now-st.started))+'s':(st.elapsed?' · 已等 '+st.elapsed+'s':'')}${st.step_total>1?' · 第'+st.step_no+'/'+st.step_total+'步':''}</div>` : '';
     const open = openCards.has(t.id);
+    const kind = taskKind(t);
+    const kd = (S.src_kinds || {})[kind] || {label:'', icon:''};
+    const mediaTag = `<span class="pill gray" style="font-weight:600">${kd.icon||''} ${esc(kd.label)}</span>`;
     return `<div class="item ${selTasks.has(t.id)?'sel':''}">
       <div class="t"><input class="sel" type="checkbox" ${selTasks.has(t.id)?'checked':''}
-          onclick="event.stopPropagation();toggleSel('${t.id}', this.checked)" title="选中后可批量操作">${esc(t.name)} ${badge}
+          onclick="event.stopPropagation();toggleSel('${t.id}', this.checked)" title="选中后可批量操作">${esc(t.name)} ${mediaTag} ${badge}
         <span style="margin-left:auto" class="row">
           ${key==='running'
             ? `<button class="btn danger" onclick="cancelTask('${t.id}')">停止</button>`
@@ -1069,7 +1394,7 @@ async function refresh(){
           <button class="btn" onclick="openTask('${t.id}')">编辑</button>
           <button class="btn danger" onclick="delTask('${t.id}')">删除</button>
         </span></div>
-      <div class="tsum">每 ${t.interval}s · 上次 ${fmtTime(t.last_run)} · ${t.last_files||0} 个文件 / ${t.last_size||'0'} · 下次 ${nextRunText(t, st)}</div>
+      <div class="tsum">${t.trigger==='manual' ? '仅手动' : '每 '+t.interval+'s'} · 上次 ${fmtTime(t.last_run)} · ${t.last_files||0} 个文件 / ${t.last_size||'0'} · 下次 ${nextRunText(t, st)}</div>
       ${progress}
       <div class="tbody ${open ? '' : 'hide'}">
         ${routeHtml(t, peer)}
@@ -1221,8 +1546,8 @@ function openTask(id){
   editing = id || null;
   const tl = S.tasks || [], peers = S.peers || [];
   $('mTitle').textContent = id ? '编辑任务' : '新建同步任务';
-  $('fPeer').innerHTML = peers.map(p=>`<option value="${p.id}">${esc(p.name)}（${esc(p.host)}）</option>`).join('')
-    || '<option value="">请先在「设备配对」里配一台设备</option>';
+  $('fPeer').innerHTML = `<option value="${LOCAL_PEER}">本机 · 同一台机器内的另一个目录</option>` +
+    peers.map(p=>`<option value="${p.id}">${esc(p.name)}（${esc(p.host)}）</option>`).join('');
   const t = id ? tl.find(x=>x.id===id) : null;
   $('fName').value = t?t.name:'';
   $('fSrc').value = t?t.src:'/data';
@@ -1243,8 +1568,12 @@ function openTask(id){
   $('fProgress').value = t ? (t.progress || '') : '';
   $('fDel').checked = !!(t&&t.delete);
   $('fOn').checked = t ? !!t.enabled : true;
-  if (t) $('fPeer').value = t.peer_id;
+  $('fTrigger').value = t ? (t.trigger || 'interval') : 'interval';
+  if (t) $('fPeer').value = (t.src_kind === 'local' || !t.peer_id) ? LOCAL_PEER : t.peer_id;
+  else if (!peers.length) $('fPeer').value = LOCAL_PEER;   // 还没配设备时，默认从本机内部试起
   onDirChange();
+  onPeerChange(true);
+  onTriggerChange();
   updateTwinBtn();
   validateTask();
   $('mask').classList.add('on');
@@ -1254,6 +1583,14 @@ function closeModal(){ $('mask').classList.remove('on'); }
 /* 把「谁 → 谁」画成两个块：箭头永远指向数据流动方向，左边是源、右边是目标 */
 function routeHtml(t, peer){
   const localName = (S && S.node_name) || '本机';
+  if (!t.peer_id || t.src_kind === 'local'){
+    return `<div class="route">
+      <div class="node local"><div class="who"><em>源 · 本机</em><b>${esc(localName)}</b></div>
+        <div class="pth">${esc(t.src)}</div></div>
+      <div class="arrow"><i>→</i><span>本机搬运</span></div>
+      <div class="node"><div class="who"><em>目标 · 同一台机器</em><b>${esc(t.dst)}</b></div>
+        <div class="pth">不过网络，只在本地磁盘之间搬</div></div></div>`;
+  }
   const peerName = peer ? peer.name : '已失效的设备';
   const peerHost = peer ? (peer.host + ':' + peer.port) : '';
   const d = t.direction || 'push';
@@ -1281,9 +1618,14 @@ function routeHtml(t, peer){
       ${nodePeer}</div>`;
 }
 
+function taskKind(t){
+  return t.src_kind || (t.peer_id ? 'ssh' : 'local');
+}
+
 function nextRunText(t, st){
   st = st || {};
   if (!t.enabled) return '未启用，不会自动跑';
+  if (t.trigger === 'manual') return st.running || st.state==='running' ? '正在同步…' : '等你手动触发';
   if (t.paused) return '已暂停，手动点「立即同步」才会跑';
   if (st.running || st.state === 'running') return '正在同步…';
   if (!t.last_run) return '马上（还没跑过）';
@@ -1380,15 +1722,20 @@ async function diagFixHost(){
 }
 
 let taskFilter = 'all';
+let taskMedia = '';
 function setTaskFilter(k){ taskFilter = k; refresh(); }
-function clearTaskFilter(){ taskFilter = 'all'; taskQuery = ''; $('taskSearch').value = ''; refresh(); }
+function onTaskMedia(){ taskMedia = $('taskMedia').value || ''; refresh(); }
+function clearTaskFilter(){ taskFilter = 'all'; taskMedia = ''; taskQuery = ''; $('taskSearch').value = ''; refresh(); }
 
 /* ---------- 目录选择器 ---------- */
 let pkField = null, pkCurrent = '/', pkPeer = '', pkRows = [], pkHiddenN = 0, pkState = {};
 
 // 这个字段落在哪台机器上：源目录在拉取时是对端，目标目录在推送/双向时是对端
+const LOCAL_PEER = '__local__';   // 目标设备下拉里"本机"那一项的取值
+
 function fieldPeer(field){
-  const dir = $('fDir').value, pid = $('fPeer').value || '';
+  const dir = $('fDir').value, raw = $('fPeer').value || '';
+  const pid = (raw === LOCAL_PEER) ? '' : raw;
   const onPeer = (field === 'fSrc' && dir === 'pull') || (field === 'fDst' && dir !== 'pull');
   return onPeer ? pid : '';
 }
@@ -1530,10 +1877,12 @@ async function pkMkdir(){
 async function mkTwinDir(){
   const dir = $('fDir').value;
   const src = $('fSrc').value.trim();
-  const peer = $('fPeer').value || '';
+  const raw = $('fPeer').value || '';
+  const peer = (raw === LOCAL_PEER) ? '' : raw;
+  const loc = isLocalTarget();
   if (!src) return toast('先把源目录填上', 'err');
-  if (!peer) return toast('先选目标设备', 'err');
-  if (dir === 'pull'){
+  if (!peer && !loc) return toast('先选目标设备', 'err');
+  if (dir === 'pull' || loc){
     // 对端取回本机：按对端路径在本机建同名目录
     const parts = src.split('/').filter(Boolean);
     const name = parts.pop() || 'data';
@@ -1542,6 +1891,7 @@ async function mkTwinDir(){
     if (!r.ok) return toast(r.error || '建目录失败', 'err');
     $('fDst').value = r.path || (base.replace(/\/$/, '') + '/' + name);
     toast('已在本机建好 ' + $('fDst').value);
+    validateTask();
   } else {
     const parts = src.split('/').filter(Boolean);
     const name = parts.pop() || 'data';
@@ -1561,7 +1911,7 @@ function updateTwinBtn(){
   const dst = $('fDst').value.trim();
   const show = !!src && !dst;
   btn.style.display = show ? '' : 'none';
-  if (show) btn.textContent = (dir === 'pull') ? '在本机建同名目录' : '在对端建同名目录';
+  if (show) btn.textContent = (dir === 'pull' || isLocalTarget()) ? '在本机建同名目录' : '在对端建同名目录';
 }
 
 function onKeepChange(){
@@ -1770,6 +2120,40 @@ async function testNotify(){
   toast(r.ok ? '测试消息已发送' : (r.error || '发送失败'));
 }
 
+function isLocalTarget(){
+  const el = $('fPeer');
+  return !!el && el.value === LOCAL_PEER;
+}
+
+/* 目标设备在"本机"和"另一台设备"之间切换时，整个表单的含义都变了 */
+function onPeerChange(){
+  const loc = isLocalTarget();
+  const dirField = $('fDir') ? $('fDir').closest('label') : null;
+  if (dirField) dirField.style.display = loc ? 'none' : '';
+  if ($('dirHint')) $('dirHint').style.display = loc ? 'none' : '';
+  if (loc) $('fDir').value = 'push';
+  onDirChange();
+  if (loc){
+    $('fSrcLabel').textContent = '源目录（本机，容器内路径）';
+    $('fDstLabel').textContent = '目标目录（本机，容器内路径）';
+    $('dstHint').textContent = '本机内部搬运，不过网络：把一个目录里的东西整到另一个目录。目标目录不存在会自动建。';
+    $('fDst').placeholder = '/data/backup/photos';
+    const del = $('fDel');
+    del.disabled = false;
+    del.parentElement.style.opacity = 1;
+  } else {
+    $('fDst').placeholder = '/data/photos';
+  }
+  updateTwinBtn();
+  validateTask();
+}
+
+function onTriggerChange(){
+  const manual = $('fTrigger').value === 'manual';
+  if ($('fIntWrap')) $('fIntWrap').style.display = manual ? 'none' : '';
+  validateTask();
+}
+
 function onDirChange(){
   const d = $('fDir').value;
   const del = $('fDel');
@@ -1808,9 +2192,14 @@ function validateTask(){
   if (!src){ errs.push('源目录要填'); bad.add('fSrc'); }
   else if (!src.startsWith('/')){ errs.push('源目录要写容器内的绝对路径，以 / 开头，例如 /data/photos'); bad.add('fSrc'); }
   if (dst && !dst.startsWith('/')){ errs.push('目标目录也要以 / 开头'); bad.add('fDst'); }
-  if (!int || int < 30){ errs.push('检查间隔最少 30 秒'); bad.add('fInt'); }
+  const manual = $('fTrigger') && $('fTrigger').value === 'manual';
+  if (!manual && (!int || int < 30)){ errs.push('检查间隔最少 30 秒'); bad.add('fInt'); }
   if (bw && !/^\d+$/.test(bw)){ errs.push('限速只填数字（KB/s），留空就是不限速'); bad.add('fBw'); }
   if (!$('fPeer').value){ errs.push('还没选目标设备，先去「设备配对」配一台'); bad.add('fPeer'); }
+  else if (isLocalTarget()){
+    if (!dst){ errs.push('本机内部同步要填目标目录'); bad.add('fDst'); }
+    else if (dst.replace(/\/+$/, '') === src.replace(/\/+$/, '')){ errs.push('源目录和目标目录不能是同一个'); bad.add('fDst'); }
+  }
   ['fName','fSrc','fDst','fInt','fBw','fPeer'].forEach(id=>{
     const el = $(id); if (el) el.classList.toggle('bad', bad.has(id));
   });
@@ -1826,7 +2215,10 @@ async function saveTask(){
   if (!validateTask()) return toast('还有几项要改一下', 'err');
   const task = {
     id: editing, name: $('fName').value.trim(), src: $('fSrc').value.trim(),
-    dst: $('fDst').value.trim(), peer_id: $('fPeer').value,
+    dst: $('fDst').value.trim(),
+    peer_id: isLocalTarget() ? '' : $('fPeer').value,
+    src_kind: isLocalTarget() ? 'local' : 'ssh',
+    trigger: $('fTrigger').value,
     interval: parseInt($('fInt').value||'300',10), excludes: $('fExc').value,
     bwlimit: $('fBw').value.trim(), delete: $('fDel').checked, enabled: $('fOn').checked,
     direction: $('fDir').value,

@@ -22,7 +22,42 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
+
+# 功能模块：界面显隐 + 后端是否加载，都由它们决定
+# base 永远开着（同舟最小可用的形态就是"本机目录搬运"）
+MODULES = {
+    "base":      {"label": "基础目录同步", "icon": "📁", "always": True,
+                  "desc": "本机目录之间的搬运，也是最稳的试水方式"},
+    "peer":      {"label": "对端设备", "icon": "🖧",
+                  "desc": "两台同舟互相推送 / 拉取 / 双向同步（走 SSH）"},
+    "removable": {"label": "可移动介质", "icon": "🖴",
+                  "desc": "U 盘、移动硬盘、SD 卡插上就自动同步"},
+    "cloud":     {"label": "网盘", "icon": "☁️",
+                  "desc": "阿里云盘、百度网盘、OneDrive 等（走 rclone）"},
+    "mobile":    {"label": "手机接入", "icon": "📱",
+                  "desc": "手机/平板扫码连上来，照片自动进库（WebDAV）"},
+}
+MODULE_ORDER = ["base", "peer", "removable", "cloud", "mobile"]
+
+# 用途（用户语言）→ 模块（工程单位）。引导页和设置页都认这张表
+PURPOSES = {
+    "backup":   {"label": "把东西备份到另一台电脑 / NAS", "modules": ["peer"]},
+    "removable": {"label": "插上 U 盘、移动硬盘或相机卡就自动同步", "modules": ["removable"]},
+    "cloud":    {"label": "和网盘同步", "modules": ["cloud"]},
+    "mobile":   {"label": "手机照片自动进库", "modules": ["mobile"]},
+    "local":    {"label": "只在本机整理，或先跑通试试", "modules": []},
+}
+
+# 来源类型 → 任务卡上的介质标签
+SRC_KINDS = {
+    "local":     {"label": "本机", "icon": "📁", "ready": True},
+    "ssh":       {"label": "对端", "icon": "🖧", "ready": True},
+    "removable": {"label": "移动盘", "icon": "🖴", "ready": False},
+    "cloud":     {"label": "网盘", "icon": "☁️", "ready": False},
+    "phone":     {"label": "手机", "icon": "📱", "ready": False},
+}
+TRIGGERS = {"interval": "按间隔", "manual": "仅手动", "attach": "插上就跑"}
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR", "/config"))
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 SSH_DIR = Path(os.environ.get("SSH_DIR", "/ssh"))
@@ -72,6 +107,9 @@ def default_config():
         "startup_sync": False,
         "startup_delay": 15,
         "portable_mode": False,
+        # 功能模块（1.1.0）：界面只显示打开的那几个，后端也只加载它们的逻辑
+        "modules": {"base": True, "peer": True, "removable": False, "cloud": False, "mobile": False},
+        "onboarded": False,
         "ui_browse": True,
         "progress_enabled": True,
         "ui_diag": True,
@@ -89,7 +127,8 @@ def load_config():
     global cfg
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     LOG_DIR.mkdir(parents=True, exist_ok=True)
-    if CONFIG_FILE.exists():
+    first_time = not CONFIG_FILE.exists()
+    if not first_time:
         try:
             cfg = json.loads(CONFIG_FILE.read_text("utf-8"))
         except Exception:
@@ -97,16 +136,56 @@ def load_config():
     else:
         cfg = default_config()
     base = default_config()
+    # 1.1.0 之前的老配置没有 modules：说明他早就在用了，不该再弹引导；全新安装照常走引导
+    legacy = (not first_time) and "modules" not in cfg
     for k, v in base.items():
         cfg.setdefault(k, v)
-    # 字典型配置（notify / auth）逐键补齐，老配置升级后也能拿到新开关的默认值
-    for k in ("notify", "auth"):
+    if legacy:
+        cfg["onboarded"] = True
+        cfg["modules"] = {"base": True, "peer": bool(cfg.get("peers") or cfg.get("tasks")),
+                          "removable": False, "cloud": False, "mobile": False}
+    # 字典型配置（notify / auth / modules）逐键补齐，老配置升级后也能拿到新开关的默认值
+    for k in ("notify", "auth", "modules"):
         if isinstance(cfg.get(k), dict):
             for kk, vv in base[k].items():
                 cfg[k].setdefault(kk, vv)
         else:
             cfg[k] = base[k]
+    cfg["modules"]["base"] = True          # 基础目录同步永久开着
+    # 老任务没有 src_kind / trigger：按有没有对端推断，然后写回配置，前端就不用到处兜底
+    for t in cfg.get("tasks", []):
+        if not t.get("src_kind"):
+            t["src_kind"] = "ssh" if t.get("peer_id") else "local"
+        if t.get("trigger") not in TRIGGERS:
+            t["trigger"] = "interval"
     save_config()
+
+
+def module_on(key):
+    """某个功能模块是不是开着。未知模块一律当关，避免拼错字把功能打开了。"""
+    if key not in MODULES:
+        return False
+    if MODULES[key].get("always"):
+        return True
+    return bool((cfg.get("modules") or {}).get(key))
+
+
+def module_stats():
+    """每个模块当前的"配置了多少东西"，界面上显示未配置 / 已配置 N 条用。"""
+    peers = cfg.get("peers") or []
+    tasks = cfg.get("tasks") or []
+    kinds = {}
+    for t in tasks:
+        k = t.get("src_kind") or ("ssh" if t.get("peer_id") else "local")
+        kinds[k] = kinds.get(k, 0) + 1
+    return {
+        "base": {"tasks": kinds.get("local", 0)},
+        "peer": {"peers": len(peers), "online": sum(1 for p in peers if p.get("online")),
+                 "tasks": kinds.get("ssh", 0)},
+        "removable": {"tasks": kinds.get("removable", 0)},
+        "cloud": {"tasks": kinds.get("cloud", 0)},
+        "mobile": {"tasks": kinds.get("phone", 0)},
+    }
 
 
 def save_config():
@@ -719,6 +798,7 @@ def _opts(task):
 def build_commands(task, peer):
     """按任务的方向生成一到两条 rsync 命令。
 
+    peer 为 None 表示本机内部搬运（源和目标都在本机，不过网络）
     push —— 本机推到对方，可选 --delete（对方严格镜像本机）
     pull —— 从对方拉回本机，可选 --delete（本机严格镜像对方）
     both —— 双向合并：强制关掉 --delete，加 --update（新版本优先），
@@ -727,9 +807,11 @@ def build_commands(task, peer):
     src = task["src"].rstrip("/")
     dst = (task.get("dst") or task["src"]).rstrip("/")
     direction = task.get("direction", "push")
-    ssh_cmd = " ".join(ssh_prefix(peer))
+    local = peer is None
+    ssh_cmd = "" if local else " ".join(ssh_prefix(peer))
     stamp = time.strftime("%Y-%m-%d_%H%M%S")
     cmds = []
+    who = "本机" if local else peer["name"]
 
     if direction in ("push", "both"):
         o = _opts(task)
@@ -739,11 +821,16 @@ def build_commands(task, peer):
             o += ["--update", "--backup", f"--backup-dir={ARCHIVE_NAME}/{stamp}"]
         elif task.get("keep_versions"):
             o += ["--backup", f"--backup-dir={ARCHIVE_NAME}/{stamp}"]
-        cmds.append((f"推送 {src} → {peer['name']}:{dst}",
-                     o + ["-e", ssh_cmd, f"{src}/", f"{SYNC_USER}@{peer['host']}:{dst}/"]))
+        label = f"推送 {src} → {dst}" if local else f"推送 {src} → {who}:{dst}"
+        if local:
+            cmds.append((label, o + [f"{src}/", f"{dst}/"]))
+        else:
+            cmds.append((label, o + ["-e", ssh_cmd, f"{src}/", f"{SYNC_USER}@{peer['host']}:{dst}/"]))
 
     if direction in ("pull", "both"):
         o = _opts(task)
+        if local:
+            return cmds          # 本机内部没有"拉取"这回事，方向由 push 覆盖
         if direction == "pull" and task.get("delete"):
             o.append("--delete")
         if direction == "both":
@@ -925,8 +1012,16 @@ def diagnose_task(task_id):
     with cfg_lock:
         task = next((t for t in cfg.get("tasks", []) if t["id"] == task_id), None)
         peer = next((p for p in cfg.get("peers", []) if p["id"] == task.get("peer_id")), None) if task else None
-    if not task or not peer:
-        return {"ok": False, "error": "任务或对端不存在", "steps": []}
+    if not task:
+        return {"ok": False, "error": "任务不存在", "steps": []}
+    if not peer:
+        # 本机内部任务：没有对端可查，只检查两个目录
+        src0 = task["src"].rstrip("/")
+        dst0 = (task.get("dst") or "").rstrip("/")
+        steps = [{"name": "源目录存在", "ok": Path(src0).is_dir(), "detail": src0, "fix": ""},
+                 {"name": "目标目录存在", "ok": Path(dst0).is_dir() if dst0 else False, "detail": dst0 or "（没填）",
+                  "fix": "目标目录不存在 rsync 会自动建，父目录权限得够"}]
+        return {"ok": all(x["ok"] for x in steps), "error": "", "steps": steps}
 
     steps = []
     need_repair = {"v": False}
@@ -1262,8 +1357,13 @@ def run_task(task_id, manual=False):
     with cfg_lock:
         task = next((t for t in cfg["tasks"] if t["id"] == task_id), None)
         peer = next((p for p in cfg["peers"] if p["id"] == task["peer_id"]), None) if task else None
-    if not task or not peer:
+    local = bool(task) and (task.get("src_kind") == "local" or not task.get("peer_id"))
+    if not task or (not peer and not local):
         return {"ok": False, "error": "任务或目标节点不存在"}
+    if local:
+        peer = None
+    link_desc = (f"{task['src']} ↔ 本机:{task.get('dst') or ''}" if peer is None
+                 else f"{task['src']} ↔ {peer['name']}:{task.get('dst') or task['src']}")
     if running.get(task_id):
         return {"ok": False, "error": "这一轮还没跑完"}
 
@@ -1292,7 +1392,7 @@ def run_task(task_id, manual=False):
             log_line(task_id, "开始通知没发：还没有配置任何通知渠道")
             return
         send_notify(f"🔄 开始同步\n设备：{cfg['node_name']}\n任务：{task.get('name')}\n"
-                    f"路径：{task['src']} ↔ {peer['name']}:{task.get('dst') or task['src']}\n"
+                    f"路径：{link_desc}\n"
                     f"时间：{time.strftime('%Y-%m-%d %H:%M')}")
 
     # 关了进度条就没有回调可以挂钩，只能在开跑时先发（这类任务无法区分空轮）
@@ -1449,7 +1549,7 @@ def run_task(task_id, manual=False):
         if direction == "both" or task.get("keep_versions"):
             keep = int(task.get("keep_days") or ARCHIVE_KEEP_DAYS)
             prune_archive(task["src"], keep)
-            if direction in ("push", "both"):
+            if direction in ("push", "both") and peer is not None:
                 prune_remote(peer, task.get("dst") or task["src"], keep)
 
         # 通知：失败按「连续失败几次才通知」；成功按设置（all = 成功也发）
@@ -1482,7 +1582,7 @@ def run_task(task_id, manual=False):
         elif n.get("enabled") and ((ok and n.get("on") == "all") or (not ok and fail_notify)):
             head = "✅ 同步成功" if ok else "❌ 同步失败"
             body = (f"{head}\n设备：{cfg['node_name']}\n任务：{task.get('name')}\n"
-                    f"路径：{task['src']} ↔ {peer['name']}:{task.get('dst') or task['src']}\n"
+                    f"路径：{link_desc}\n"
                     f"结果：{total_files} 个文件 / {total_size}\n时间：{time.strftime('%Y-%m-%d %H:%M')}")
             if not ok and task.get("last_error"):
                 body += f"\n错误：{task['last_error']}"
@@ -1588,6 +1688,8 @@ def scheduler_loop():
             now = time.time()
             for t in list(cfg.get("tasks", [])):
                 if not t.get("enabled") or t.get("paused") or running.get(t["id"]):
+                    continue
+                if t.get("trigger") == "manual":     # 仅手动：只认「立即同步」，定时器不管它
                     continue
                 tid = t["id"]
                 rs = retry_state.get(tid) or {}
@@ -2033,6 +2135,17 @@ def snapshot():
         "retry_delay": retry_cfg()[1],
         "data_dir": str(DATA_DIR),
         "browse_roots": [str(r) for r in _browse_roots()],
+        # 模块（1.1.0）
+        "modules": {k: module_on(k) for k in MODULE_ORDER},
+        "module_meta": {k: {"label": MODULES[k]["label"], "icon": MODULES[k]["icon"],
+                            "desc": MODULES[k]["desc"], "always": bool(MODULES[k].get("always", False))}
+                        for k in MODULE_ORDER},
+        "module_order": MODULE_ORDER,
+        "module_stats": module_stats(),
+        "purposes": PURPOSES,
+        "src_kinds": SRC_KINDS,
+        "triggers": TRIGGERS,
+        "onboarded": bool(cfg.get("onboarded")),
     }
 
 
@@ -2470,8 +2583,25 @@ class Handler(BaseHTTPRequestHandler):
 
         if p == "/api/tasks/save":
             t = d.get("task") or {}
-            if not t.get("src") or not t.get("peer_id"):
-                return self.send_json({"ok": False, "error": "同步目录和目标节点都必须填"})
+            if not t.get("src"):
+                return self.send_json({"ok": False, "error": "同步目录必须填"})
+            # 来源类型：目前只有本机目录和对端设备真的能跑，其余先拒掉，别建出跑不动的空任务
+            kind = t.get("src_kind") or ("ssh" if t.get("peer_id") else "local")
+            if kind not in SRC_KINDS:
+                return self.send_json({"ok": False, "error": "未知的来源类型"})
+            if not SRC_KINDS[kind]["ready"]:
+                return self.send_json({"ok": False,
+                                       "error": f"「{SRC_KINDS[kind]['label']}」这类来源还没上线，等下一个版本"})
+            if kind == "ssh" and not t.get("peer_id"):
+                return self.send_json({"ok": False, "error": "选了「另一台设备」就必须指定目标设备"})
+            if kind == "local":
+                if not (t.get("dst") or "").strip():
+                    return self.send_json({"ok": False, "error": "本机内部同步要填目标目录"})
+                if (t.get("dst") or "").rstrip("/") == t["src"].rstrip("/"):
+                    return self.send_json({"ok": False, "error": "源目录和目标目录不能是同一个"})
+            trigger = t.get("trigger") if t.get("trigger") in TRIGGERS else "interval"
+            if trigger == "attach" and kind != "removable":
+                trigger = "interval"
             with cfg_lock:
                 if t.get("id"):
                     old = next((x for x in cfg["tasks"] if x["id"] == t["id"]), None)
@@ -2482,6 +2612,8 @@ class Handler(BaseHTTPRequestHandler):
                                                   "keep_versions", "keep_days", "skip_temp", "temp_patterns", "resume",
                                                   "compress", "progress")
                                 if k in t})
+                    old["src_kind"] = kind
+                    old["trigger"] = trigger
                     if old.get("direction") not in DIRECTIONS:
                         old["direction"] = "push"
                     if old["direction"] == "both":
@@ -2491,6 +2623,7 @@ class Handler(BaseHTTPRequestHandler):
                     task = {
                         "id": new_id("t"), "name": t.get("name") or "未命名任务",
                         "src": t["src"], "dst": t.get("dst") or t["src"], "peer_id": t["peer_id"],
+                        "src_kind": kind, "trigger": trigger,
                         "direction": t.get("direction") if t.get("direction") in DIRECTIONS else "push",
                         "interval": int(t.get("interval") or 300), "excludes": t.get("excludes", ""),
                         "delete": bool(t.get("delete")), "enabled": bool(t.get("enabled", True)),
@@ -2630,6 +2763,13 @@ class Handler(BaseHTTPRequestHandler):
                         cfg["max_parallel"] = max(1, min(10, int(d["max_parallel"] or 1)))
                     except Exception:
                         pass
+                if isinstance(d.get("modules"), dict):
+                    m = cfg.setdefault("modules", {})
+                    for k, v in d["modules"].items():
+                        if k in MODULES and not MODULES[k].get("always"):
+                            m[k] = bool(v)
+                if "onboarded" in d:
+                    cfg["onboarded"] = bool(d["onboarded"])
                 if d.get("new_pair_code"):
                     cfg["pair_code"] = "".join(secrets.choice("0123456789") for _ in range(6))
                 save_config()
