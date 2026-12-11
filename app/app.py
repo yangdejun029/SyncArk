@@ -33,7 +33,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.3.11"
+APP_VERSION = "1.3.12"
 
 # 功能模块：界面显隐 + 后端是否加载，都由它们决定
 # base 永远开着（同舟最小可用的形态就是"本机目录搬运"）
@@ -2514,26 +2514,44 @@ def startup_kick():
     time.sleep(delay)
     backoff = [10, 20, 30, 60]
     round_no = 0
+    up = []
     while True:
         peers = list(cfg.get("peers", []))
-        if not peers:
-            startup_state["phase"] = "waiting"
-            time.sleep(60)
-            continue
-        up = [p for p in peers if peer_port_open(p)]
+        up = [p for p in peers if peer_port_open(p)] if peers else []
         if up:
-            ups = {p["id"] for p in up}
-            startup_state["phase"] = "kicked"
-            log_line("system", f"对端已上线（{up[0].get('name')}），开始第一轮同步")
-            for t in list(cfg.get("tasks", [])):
-                if t.get("enabled") and not t.get("paused") and t.get("peer_id") in ups:
-                    start_task_async(t["id"])
-            return
+            break
         round_no += 1
         startup_state.update({"phase": "waiting", "last_try": time.time(), "waited": round_no})
         if round_no in (1, 3) or round_no % 10 == 0:
             log_line("system", "还没发现对端，等待上线中…")
         time.sleep(backoff.pop(0) if backoff else 300)
+
+    ups = {p["id"] for p in up}
+    startup_state["phase"] = "kicked"
+    log_line("system", f"对端已上线（{up[0].get('name')}），开始第一轮同步")
+
+    # 排队，一个一个跑。以前是「一次性全部 start」，超过 max_parallel 的会被挡掉，
+    # 而且被挡了也不吭声——用户看到的就是"开机只同步了第一个任务，其余干等着下一个间隔"。
+    queue = [t for t in list(cfg.get("tasks", []))
+             if t.get("enabled") and not t.get("paused")
+             and (not t.get("peer_id") or t.get("peer_id") in ups)]
+    if not queue:
+        startup_state["phase"] = "done"
+        return
+    log_line("system", f"开机同步排队 {len(queue)} 个任务，按顺序跑")
+    deadline = time.time() + 6 * 3600      # 兜底：最多排六小时，剩下的交回正常调度
+    while queue and time.time() < deadline:
+        t = queue[0]
+        if start_task_async(t["id"]):
+            queue.pop(0)
+            log_line("system", f"开机同步：轮到「{t.get('name')}」，还剩 {len(queue)} 个")
+        time.sleep(3)
+    if queue:
+        log_line("system", f"开机同步排队超过 6 小时，剩下 {len(queue)} 个交给正常调度")
+        startup_state["phase"] = "timeout"
+    else:
+        log_line("system", "开机第一轮同步已全部跑完，交回正常调度")
+        startup_state["phase"] = "done"
 
 
 done_state = {"armed": False, "since": 0, "last_running": 0}
