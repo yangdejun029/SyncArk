@@ -579,6 +579,12 @@ def browse_remote(peer, raw, show_hidden=False):
             "hidden": hidden_n, "show_hidden": show_hidden}
 
 
+def remote_isdir(peer, path):
+    """问一下对端这个目录在不在。拉取时源在对端，本机没有它很正常。"""
+    code, out, err = remote_shell(peer, f"test -d {shlex.quote(path)} && echo YES || echo NO")
+    return "YES" in (out or "")
+
+
 def mkdir_remote(peer, path):
     code, out, err = remote_shell(peer, f"mkdir -p -- {shlex.quote(path)} && echo OK")
     if "OK" not in out:
@@ -947,17 +953,26 @@ def build_commands(task, peer):
         else:
             cmds.append((label, o + ["-e", ssh_cmd, f"{src}/", f"{SYNC_USER}@{peer['host']}:{dst}/"]))
 
-    if direction in ("pull", "both"):
+    if direction == "pull":
+        # 1.3.3 起统一成"src 永远是源、dst 永远是目标"：拉取时源在对端，
+        # 之前这里是反的（拿 dst 当对端源），和界面标签对不上，真机上拉取一直跑不通。
         o = _opts(task)
         if local:
             return cmds          # 本机内部没有"拉取"这回事，方向由 push 覆盖
-        if direction == "pull" and task.get("delete"):
+        if task.get("delete"):
             o.append("--delete")
-        if direction == "both":
-            o += ["--update", "--backup", f"--backup-dir={src}/{ARCHIVE_NAME}/{stamp}"]
-        elif task.get("keep_versions"):
-            o += ["--backup", f"--backup-dir={src}/{ARCHIVE_NAME}/{stamp}"]
-        cmds.append((f"拉取 {peer['name']}:{dst} → {src}",
+        if task.get("keep_versions"):
+            o += ["--backup", f"--backup-dir={dst}/{ARCHIVE_NAME}/{stamp}"]
+        cmds.append((f"拉取 {peer['name']}:{src} → 本机 {dst}",
+                     o + ["-e", ssh_cmd, f"{SYNC_USER}@{peer['host']}:{src}/", f"{dst}/"]))
+
+    elif direction == "both":
+        # 双向的第二趟：把对端 dst 上的改动并回本机 src
+        o = _opts(task)
+        if local:
+            return cmds
+        o += ["--update", "--backup", f"--backup-dir={src}/{ARCHIVE_NAME}/{stamp}"]
+        cmds.append((f"回传 {peer['name']}:{dst} → {src}",
                      o + ["-e", ssh_cmd, f"{SYNC_USER}@{peer['host']}:{dst}/", f"{src}/"]))
 
     return cmds
@@ -1599,7 +1614,24 @@ def run_task(task_id, manual=False):
         if is_cloud:
             cmds = build_cloud_cmds(task, direction)
         else:
-            if not Path(task["src"]).is_dir():
+            _dir = task.get("direction", "push")
+            if peer is not None and _dir == "pull":
+                # 拉取：源在对端，本机只负责落盘
+                _dst = (task.get("dst") or "").rstrip("/")
+                if not _dst:
+                    raise RuntimeError("拉取要填本机目标目录")
+                if not remote_isdir(peer, task["src"]):
+                    raise RuntimeError(f"对端没有这个目录：{peer['name']}:{task['src']}")
+                if not Path(_dst).exists():
+                    try:
+                        os.makedirs(_dst, exist_ok=True)
+                        log_line(task_id, f"本机目标目录已建好：{_dst}")
+                    except Exception as e:
+                        raise RuntimeError(f"目标目录建不出来：{_dst}（{e}）")
+                raise_skip = True
+            else:
+                raise_skip = False
+            if not raise_skip and not Path(task["src"]).is_dir():
                 raise RuntimeError(f"本机目录不存在：{task['src']}")
             # 本机搬运时目标目录顺手建出来：rsync 只会建最后一级，父目录没有就报 mkdir failed
             if peer is None:
@@ -3159,6 +3191,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": False, "error": "先到设置里把「可移动介质」模块打开"})
             if kind == "ssh" and not t.get("peer_id"):
                 return self.send_json({"ok": False, "error": "选了「另一台设备」就必须指定目标设备"})
+            if kind == "ssh" and t.get("direction") == "pull" and not (t.get("dst") or "").strip():
+                return self.send_json({"ok": False,
+                                       "error": "从对端拉取要填本机目标目录：源目录填对端路径，目标目录填拉回本机放在哪"})
             if kind == "local":
                 if not (t.get("dst") or "").strip():
                     return self.send_json({"ok": False, "error": "本机内部同步要填目标目录"})
