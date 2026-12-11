@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SyncArk（同步渡船）控制台：一个容器同时扮演「接收端」和「发送端」，带 Web UI。
+"""同舟 SyncArk（同步的渡船）控制台：一个容器同时扮演「接收端」和「发送端」，带 Web UI。
 
 只用标准库，镜像里不需要 pip 装任何东西。
 """
@@ -488,7 +488,7 @@ CHANNEL_TYPES = {
 }
 
 
-def _channel_request(ch, text, title="syncark"):
+def _channel_request(ch, text, title="同舟 SyncArk"):
     """把一条消息翻译成各平台要的请求。返回 (url, data, headers, method)。"""
     t = ch.get("type")
     p = ch.get("params") or {}
@@ -544,7 +544,7 @@ def _channel_request(ch, text, title="syncark"):
     return (str(p.get("url", "")).strip(), body({"text": text}), j, "POST")
 
 
-def send_to_channel(ch, text, title="syncark"):
+def send_to_channel(ch, text, title="同舟 SyncArk"):
     url, data, headers, method = _channel_request(ch, text, title)
     if not url:
         return False, "地址没填"
@@ -575,7 +575,7 @@ def notify_channels():
     return chans
 
 
-def send_notify(text, title="syncark"):
+def send_notify(text, title="同舟 SyncArk"):
     n = cfg.get("notify") or {}
     if not n.get("enabled"):
         return False
@@ -2090,7 +2090,7 @@ class Handler(BaseHTTPRequestHandler):
         if p.startswith("/api/"):
             return self.send_json({"ok": False,
                                    "error": "控制台只允许内网或 VPN 访问（公网上会明文传密码）"}, 403)
-        body = ("""<!doctype html><html lang=zh><meta charset=utf-8><title>SyncArk</title>"""
+        body = ("""<!doctype html><html lang=zh><meta charset=utf-8><title>同舟 SyncArk</title>"""
                 """<style>body{font-family:-apple-system,"PingFang SC",system-ui,sans-serif;background:#f6f7f9;"""
                 """margin:0;height:100vh;display:flex;align-items:center;justify-content:center;color:#25303f}"""
                 """div{background:#fff;padding:34px 38px;border-radius:14px;box-shadow:0 8px 30px rgba(20,30,50,.08);"""
@@ -2179,7 +2179,7 @@ class Handler(BaseHTTPRequestHandler):
             tid = re.search(r"task=([^&]+)", qs)
             tid = urllib.parse.unquote(tid.group(1)) if tid else ""
             task = next((t for t in cfg.get("tasks", []) if t.get("id") == tid), None)
-            lines = [f"# SyncArk 任务历史 · {cfg.get('node_name')} · {time.strftime('%Y-%m-%d %H:%M')}",
+            lines = [f"# 同舟 SyncArk 任务历史 · {cfg.get('node_name')} · {time.strftime('%Y-%m-%d %H:%M')}",
                      f"# 任务：{(task or {}).get('name', tid) or tid}"]
             for e in history_read(tid, 200):
                 lines.append("")
@@ -2697,19 +2697,19 @@ class Handler(BaseHTTPRequestHandler):
                 ch = next((x for x in (cfg.get("notify", {}).get("channels") or [])
                            if x.get("id") == ch["id"]), ch)
             try:
-                ok, err = send_to_channel(ch, "这是一条 SyncArk 测试消息，收到就说明这条通道通了。", "SyncArk 测试")
+                ok, err = send_to_channel(ch, "这是一条 同舟 SyncArk 测试消息，收到就说明这条通道通了。", "同舟 SyncArk 测试")
             except Exception as e:
                 return self.send_json({"ok": False, "error": str(e)})
             return self.send_json({"ok": ok, "error": err})
 
         if p == "/api/notify/test":
-            text = f"🔔 SyncArk 测试消息\n设备：{cfg['node_name']}\n收到说明这条通道可用。"
+            text = f"🔔 同舟 SyncArk 测试消息\n设备：{cfg['node_name']}\n收到说明这条通道可用。"
             chans = notify_channels()
             if not chans:
                 return self.send_json({"ok": False, "error": "还没有配置任何渠道"})
             results = []
             for ch in chans:
-                ok, err = send_to_channel(ch, text, "SyncArk 测试")
+                ok, err = send_to_channel(ch, text, "同舟 SyncArk 测试")
                 results.append({"name": ch.get("name") or ch.get("type"), "ok": ok, "error": err})
             return self.send_json({"ok": all(r["ok"] for r in results), "results": results,
                                    "error": "" if all(r["ok"] for r in results) else "有渠道没发出去"})
@@ -2738,7 +2738,7 @@ def main():
     threading.Thread(target=monitor_loop, daemon=True).start()
     threading.Thread(target=startup_kick, daemon=True).start()
     threading.Thread(target=done_loop, daemon=True).start()
-    print(f"SyncArk {APP_VERSION} 启动：http://{local_ip()}:{WEB_PORT}", flush=True)
+    print(f"同舟 SyncArk {APP_VERSION} 启动：http://{local_ip()}:{WEB_PORT}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", WEB_PORT), Handler).serve_forever()
 
 

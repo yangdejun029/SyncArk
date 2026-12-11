@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SyncArk · 同步渡船</title>
+<title>同舟 SyncArk · 同步的渡船</title>
 <style>
   :root{
     --bg:#f5f7fa; --card:#fff; --line:#e6eaf0; --text:#1b2430; --muted:#6b7787;
@@ -270,9 +270,10 @@
 <body>
 <div class="login-mask" id="loginMask">
   <div class="login-card">
-    <div class="logo">SA</div>
-    <h2>SyncArk 控制台</h2>
-    <div class="hint" id="loginNode" style="margin:0 0 16px">—</div>
+    <div class="logo">舟</div>
+    <h2>同舟 SyncArk</h2>
+    <div class="hint" style="margin:0 0 16px">同步的渡船 · 数据上船，插上就走</div>
+    <div class="hint" id="loginNode" style="margin:0 0 12px">—</div>
     <label class="field"><span>用户名</span><input id="loginUser" value="admin" autocomplete="username"></label>
     <label class="field"><span>密码</span><input id="loginPass" type="password" autocomplete="current-password"
       onkeydown="if(event.key==='Enter')doLogin()"></label>
@@ -288,7 +289,7 @@
 </header>
 <div class="banner" id="banner"><span id="bannerText"></span><button onclick="hideBanner()">✕</button></div>
 <nav>
-  <div class="navbrand"><div class="logo">SA</div><div class="brand">SyncArk<span style="display:block;font-size:11px;font-weight:500;color:var(--muted);letter-spacing:.5px">同步渡船</span></div></div>
+  <div class="navbrand"><div class="logo">舟</div><div class="brand">同舟<span style="display:block;font-size:10.5px;font-weight:600;color:var(--muted);letter-spacing:1.2px">SYNCARK</span></div></div>
   <button data-tab="overview" class="on"><span class="ico">▤</span>概览</button>
   <button data-tab="tasks"><span class="ico">⇅</span>同步任务<span class="navbadge gray" id="navBadge"></span></button>
   <button data-tab="pair"><span class="ico">⚯</span>设备配对</button>
