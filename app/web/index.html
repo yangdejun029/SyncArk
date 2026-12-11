@@ -685,7 +685,7 @@
     </div>
     <label class="field" id="fPeerWrap"><span>目标设备</span><select id="fPeer" onchange="onPeerChange()"></select></label>
     <label class="field"><span id="fDstLabel">目标目录（对端机器上，留空则与源目录相同）</span>
-      <div class="row" style="gap:8px"><input id="fDst" placeholder="/data/photos" style="flex:1" oninput="updateTwinBtn()">
+      <div class="row" style="gap:8px"><input id="fDst" placeholder="/data/photos" style="flex:1" oninput="updateTwinBtn();updatePeerDstHint()">
         <button class="btn browseBtn" onclick="openPicker('fDst')" style="white-space:nowrap">浏览</button>
         <button class="btn" id="mkTwinBtn" onclick="mkTwinDir()" style="white-space:nowrap;display:none">在这边建同名目录</button></div>
       <div class="hint" style="margin-top:6px" id="dstHint">「浏览」会连到对端那台机器上列目录，选的是对方的路径。</div>
@@ -700,6 +700,8 @@
     <label class="field"><span>排除规则（空格分隔）</span><input id="fExc" placeholder=".DS_Store @eaDir ._*"></label>
     <div class="switch" style="margin-bottom:10px"><input type="checkbox" id="fSkipTemp" checked onchange="$('fTempWrap').style.display=this.checked?'':'none'"><label for="fSkipTemp">跳过下载器没写完的文件（同步时不会把半截文件搬走）</label></div>
     <label class="field" id="fTempWrap"><span>不同步的扩展名（空格分隔，可加自己的）</span><input id="fTempPat" placeholder=".!qB .part .tmp .aria2"></label>
+    <div class="switch" style="margin-bottom:6px"><input type="checkbox" id="fSkipJunk" checked><label for="fSkipJunk">跳过系统垃圾目录（@eaDir、#recycle、回收站、缩略图缓存等）</label></div>
+    <div class="hint" style="margin:-2px 0 14px">群晖每个目录都带一个 <code>@eaDir</code> 缩略图目录，飞牛有 <code>#recycle</code>，Windows 有 <code>System Volume Information</code>。不挡掉的话，从 NAS 往别处同步会把它们一起搬走。默认挡掉，需要原样搬运时可以关。</div>
     <div class="switch" style="margin-bottom:10px"><input type="checkbox" id="fHist"><label for="fHist">记录每轮文件明细（历史里能看具体哪些文件变了）</label></div>
     <div class="hint" style="margin:-4px 0 12px">默认关闭。开启后 rsync 会额外输出每个变更项，几十万小文件的任务会多一点日志量；关着时历史只记时间、数量、结果。</div>
     <div class="switch" style="margin-bottom:6px"><input type="checkbox" id="fResume"><label for="fResume">断点续传（中断后从上次停下的地方接着传）</label></div>
@@ -1185,9 +1187,13 @@ function renderCloud(){
     const t = d.test;
     const ago = t && t.at ? relAgo(t.at) : '';
     const badge = !t ? `<span class="pill" style="background:var(--blue-soft);color:var(--muted)">未试连</span>`
-      : t.ok ? `<span class="pill" style="background:var(--green-soft);color:var(--green)">通了 · ${t.count} 个目录${ago ? ' · ' + ago : ''}</span>`
-      : `<span class="pill" style="background:var(--red-soft);color:var(--red)">连不上${ago ? ' · ' + ago : ''}</span>`;
-    const why = t && !t.ok ? `<div class="s" style="color:var(--red)">${esc(t.error)}</div>` : '';
+      : !t.ok ? `<span class="pill" style="background:var(--red-soft);color:var(--red)">连不上${ago ? ' · ' + ago : ''}</span>`
+      : t.writable === false ? `<span class="pill" style="background:var(--blue-soft);color:var(--muted)">只读 · ${t.count} 个目录${ago ? ' · ' + ago : ''}</span>`
+      : `<span class="pill" style="background:var(--green-soft);color:var(--green)">可读写 · ${t.count} 个目录${ago ? ' · ' + ago : ''}</span>`;
+    const why = t && !t.ok ? `<div class="s" style="color:var(--red)">${esc(t.error)}</div>`
+      : (t && t.ok && t.writable === false)
+        ? `<div class="s" style="color:var(--muted)">这个网盘只能读，可以当来源（从它拉回本机），不能当目标。${t.write_error ? '原因：' + esc(t.write_error) : ''}</div>`
+        : '';
     return `
     <div class="item" style="margin:8px 0 0">
       <div class="t">☁️ ${esc(r)} <span class="hint" style="margin:0 0 0 6px;font-weight:500">${esc(d.type||'')}</span> ${badge}
@@ -2026,6 +2032,7 @@ function openTask(id, fromVolume){
   $('fSkipTemp').checked = t ? (t.skip_temp !== false) : true;
   $('fTempPat').value = t ? (t.temp_patterns || '') : '';
   $('fTempWrap').style.display = $('fSkipTemp').checked ? '' : 'none';
+  $('fSkipJunk').checked = t ? (t.skip_sysjunk !== false) : true;
   $('fHist').checked = !!(t && t.hist_files);
   $('fResume').checked = !!(t && t.resume);
   $('fCompress').value = t ? (t.compress || '') : '';
@@ -2675,9 +2682,28 @@ function onPeerChange(){
     del.parentElement.style.opacity = 1;
   } else {
     $('fDst').placeholder = '/data/photos';
+    if ($('fDstLabel')) $('fDstLabel').textContent = '目标目录（对端容器里的路径）';
+    updatePeerDstHint();
   }
   updateTwinBtn();
   validateTask();
+}
+
+/* 对端路径写错是新手最常见的坑：填的是 NAS 宿主机的 /vol1/xxx，
+   但同舟在对端容器里跑，看到的只有挂载进去的那几个目录 */
+const HOSTPATH_RE = /^\/(vol\d*|volume\d*|share|mnt|home|disk|sata|media)(\/|$)/i;
+function updatePeerDstHint(){
+  const el = $('dstHint');
+  if (!el || window.cloudMode || window.volMode) return;
+  if (isLocalTarget()) return;
+  const v = ($('fDst').value || '').trim();
+  if (v && HOSTPATH_RE.test(v)){
+    el.style.color = 'var(--red)';
+    el.textContent = '这看着是 NAS 宿主机上的路径（' + v + '）。同舟在对端容器里跑，只能看到挂载进去的目录，一般形如 /data/xxx。点「浏览」会连到那台机器上，列它真正能看到的目录。';
+  } else {
+    el.style.color = '';
+    el.textContent = '这是对端容器里的路径，不是宿主路径。不确定就点「浏览」，会连到那台机器上列目录。';
+  }
 }
 
 /* 网盘任务：方向决定要的是「本机源目录」还是「本机目标目录」 */
@@ -2788,6 +2814,13 @@ function validateTask(){
 
 async function saveTask(){
   if (!validateTask()) return toast('还有几项要改一下', 'err');
+  if (!cloudMode && !volMode && !isLocalTarget()){
+    const dv = $('fDst').value.trim();
+    if (dv && HOSTPATH_RE.test(dv)){
+      if (!await askConfirm({title:'目标路径可能是宿主机路径', danger:false, ok:'我知道，照这样存',
+          text:'你填的是 <code>' + esc(dv) + '</code>，看着像 NAS 宿主机上的路径。<br><br>同舟在对端容器里运行，只能看到挂载进去的目录（通常是 <code>/data/xxx</code>）。<br>真要是宿主路径，这轮同步会报错。<br><br>建议点「浏览」选一遍对端真实可见的目录。'})) return;
+    }
+  }
   const task = {
     id: editing, name: $('fName').value.trim(),
     src: volMode ? '/' : (cloudMode && $('fCloudDir').value === 'pull'
@@ -2808,6 +2841,7 @@ async function saveTask(){
     keep_days: parseInt($('fKeepDays').value || '7', 10),
     skip_temp: $('fSkipTemp').checked,
     temp_patterns: $('fTempPat').value.trim(),
+    skip_sysjunk: $('fSkipJunk').checked,
     resume: $('fResume').checked,
     compress: $('fCompress').value,
     progress: $('fProgress').value,

@@ -10,6 +10,27 @@ log() { printf '[%s] [init] %s\n' "$(date '+%F %T')" "$*"; }
 mkdir -p /data /ssh /config /root/.ssh
 chmod 700 /root/.ssh
 
+# 挂载进来的卷，属主/权限经常不对：Docker 自动建的目录是 root:root 0777 或更糟的 000，
+# 新存储空间、Windows 共享、NFS 挂载也都各有一套权限。容器里的同步账号（PUID/PGID）
+# 只要写不进 /data，第一次同步就会 Permission denied，而且报错完全看不出原因。
+# 这里只修顶层和一级子目录，不递归整棵树 —— 几十万文件全 chown 一遍会让启动卡几分钟。
+fix_perm() {
+    d="$1"
+    [ -d "$d" ] || return 0
+    chown "${PUID}:${PGID}" "$d" 2>/dev/null || true
+    chmod u+rwx "$d" 2>/dev/null || true
+    find "$d" -mindepth 1 -maxdepth 1 -type d -print 2>/dev/null | while read -r sub; do
+        chown "${PUID}:${PGID}" "$sub" 2>/dev/null || true
+        chmod u+rwx "$sub" 2>/dev/null || true
+    done
+}
+
+for _d in /data /config /ssh; do
+    fix_perm "$_d"
+done
+# 顺手记一条：如果 /data 原本是 000 这种，使用者看日志就知道是被这里修好的
+log "数据目录权限已核对（${PUID}:${PGID}）"
+
 if [ "$ALLOW_RECEIVE" = "1" ]; then
     if bash /opt/lansync/setup-sshd.sh; then
         log "接收端已就绪（端口 $SSH_PORT）"

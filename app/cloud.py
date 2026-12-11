@@ -60,7 +60,11 @@ _HINTS = [
     ("i/o timeout", "连接超时，检查 IP / 端口、防火墙和对方是否在线"),
     ("context deadline exceeded", "连接超时，检查 IP / 端口、防火墙和对方是否在线"),
     ("401", "账号或密码不对（401）"),
-    ("403", "能连上但没权限（403）"),
+    ("403", "能连上但没权限（403）：账号对目标目录没有写权限，或被网盘当成只读挂载"),
+    ("405", "对方不接受这个操作（405）：目标路径不可写，通常是目录不存在或没写权限，换一个目录试试"),
+    ("409", "目标目录不存在（409）：先把上一级目录建出来"),
+    ("507", "网盘空间满了（507）"),
+    ("insufficient storage", "网盘空间满了"),
     ("404", "这个路径在网盘上不存在（404）"),
     ("certificate", "HTTPS 证书不认，自签证书可以勾「跳过证书校验」"),
     ("x509", "HTTPS 证书不认，自签证书可以勾「跳过证书校验」"),
@@ -71,6 +75,38 @@ _HINTS = [
     ("couldn't decrypt password", "配置里的密码没按 rclone 的方式加密，点「改参数」重新填一遍密码再存"),
     ("failed to connect", "连不上，检查地址和端口"),
 ]
+
+
+def probe_write(name, path=""):
+    """试传一个几十字节的小文件上去再删掉，判断这个网盘能不能当"目标"。
+
+    以前只验了能不能列目录（只验读），结果加进来一个只读的 WebDAV / 分享链接，
+    要等建完任务跑失败才发现。
+    注意不能用 mkdir 探：rclone 对 WebDAV 的 MKCOL 返回 405 时不会报错，
+    会把"根目录不可写"误判成可写 —— 真机上就踩过。
+    失败不代表网盘配错了，所以这里只给提示，不阻断保存。
+    """
+    name = str(name or "").strip().rstrip(":")
+    if not name:
+        return {"writable": False, "error": "没指定网盘"}
+    rel = str(path or "").strip().strip("/")
+    base = f"{name}:" + (rel if rel else "")
+    probe = base.rstrip("/") + "/.syncark-wtest"
+    tmp = "/tmp/.syncark-probe"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("syncark\n")
+    except Exception as e:
+        return {"writable": False, "error": f"本地临时文件写不了：{e}"}
+    try:
+        _run(["copyto", tmp, probe, "--retries", "1"] + FAST, timeout=60)
+    except Exception as e:
+        return {"writable": False, "error": friendly(e)}
+    try:
+        _run(["deletefile", probe] + FAST, timeout=30)
+    except Exception:
+        pass  # 删不掉不算问题（有的网盘要等一会才允许删），能传上去就已经可写了
+    return {"writable": True, "error": ""}
 
 
 def friendly(err):

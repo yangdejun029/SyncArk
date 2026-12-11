@@ -33,7 +33,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.3.2"
+APP_VERSION = "1.3.3"
 
 # 功能模块：界面显隐 + 后端是否加载，都由它们决定
 # base 永远开着（同舟最小可用的形态就是"本机目录搬运"）
@@ -273,6 +273,11 @@ def build_cloud_cmds(task, direction):
     cpath = (task.get("cloud_path") or "").strip().lstrip("/")
     spec = cloud_mod.join_remote(remote, cpath)
     excludes = [x for x in str(task.get("excludes") or "").split() if x]
+    # 网盘一侧同样要把 NAS 系统目录和下载中的半截文件挡掉
+    if task.get("skip_sysjunk", DEFAULT_SKIP_SYSJUNK):
+        excludes += SYSJUNK_PATTERNS
+    if task.get("skip_temp", DEFAULT_SKIP_TEMP):
+        excludes += TEMP_PATTERNS
     mode = "sync" if task.get("delete") else "copy"
     bw = str(task.get("bwlimit") or "").strip()
     if direction == "pull":
@@ -848,6 +853,15 @@ TEMP_PATTERNS = [
     "*.tmp", "*.temp",
 ]
 DEFAULT_SKIP_TEMP = True
+
+# NAS / 系统自己长的目录，跟着同步只会把对方也塞满一堆缩略图和回收站。
+# 群晖每个目录都有 @eaDir，飞牛有 #recycle，Windows 有 System Volume Information。
+SYSJUNK_PATTERNS = [
+    "@eaDir", "@EA-DIR", "#recycle", "@Recycle", ".@__thumb",
+    ".DS_Store", "Thumbs.db", "desktop.ini",
+    "System Volume Information", "$RECYCLE.BIN", ".Trash-*", ".Trashes",
+]
+DEFAULT_SKIP_SYSJUNK = True
 # 已经压过的类型，开压缩时跳过（rsync 默认列表里没有 mkv 这些）
 SKIP_COMPRESS_EXTS = [
     "mkv", "mp4", "m4v", "avi", "mov", "wmv", "flv", "ts", "m2ts", "rmvb",
@@ -892,6 +906,9 @@ def _opts(task):
             o.append(f"--exclude={pat}")
         for pat in str(task.get("temp_patterns", "")).replace(",", " ").split():
             o.append(f"--exclude={pat}" if any(c in pat for c in "*?") else f"--exclude=*{pat}")
+    if task.get("skip_sysjunk", DEFAULT_SKIP_SYSJUNK):
+        for pat in SYSJUNK_PATTERNS:
+            o.append(f"--exclude={pat}")
     for pat in str(task.get("excludes", "")).split():
         o.append(f"--exclude={pat}")
     o += str(task.get("extra", "")).split()
@@ -1126,6 +1143,42 @@ def _classify_ssh_error(text):
     if "connection closed" in t or "reset by peer" in t:
         return ("closed", "连接被断开，通常是对方 sshd 异常退出或端口被其它程序占用。")
     return ("other", "未知错误，看上面的原始报错。")
+
+
+# rsync 退出码 → 用户能照着做的一句话。以前是把 `退出码 11` 直接甩给用户，
+# 真机上一多半人卡在这儿：他们不知道 11 是"目标目录的上级不存在/没权限"。
+RSYNC_CODES = {
+    1: "rsync 语法或参数不对（一般是任务里填的自定义参数写错了）",
+    2: "协议不兼容，两端 rsync 版本差太多",
+    3: "两边目录树没对上，通常是对方中途改动了目录",
+    5: "客户端启动失败，检查容器里的 rsync 是否正常",
+    10: "传输中途连接断了（网络抖动或对方服务重启），会自动重试",
+    11: "文件读写失败：目标目录的上级不存在，或者同步账号对它没有写权限",
+    12: "和对方的 rsync 协议中断，通常是对方进程被杀的",
+    13: "文件校验不一致，重跑一次一般就好",
+    14: "文件校验不一致，重跑一次一般就好",
+    20: "信号打断了这次同步（被手动停止或容器重启）",
+    21: "对方返回了 rsync 不认识的错误",
+    22: "rsync 内部错误，看上面的原始输出",
+    23: "有部分文件没传成功（权限或路径问题），其余文件已经同步完",
+    24: "传到一半源文件被删了（正在下载或正在移动的文件），跳过属正常",
+    25: "有文件被限制不能删（--delete 撞上只读或占用）",
+    30: "传输超时，对方没在规定时间里响应",
+    35: "连不上对方，或者对方 sshd 没起",
+}
+
+
+def explain_code(code, engine="rsync", tail="", cloud_errors=0):
+    """把退出码翻译成一句话；认不出来的保留原文，不编。"""
+    code = int(code or 0)
+    if engine == "rclone":
+        if cloud_errors:
+            return f"有 {cloud_errors} 个文件没传成功：{tail[:120]}" if tail else f"有 {cloud_errors} 个文件没传成功"
+        return f"rclone 退出码 {code}" + (f"：{tail[:120]}" if tail else "")
+    hint = RSYNC_CODES.get(code)
+    if hint:
+        return f"{hint}（rsync {code}）" + (f"。原始报错：{tail[:100]}" if tail else "")
+    return f"rsync 退出码 {code}" + (f"：{tail[:120]}" if tail else "")
 
 
 def diagnose_task(task_id):
@@ -1557,6 +1610,16 @@ def run_task(task_id, manual=False):
                         log_line(task_id, f"目标目录不存在，已自动建好：{_dst}")
                     except Exception as e:
                         raise RuntimeError(f"目标目录建不出来：{_dst}（{e}）")
+            # 推送到对端时，目标目录的上级得先在那边存在：rsync 只会建最后一级，
+            # 父目录没有就会报 code 11 —— 真机上这是最常见的"第一次就跑不起来"。
+            if peer is not None and direction in ("push", "both"):
+                _rdst = (task.get("dst") or task["src"]).rstrip("/")
+                if _rdst:
+                    try:
+                        mkdir_remote(peer, _rdst)
+                        log_line(task_id, f"目标机目录已就绪：{peer['name']}:{_rdst}")
+                    except Exception as e:
+                        log_line(task_id, f"目标机目录没建出来：{e}（继续试，rsync 会再报一次）")
             cmds = build_commands(task, peer)
         if not cmds:
             raise RuntimeError(f"方向配置不合法：{direction}")
@@ -1707,11 +1770,14 @@ def run_task(task_id, manual=False):
                 else:
                     engine = "rclone" if is_cloud else "rsync"
                     if is_cloud and cloud_tally["errors"]:
-                        err = f"rclone 报了 {cloud_tally['errors']} 个错误" + (f"：{tail[:120]}" if tail else "")
+                        err = explain_code(0, "rclone", cloud_mod.friendly(tail) if tail else "",
+                                           cloud_tally["errors"])
+                    elif is_cloud:
+                        err = explain_code(code, "rclone", cloud_mod.friendly(tail) if tail else "")
                     else:
-                        err = f"{engine} 退出码 {code}" + (f"：{tail[:120]}" if tail else "")
+                        err = explain_code(code, "rsync", tail)
                 if not (cfg.get("portable_mode") and code == 255):
-                    log_line(task_id, f"  这一步失败，退出码 {code}，后续步骤跳过")
+                    log_line(task_id, f"  这一步失败：{err}")
                 break
             if f1:
                 total_size = s1 if total_size in ("0",) else total_size
@@ -1738,7 +1804,8 @@ def run_task(task_id, manual=False):
                        "pct": 100 if ok else status.get("pct", 0),
                        "phase": "" if ok else status.get("phase", ""),
                        "speed": "", "eta": ""})
-        log_line(task_id, f"结束：{'等对端上线' if portable_wait else ('成功' if ok else '失败')}，本次传输 {total_files} 个文件 / {total_size}（退出码 {last_code}）")
+        _end_why = "" if ok or portable_wait else (f"（{err[:120]}）" if err else f"（rsync {last_code}）")
+        log_line(task_id, f"结束：{'等对端上线' if portable_wait else ('成功' if ok else '失败')}，本次传输 {total_files} 个文件 / {total_size}{_end_why}")
 
         # 留档清理（双向模式或勾了历史版本）
         if direction == "both" or task.get("keep_versions"):
@@ -2555,6 +2622,11 @@ class Handler(BaseHTTPRequestHandler):
             log_line("system", f"[网盘] 存了远端 {name}（{rtype or '更新'}），参数按敏感处理不落日志")
             # 存完立刻试连一次：能连上才算配对了，连不上把原因说清楚
             t = cloud_mod.test_remote(name, d.get("path") or "")
+            # 读通了还不够：只读的网盘当不了目标，早点告诉用户，别等任务跑失败
+            if t.get("ok"):
+                w = cloud_mod.probe_write(name, d.get("path") or "")
+                t.update({"writable": w["writable"], "write_error": w["error"]})
+                log_line("system", f"[网盘] 写权限自检 {name}：" + ("可写" if w["writable"] else ("只读，" + w["error"])))
             _CLOUD_TEST[name] = dict(t, at=int(time.time()))
             _save_probe()
             log_line("system", f"[网盘] 试连 {name}：" + ("通，看到 %d 个目录" % t["count"] if t["ok"] else ("不通，" + t["error"])))
@@ -2570,6 +2642,9 @@ class Handler(BaseHTTPRequestHandler):
         if not module_on("cloud"):
             return self.send_json({"ok": False, "error": "网盘模块还没打开"})
         t = cloud_mod.test_remote(name, d.get("path") or "")
+        if t.get("ok"):
+            w = cloud_mod.probe_write(name, d.get("path") or "")
+            t.update({"writable": w["writable"], "write_error": w["error"]})
         _CLOUD_TEST[name] = dict(t, at=int(time.time()))
         _save_probe()
         log_line("system", f"[网盘] 试连 {name}：" + ("通，看到 %d 个目录" % t["count"] if t["ok"] else ("不通，" + t["error"])))
@@ -3058,6 +3133,9 @@ class Handler(BaseHTTPRequestHandler):
             t = d.get("task") or {}
             kind = t.get("src_kind") or ("ssh" if t.get("peer_id") else "local")
             if kind != "removable" and not t.get("src"):
+                if kind == "cloud":
+                    return self.send_json({"ok": False,
+                                           "error": "网盘路径没填：从网盘拉取要写成「网盘名:目录」，传到网盘要填本机源目录"})
                 return self.send_json({"ok": False, "error": "同步目录必须填"})
             if kind == "removable" and not t.get("volume_key"):
                 return self.send_json({"ok": False, "error": "要选一个卷（插着的盘）"})
@@ -3096,7 +3174,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json({"ok": False, "error": "任务不存在"})
                     old.update({k: t[k] for k in ("name", "src", "dst", "peer_id", "direction", "interval",
                                                   "excludes", "delete", "enabled", "bwlimit", "extra",
-                                                  "keep_versions", "keep_days", "skip_temp", "temp_patterns", "resume",
+                                                  "keep_versions", "keep_days", "skip_temp", "temp_patterns", "skip_sysjunk", "resume",
                                                   "compress", "progress")
                                 if k in t})
                     old["src_kind"] = kind
@@ -3134,6 +3212,7 @@ class Handler(BaseHTTPRequestHandler):
                         "delete": bool(t.get("delete")), "enabled": bool(t.get("enabled", True)),
                         "keep_versions": bool(t.get("keep_versions")),
                         "skip_temp": bool(t.get("skip_temp", DEFAULT_SKIP_TEMP)),
+                        "skip_sysjunk": bool(t.get("skip_sysjunk", DEFAULT_SKIP_SYSJUNK)),
                         "resume": bool(t.get("resume")),
                         "compress": t.get("compress") if t.get("compress") in ("on", "smart") else "",
                         "progress": t.get("progress") if t.get("progress") in ("on", "off") else "",
