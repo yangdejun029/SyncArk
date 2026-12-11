@@ -22,6 +22,13 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import sys as _sys
+_sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    from volumes import list_volumes as _list_volumes
+except Exception:      # 卷检测只是可选能力，导不进来不能拖垮主程序
+    _list_volumes = None
+
 APP_VERSION = "1.1.0"
 
 # 功能模块：界面显隐 + 后端是否加载，都由它们决定
@@ -170,6 +177,18 @@ def module_on(key):
     return bool((cfg.get("modules") or {}).get(key))
 
 
+def _volume_count():
+    """只有模块开着才去扫盘，关着就报 -1（前端显示"—"）。"""
+    if not module_on("removable"):
+        return -1
+    if _list_volumes is None:
+        return -1
+    try:
+        return len(_list_volumes())
+    except Exception:
+        return -1
+
+
 def module_stats():
     """每个模块当前的"配置了多少东西"，界面上显示未配置 / 已配置 N 条用。"""
     peers = cfg.get("peers") or []
@@ -182,7 +201,7 @@ def module_stats():
         "base": {"tasks": kinds.get("local", 0)},
         "peer": {"peers": len(peers), "online": sum(1 for p in peers if p.get("online")),
                  "tasks": kinds.get("ssh", 0)},
-        "removable": {"tasks": kinds.get("removable", 0)},
+        "removable": {"tasks": kinds.get("removable", 0), "volumes": _volume_count()},
         "cloud": {"tasks": kinds.get("cloud", 0)},
         "mobile": {"tasks": kinds.get("phone", 0)},
     }
@@ -2260,6 +2279,17 @@ class Handler(BaseHTTPRequestHandler):
                 "node_name": cfg["node_name"], "ssh_port": cfg["ssh_port"],
                 "web_port": cfg["web_port"], "version": APP_VERSION,
             })
+        if p == "/api/volumes":
+            if not module_on("removable"):
+                return self.send_json({"ok": False, "error": "可移动介质模块还没打开", "volumes": []})
+            if _list_volumes is None:
+                return self.send_json({"ok": False, "error": "这台机器上认不出卷（缺 lsblk）", "volumes": []})
+            try:
+                return self.send_json({"ok": True, "ready": False,
+                                       "volumes": _list_volumes()})
+            except Exception as e:
+                return self.send_json({"ok": False, "error": str(e), "volumes": []})
+
         if p == "/api/state":
             return self.send_json(snapshot())
         if p == "/api/browse":

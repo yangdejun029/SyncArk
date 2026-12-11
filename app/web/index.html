@@ -969,6 +969,11 @@ function tileStatus(t){
     if (!st.peers) return {cls:'', text:'还没配对设备 → 去配一台'};
     return {cls:'ok', text:`已配对 ${st.peers} 台${st.online?` · ${st.online} 台在线`:''}${st.tasks?` · ${st.tasks} 个任务`:''}`};
   }
+  if (t.key === 'removable'){
+    const n = st.volumes;
+    if (n > 0) return {cls:'ok', text:`认出 ${n} 个外接卷 · 自动同步等 1.2.0`};
+    return {cls:'', text:'即将支持 · 排在 1.2.0'};
+  }
   if (t.key === 'local'){
     return st.tasks ? {cls:'ok', text:`${st.tasks} 个本机任务`} : {cls:'', text:'还没建任务 → 建一个'};
   }
@@ -1027,7 +1032,12 @@ function moduleStatusText(k){
   if (!on) return {cls:'', text:'已关闭 —— 导航和概览里都不显示'};
   if (k === 'base') return {cls:'ok', text: st.tasks ? `本机任务 ${st.tasks} 个` : '已开启，还没有本机任务'};
   if (k === 'peer') return {cls: st.peers?'ok':'', text: st.peers ? `已配对 ${st.peers} 台设备${st.online?` · ${st.online} 台在线`:''}${st.tasks?` · ${st.tasks} 个任务`:''}` : '已开启，还没配对任何设备'};
-  if (k === 'removable') return {cls:'', text:'已开启，等 1.2.0 的主机程序上线就能用'};
+  if (k === 'removable'){
+    const n = st.volumes;
+    if (n > 0) return {cls:'ok', text:`现在就认出了 ${n} 个外接卷 · 插上就跑要等 1.2.0 的主机程序`};
+    if (n === 0) return {cls:'', text:'已开启 · 现在没插外接盘，插一块它就能认出来'};
+    return {cls:'', text:'已开启，但这台机器上看不到块设备（容器里需要挂 /dev 或用主机代理）'};
+  }
   if (k === 'cloud') return {cls:'', text:'已开启，等 1.3.0 接入 rclone 后可用'};
   if (k === 'mobile') return {cls:'', text:'已开启，等 1.4.0 的 WebDAV 接入后可用'};
   return {cls:'', text:''};
