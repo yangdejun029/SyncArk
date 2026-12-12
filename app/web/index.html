@@ -2990,7 +2990,7 @@ function onPeerChange(){
     del.disabled = false;
     del.parentElement.style.opacity = 1;
   } else {
-    $('fDst').placeholder = localExample();
+    $('fDst').placeholder = '/data/photos';   // 对端一般是 NAS/Linux，别拿本机盘符当示例
     if ($('fDstLabel')) $('fDstLabel').textContent = '目标目录（对端机器上的路径）';
     updatePeerDstHint();
   }
