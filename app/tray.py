@@ -79,7 +79,35 @@ def start(port, open_ui, log=print):
             log(f"托盘触发同步失败：{e}")
             return 0
 
+    def _busy_count():
+        """正在跑的任务有几个。查不到就当 0，别让退出卡住。"""
+        try:
+            st = _api(port, "/api/state", timeout=4)
+            return sum(1 for s in (st.get("status") or {}).values()
+                       if s.get("state") == "running")
+        except Exception:
+            return 0
+
+    def _confirm_quit(busy):
+        """有任务在跑就拦一下，避免手滑把同步掐了。"""
+        try:
+            import ctypes
+            MB_YESNO, MB_ICONWARNING, MB_SETFOREGROUND, IDYES = 0x04, 0x30, 0x10000, 6
+            msg = (f"现在有 {busy} 个任务正在同步。\n\n退出会立刻中断，"
+                   f"对端可能只收到半个文件。\n确定要退出吗？")
+            return ctypes.windll.user32.MessageBoxW(
+                0, msg, "同舟 SyncArk", MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND) == IDYES
+        except Exception as e:
+            _log(f"退出确认框没弹出来：{e}")
+            return True
+
     def quit_app(icon, item):
+        busy = _busy_count()
+        if busy:
+            _log(f"退出前确认：{busy} 个任务在跑")
+            if not _confirm_quit(busy):
+                _log("用户取消退出")
+                return
         try:
             icon.stop()
         except Exception:
