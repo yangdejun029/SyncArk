@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha21"
+APP_VERSION = "1.4.0-alpha22"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -2451,6 +2451,12 @@ def run_task(task_id, manual=False):
         return {"ok": False, "error": "超时"}
     except Exception as e:
         log_line(task_id, f"异常：{e}")
+        try:                                    # 带上栈，排障时不用猜是哪一行
+            import traceback as _tb
+            for _ln in _tb.format_exc().strip().splitlines()[-6:]:
+                log_line(task_id, f"  {_ln}")
+        except Exception:
+            pass
         status.update({"state": "error", "finished": time.time()})
         mark_failed(task_cfg or task, "error", str(e))
         schedule_retry(task, task_id)
