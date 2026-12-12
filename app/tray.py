@@ -8,6 +8,21 @@ import os
 import threading
 import time
 import urllib.request
+from pathlib import Path
+
+_LOG_PATH = Path(os.environ.get("CONFIG_DIR") or ".") / "logs" / "tray.log"
+
+
+def _log(msg):
+    """托盘是看不见的进程，出问题只能靠这个文件说话（%APPDATA%\\SyncArk\\logs\\tray.log）。"""
+    try:
+        _LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        if _LOG_PATH.exists() and _LOG_PATH.stat().st_size > 256 * 1024:
+            _LOG_PATH.unlink()
+        with open(_LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+    except Exception:
+        pass
 
 ICON_COLOR = (28, 108, 216)
 
@@ -40,6 +55,7 @@ def start(port, open_ui, log=print):
     try:
         import pystray
     except Exception as e:
+        _log(f"托盘不可用：{e}")
         log(f"托盘不可用（{e}），程序仍可通过 http://127.0.0.1:{port}/ 使用")
         return None
 
@@ -88,14 +104,19 @@ def start(port, open_ui, log=print):
                     if s.get("state") == "running":
                         busy.append(s.get("pct") or 0)
                         pct = max(pct, s.get("pct") or 0)
+                if not getattr(icon, "_said_ok", False):
+                    icon._said_ok = True
+                    _log(f"托盘就绪，图标已显示（visible={getattr(icon, 'visible', None)}）")
                 if busy:
                     icon.title = f"同舟 · 正在同步 {len(busy)} 个任务 {pct}%"
                 else:
                     icon.title = f"同舟 SyncArk · 空闲（{len(st.get('tasks') or [])} 个任务）"
-            except Exception:
+            except Exception as e:
                 icon.title = "同舟 SyncArk · 服务未响应"
+                _log(f"查状态失败：{e}")
             time.sleep(2)
 
+    _log("托盘启动中")
     threading.Thread(target=icon.run, daemon=True).start()
     threading.Thread(target=tick, daemon=True).start()
     return icon
