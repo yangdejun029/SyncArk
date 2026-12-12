@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha31"
+APP_VERSION = "1.4.0-alpha32"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -2548,6 +2548,54 @@ def start_task_async(task_id, manual=False):
     return True
 
 
+_VOL_PROBE = {"at": 0.0}
+
+
+def probe_volumes_external():
+    """开一个新的同程序进程，让它替我们看一眼现在插着什么盘。
+
+    真机踩过的一个怪事：U 盘拔了再插，资源管理器能看到 D:、系统分区别里也有它，
+    但一直跑着的这个进程里 GetLogicalDrives 就是没有这个盘符，任务一遍遍报
+    "这块盘现在不在位"，只有重启程序才好。既然是"这个进程看到的视图旧了"，
+    那就开个新进程去问——新进程看到的世界一定是新的。
+    """
+    if not IS_WIN or not _sys.executable:
+        return None
+    try:
+        flags = 0x08000000          # CREATE_NO_WINDOW：别弹黑框出来吓人
+        p = subprocess.run([_sys.executable, "--probe-volumes"],
+                           capture_output=True, timeout=20, creationflags=flags)
+        if p.returncode != 0:
+            return None
+        data = json.loads((p.stdout or b"").decode("utf-8", "replace") or "{}")
+        return [v for v in (data.get("volumes") or []) if isinstance(v, dict)]
+    except Exception:
+        return None
+
+
+def volumes_now():
+    """本进程看到的卷；一个都看不到时，换个新进程再问一次。"""
+    if _list_volumes is None:
+        return []
+    try:
+        vols = [v for v in _list_volumes() if isinstance(v, dict)]
+    except Exception:
+        vols = []
+    if vols or not IS_WIN:
+        return vols
+    now = time.time()
+    if now - _VOL_PROBE["at"] < 8:      # 没插盘时别每轮都开进程
+        return vols
+    _VOL_PROBE["at"] = now
+    fresh = probe_volumes_external()
+    if fresh:
+        log_line("system", "这个进程看不到外接盘，换了个新进程去问，发现 "
+                           + str(len(fresh)) + " 个："
+                           + "、".join((v.get("name") or v.get("mountpoint") or "?") for v in fresh))
+        return fresh
+    return vols
+
+
 def fire_attach(v):
     """一块盘刚出现：把盯着它的任务都点着。代理上报和本机轮询共用这一份逻辑。"""
     label = v.get("label") or v.get("name") or "未命名卷"
@@ -2587,10 +2635,7 @@ def poll_local_volumes():
         return []
     if agent_online():          # 代理在跑就让代理负责，避免同一块盘触发两遍
         return []
-    try:
-        vols = [v for v in _list_volumes() if isinstance(v, dict)]
-    except Exception:
-        return []
+    vols = volumes_now()
     keys = {v.get("key") for v in vols if v.get("key")}
     fired = []
     # 先把卷列表换成本轮结果，再触发任务：fire_attach 会在新线程里立刻跑 run_task，
@@ -3500,7 +3545,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": False, "error": "这台机器上认不出卷（缺 lsblk）", "volumes": []})
             try:
                 return self.send_json({"ok": True, "ready": False,
-                                       "volumes": _list_volumes()})
+                                       "volumes": volumes_now()})
             except Exception as e:
                 return self.send_json({"ok": False, "error": str(e), "volumes": []})
 
@@ -4328,6 +4373,14 @@ def recover_interrupted():
 
 
 def main():
+    if "--probe-volumes" in _sys.argv[1:]:
+        # 给上层进程当"另一双眼睛"用：打印一次卷列表就退出
+        try:
+            vols = _list_volumes() if _list_volumes else []
+        except Exception:
+            vols = []
+        print(json.dumps({"volumes": vols}, ensure_ascii=False))
+        return
     load_config()
     try:
         recover_interrupted()
