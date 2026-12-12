@@ -2455,11 +2455,8 @@ function openTask(id, fromVolume){
   }
   if (peerMode){
     // 从对端拉：方向固定「拉取」，用户只需要说清两边目录
-    $('fSrcLabel').textContent = '对端上的目录（对方机器上的路径，如 /volume1/photo）';
-    $('fDstLabel').textContent = isWinHost() ? '拉到本机哪个目录（如 D:\\备份）' : '拉到本机哪个目录（容器内路径）';
     $('fDir').value = 'pull';
     $('fPeerWrap').querySelector('span').textContent = '从哪台设备上收';
-    if ($('dstHint')) $('dstHint').textContent = '对端这个目录会拉到本机这个目录；本机目录不存在会先建好。';
     onPeerChange();
   }
   updateTwinBtn();
@@ -3224,6 +3221,19 @@ function onPeerChange(){
     $('fDst').placeholder = '/data/photos';   // 对端一般是 NAS/Linux，别拿本机盘符当示例
     if ($('fDstLabel')) $('fDstLabel').textContent = '目标目录（对端机器上的路径）';
     updatePeerDstHint();
+  }
+  if (window.peerMode){
+    // 「另一台设备」当来源：左边是对端目录，右边是本机落盘目录
+    if ($('fSrcLabel')) $('fSrcLabel').textContent = '对端上的目录（对方机器上的路径，如 /volume1/photo）';
+    if ($('fDstLabel')) $('fDstLabel').textContent = isWinHost() ? '拉到本机哪个目录（如 D:\\备份）' : '拉到本机哪个目录（容器内路径）';
+    if ($('dstHint')){
+      $('dstHint').style.display = '';
+      $('dstHint').style.color = '';
+      $('dstHint').textContent = '对端这个目录会拉到本机这个目录；本机目录不存在会先建好。';
+    }
+    $('fDst').placeholder = isWinHost() ? 'D:\\备份\\照片' : '/data/backup/photos';
+    $('fDir').value = 'pull';
+    if ($('mkTwinBtn')) $('mkTwinBtn').style.display = 'none';
   }
   updateTwinBtn();
   validateTask();
