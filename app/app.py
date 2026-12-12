@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha28"
+APP_VERSION = "1.4.0-alpha29"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -2553,16 +2553,26 @@ def fire_attach(v):
     label = v.get("label") or v.get("name") or "未命名卷"
     mp = v.get("mountpoint") or ""
     hit = []
+    near = []
     for t in list(cfg.get("tasks", [])):
         if t.get("src_kind") != "removable" or not t.get("enabled") or t.get("paused"):
             continue
         if t.get("trigger") != "attach":
             continue
         if t.get("volume_key") not in (v.get("key"), v.get("label"), v.get("uuid"), mp):
+            near.append(t)
             continue
         if start_task_async(t["id"], manual=False):
             hit.append(t["id"])
             log_line(t["id"], f"{label} 插上了，按规则立刻开跑")
+    if near and not hit:
+        # 盘插上了、也记了日志，但任务不跑——这种情况最费人：用户完全不知道为什么。
+        # 把对不上的地方直接写进日志，省得去猜。
+        for t in near[:3]:
+            log_line(t["id"],
+                     f"{label}（{mp}）插上了，但这个任务绑的卷身份是 {t.get('volume_key') or '空'}，"
+                     f"现在这块盘的身份是 {v.get('key') or '空'}，对不上，所以没跑。"
+                     f"到任务编辑里重新选一次这块盘就好。")
     return hit
 
 

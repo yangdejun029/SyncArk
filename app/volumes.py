@@ -215,11 +215,25 @@ def list_volumes_windows():
             dtype = k32.GetDriveTypeW(ctypes.c_wchar_p(root))
             if dtype not in (DRIVE_REMOVABLE, 3, 4):
                 continue
+            # 刚插上的那几秒，卷还没就绪，GetVolumeInformationW 会失败，
+            # 于是卷序列号取空、fstype 也取空。这时候如果照报不误，上层拿到的
+            # 是一个"没有身份"的卷（key 退化成 path:D:\），盯着它的任务就对不上、
+            # 不触发（真机踩过：系统日志写着"检测到接入"，任务却一动不动）。
+            # 所以这里多试几次；还是拿不到就这一轮先不报，等下一轮它带着卷序列号出现。
             label_buf = ctypes.create_unicode_buffer(261)
             fs_buf = ctypes.create_unicode_buffer(261)
             serial = wintypes.DWORD(0)
-            k32.GetVolumeInformationW(ctypes.c_wchar_p(root), label_buf, 261,
-                                      ctypes.byref(serial), None, None, fs_buf, 261)
+            for _try in range(5):
+                label_buf = ctypes.create_unicode_buffer(261)
+                fs_buf = ctypes.create_unicode_buffer(261)
+                serial = wintypes.DWORD(0)
+                k32.GetVolumeInformationW(ctypes.c_wchar_p(root), label_buf, 261,
+                                          ctypes.byref(serial), None, None, fs_buf, 261)
+                if fs_buf.value:
+                    break
+                time.sleep(0.3)
+            if not fs_buf.value:
+                continue
             free = ctypes.c_ulonglong(0)
             total = ctypes.c_ulonglong(0)
             k32.GetDiskFreeSpaceExW(ctypes.c_wchar_p(root),
