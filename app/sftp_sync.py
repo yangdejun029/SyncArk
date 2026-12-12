@@ -119,7 +119,7 @@ def _ensure_local_dir(path):
     os.makedirs(path, exist_ok=True)
 
 
-def _put(sftp, local, remote, size, state, on_bytes):
+def _put(sftp, local, remote, size, state, on_bytes, mtime=None):
     """上传并支持断点续传：先写 .part，续传时从已有字节接着写。"""
     part = remote + ".part"
     done = 0
@@ -149,9 +149,14 @@ def _put(sftp, local, remote, size, state, on_bytes):
     except IOError:
         pass
     sftp.rename(part, remote)
+    if mtime:
+        try:
+            sftp.utime(remote, (int(mtime), int(mtime)))
+        except Exception:
+            pass
 
 
-def _get(sftp, remote, local, size, state, on_bytes):
+def _get(sftp, remote, local, size, state, on_bytes, mtime=None):
     part = local + ".part"
     done = 0
     if state.get("resume") and os.path.exists(part):
@@ -172,6 +177,11 @@ def _get(sftp, remote, local, size, state, on_bytes):
     if os.path.exists(local):
         os.remove(local)
     os.replace(part, local)
+    if mtime:
+        try:
+            os.utime(local, (int(mtime), int(mtime)))
+        except Exception:
+            pass
 
 
 def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
@@ -255,13 +265,13 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
                 break
             try:
                 if way == "up":
-                    _put(sftp, os.path.join(src, rel), f"{dst}/{rel}", size, state, on_bytes)
+                    _put(sftp, os.path.join(src, rel), f"{dst}/{rel}", size, state, on_bytes, mt)
                     if hist:
                         items.append(f">f+++++++++|{rel}")
                 else:
                     base = src if direction == "pull" else dst
                     _get(sftp, f"{base}/{rel}", os.path.join(dst if direction == "pull" else src, rel),
-                         size, state, on_bytes)
+                         size, state, on_bytes, mt)
                     if hist:
                         items.append(f">f+++++++++|{rel}")
                 files_n += 1

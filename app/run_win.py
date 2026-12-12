@@ -21,7 +21,6 @@ os.environ.setdefault("SSH_DIR", str(plat.app_home() / "ssh"))
 os.environ.setdefault("DATA_DIR", str(plat.default_data_dir()))
 BASE = Path(getattr(sys, "_MEIPASS", HERE))
 os.environ.setdefault("WEB_ROOT", str(BASE / "web"))
-os.environ.setdefault("TZ", os.environ.get("TZ", "Asia/Shanghai"))
 
 import app  # noqa: E402
 
