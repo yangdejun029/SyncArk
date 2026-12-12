@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha24"
+APP_VERSION = "1.4.0-alpha25"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -775,7 +775,22 @@ def browse_remote(peer, raw, show_hidden=False):
 def remote_isdir(peer, path):
     """问一下对端这个目录在不在。拉取时源在对端，本机没有它很正常。"""
     code, out, err = remote_shell(peer, f"test -d {shlex.quote(path)} && echo YES || echo NO")
-    return "YES" in (out or "")
+    out, err = (out or "").strip(), (err or "").strip()
+    if "YES" in out:
+        return True
+    if "NO" in out:
+        return False
+    # 命令根本没跑起来（密钥被拒/端口不通），不能当成"目录不存在"，
+    # 否则用户会被误导去反复改路径（真机踩过：密钥对不上了还报"对端没有这个目录"）。
+    raw = (err or out or "无输出").replace("\n", " ")[:200]
+    low = raw.lower()
+    if "permission denied" in low or "publickey" in low or "unable to negotiate" in low:
+        raise RuntimeError(
+            f"连不上对端 {peer.get('name')}：SSH 密钥被拒绝（{peer.get('host')}:{peer.get('port')}）。"
+            f"两边密钥对不上了（换机、重装、容器重建都会这样），"
+            f"到「设备配对」里删掉这台设备、重新配对一次就能恢复。原始报错：{raw}")
+    raise RuntimeError(
+        f"连不上对端 {peer.get('name')}（{peer.get('host')}:{peer.get('port')}）：{raw}")
 
 
 def mkdir_remote(peer, path):
