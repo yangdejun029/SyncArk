@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha15"
+APP_VERSION = "1.4.0-alpha16"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -645,8 +645,26 @@ _MOUNT_SKIP_PREFIX = ("/proc", "/sys", "/dev", "/run", "/etc", "/usr", "/lib",
                       "/bin", "/sbin", "/var/run", "/var/lib")
 
 
+def _drive_roots():
+    """Windows 上把每个存在的盘符都当浏览根：这是用户自己的机器，没道理只能看 data 目录。"""
+    if not IS_WIN:
+        return []
+    out = []
+    for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+        p = Path(f"{letter}:\\")
+        try:
+            if p.exists():
+                out.append(p)
+        except Exception:
+            pass
+    return out
+
+
 def _mount_roots():
     if IS_WIN:
+        roots = _drive_roots()
+        if roots:
+            return roots
         return [DATA_DIR] if DATA_DIR.exists() else [Path.home()]
     """容器里 bind mount 进来的目录，从 /proc/self/mounts 里捡出来当浏览根。
 
@@ -778,6 +796,13 @@ def mkdir_remote(peer, path):
 def browse_path(raw):
     roots = _browse_roots()
     target = Path(raw).resolve() if raw else roots[0]
+    if IS_WIN:
+        # 桌面版跑在用户自己的账户下，权限本来就由 Windows 管，这里不再额外圈地
+        if not target.exists():
+            raise FileNotFoundError(f"路径不存在：{target}")
+        if not target.is_dir():
+            raise FileNotFoundError(f"这不是目录：{target}")
+        return target
     if not any(target == r or r in target.parents for r in roots):
         raise PermissionError("只能浏览挂载进容器的目录：" + "、".join(str(r) for r in roots))
     if not target.is_dir():
@@ -787,7 +812,7 @@ def browse_path(raw):
 
 def browse_list(raw, show_hidden=False):
     d = browse_path(raw)
-    root = next(r for r in _browse_roots() if d == r or r in d.parents)
+    root = next((r for r in _browse_roots() if d == r or r in d.parents), d)
     dirs, n_files, hidden_n = [], 0, 0
     try:
         for child in sorted(d.iterdir(), key=lambda x: x.name.lower()):
@@ -819,7 +844,7 @@ def browse_list(raw, show_hidden=False):
         "path": str(d),
         "root": str(root),
         "roots": [str(r) for r in _browse_roots()],
-        "parent": str(d.parent) if d != root else "",
+        "parent": str(d.parent) if (d != root and d.parent != d) else "",
         "writable": os.access(d, os.W_OK),
         "dirs": dirs,
         "stat": {"dirs": len(dirs), "files": n_files, "mtime": own_mtime},
