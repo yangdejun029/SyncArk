@@ -167,3 +167,4 @@ Windows 上跑 Docker Desktop 是反着的：要开 Hyper-V / WSL2、要 `--netw
 | 1.4.0-alpha40 | 目标端通用化：任一源（本机目录/U盘/网盘/WebDAV）都能选「本机 / 对端 / 网盘 / WebDAV」做目标；网盘↔WebDAV 支持直接对拷；Windows 版打包带上 rclone.exe 并把 rclone.conf 放到配置目录 | 已发 |
 | 1.4.0-alpha41 | 修 Windows 上 WebDAV/网盘「可写」探测总失败：临时文件原来写死 /tmp，改用系统临时目录 | 已发 |
 | 1.4.0-alpha42 | 任务保存支持目标端（dst_kind）：本机/U盘 → 网盘/WebDAV 能存能跑；U 盘搬对端不再被清掉 peer_id | 已发 |
+| 1.4.0-alpha43 | 远端 → 远端（群晖 WebDAV → 飞牛 WebDAV 等）不再被"要填本机源目录"挡住 | 已发 |

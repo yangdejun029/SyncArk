@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha42"
+APP_VERSION = "1.4.0-alpha43"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -4118,7 +4118,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"ok": False, "error": "网盘只支持「传到网盘」或「从网盘拉回来」"})
                 if (t.get("direction") == "pull") and not (t.get("dst") or "").strip():
                     return self.send_json({"ok": False, "error": "从网盘拉取要填本机目标目录"})
-                if (t.get("direction") == "push") and not (t.get("src") or "").strip():
+                if (t.get("direction") == "push") and not (t.get("src") or "").strip() \
+                        and (t.get("dst_kind") or "") not in ("cloud", "webdav"):
                     return self.send_json({"ok": False, "error": "传到网盘要填本机源目录"})
             if kind == "webdav":
                 if not module_on("webdav"):
@@ -4131,7 +4132,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"ok": False, "error": "WebDAV 只支持「传上去」或「拉回来」"})
                 if t.get("direction") == "pull" and not (t.get("dst") or "").strip():
                     return self.send_json({"ok": False, "error": "从 WebDAV 拉取要填本机目标目录"})
-                if t.get("direction") == "push" and not (t.get("src") or "").strip():
+                if t.get("direction") == "push" and not (t.get("src") or "").strip() \
+                        and (t.get("dst_kind") or "") not in ("cloud", "webdav"):
                     return self.send_json({"ok": False, "error": "传到 WebDAV 要填本机源目录"})
             if kind == "removable" and not module_on("removable"):
                 return self.send_json({"ok": False, "error": "先到设置里把「可移动介质」模块打开"})
