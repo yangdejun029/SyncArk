@@ -187,3 +187,4 @@ Windows 上跑 Docker Desktop 是反着的：要开 Hyper-V / WSL2、要 `--netw
 | 1.4.0-alpha62 | 修：容器里程序用的密钥目录是 /config/ssh，而 sshd 收的公钥在 /ssh —— 两套钥匙互不相认，跨机同步才一直 Authentication failed；镜像固定 SSH_DIR=/ssh | 已发 |
 | 1.4.0-alpha63 | 修：群晖/飞牛上 PUID/PGID 和基础镜像里的组撞号（alpine 自带 gid 100 的 users），同步账号建不出来，sshd 只报 Invalid user；改成撞号复用已有组并把建号结果写进日志 | 已发 |
 | 1.4.0-alpha64 | 收尾：群晖这类组名和账号名不一致时，chown 家目录不再报 unknown group（沿用账号实际所在的组） | 已发 |
+| 1.4.0-alpha65 | 中转任务日志按「第 1/2 步」「第 2/2 步」分段，每段结束后补一行「本段完成：N 个文件 / 大小」；结束汇总的体积也从裸字节改成 2.86M 这种 | 已发 |

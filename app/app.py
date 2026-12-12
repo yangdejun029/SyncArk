@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha64"
+APP_VERSION = "1.4.0-alpha65"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -2403,7 +2403,8 @@ def run_task(task_id, manual=False):
                 # 每一步自己算自己那份统计，别把两段加在一起算成双倍
                 cloud_tally.update({"files": 0, "bytes": 0, "deletes": 0, "errors": 0})
                 seen_stats["n"] = 0
-            log_line(task_id, f"开始：{label}")
+            _pfx = f"第 {step_no}/{len(steps)} 步：" if relay else ""
+            log_line(task_id, f"开始：{_pfx}{label}")
             status.update({"state": "running", "step": label, "step_no": step_no,
                            "step_total": len(steps), "phase": "正在对比文件",
                            "pct": 0, "speed": "", "eta": "", "updated": time.time()})
@@ -2556,6 +2557,12 @@ def run_task(task_id, manual=False):
                 r"transferred file size|regular files transferred|error|denied|failed|No space|Broken pipe", l, re.I)]
             if keep:
                 log_line(task_id, "\n".join(keep))
+            if relay:
+                # 中转是两个独立引擎接力，各自把本段结果写一行，日志里才看得出先后
+                _sz = str(s1 or "0")
+                if _sz.replace(",", "").isdigit():
+                    _sz = fmt_bytes(int(_sz.replace(",", "")))
+                log_line(task_id, f"本段完成：{int(f1 or 0)} 个文件 / {_sz}")
             if not (code == 0 or code == 24):
                 ok = False
                 tail = ""
@@ -2611,7 +2618,10 @@ def run_task(task_id, manual=False):
                        "speed": "", "eta": ""})
         relay_cleanup(task_id, relay_work, ok)
         _end_why = "" if ok or portable_wait else (f"（{err[:120]}）" if err else f"（rsync {last_code}）")
-        log_line(task_id, f"结束：{'等对端上线' if portable_wait else ('成功' if ok else '失败')}，本次传输 {total_files} 个文件 / {total_size}{_end_why}")
+        _ts = str(total_size or "0")
+        if _ts.replace(",", "").isdigit():
+            _ts = fmt_bytes(int(_ts.replace(",", "")))
+        log_line(task_id, f"结束：{'等对端上线' if portable_wait else ('成功' if ok else '失败')}，本次传输 {total_files} 个文件 / {_ts}{_end_why}")
 
         # 留档清理（双向模式或勾了历史版本）
         if direction == "both" or task.get("keep_versions"):
