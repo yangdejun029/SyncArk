@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha32"
+APP_VERSION = "1.4.0-alpha33"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -2561,16 +2561,27 @@ def probe_volumes_external():
     """
     if not IS_WIN or not _sys.executable:
         return None
+    tmp = ""
     try:
+        import tempfile
+        fd, tmp = tempfile.mkstemp(prefix="syncark-vol-", suffix=".json")
+        os.close(fd)
         flags = 0x08000000          # CREATE_NO_WINDOW：别弹黑框出来吓人
-        p = subprocess.run([_sys.executable, "--probe-volumes"],
+        p = subprocess.run([_sys.executable, "--probe-volumes", tmp],
                            capture_output=True, timeout=20, creationflags=flags)
         if p.returncode != 0:
             return None
-        data = json.loads((p.stdout or b"").decode("utf-8", "replace") or "{}")
+        with open(tmp, "r", encoding="utf-8") as f:
+            data = json.loads(f.read() or "{}")
         return [v for v in (data.get("volumes") or []) if isinstance(v, dict)]
     except Exception:
         return None
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except Exception:
+                pass
 
 
 def volumes_now():
@@ -4374,12 +4385,27 @@ def recover_interrupted():
 
 def main():
     if "--probe-volumes" in _sys.argv[1:]:
-        # 给上层进程当"另一双眼睛"用：打印一次卷列表就退出
+        # 给上层进程当"另一双眼睛"用：把卷列表写进指定文件再退出。
+        # 走文件而不是 stdout——Windows 打包成无控制台程序后，stdout 是空的，
+        # 上层根本抓不到（alpha32 第一次就栽在这）。
+        argv = _sys.argv[1:]
+        out = ""
+        i = argv.index("--probe-volumes")
+        if len(argv) > i + 1:
+            out = argv[i + 1]
         try:
             vols = _list_volumes() if _list_volumes else []
         except Exception:
             vols = []
-        print(json.dumps({"volumes": vols}, ensure_ascii=False))
+        text = json.dumps({"volumes": vols}, ensure_ascii=False)
+        if out:
+            try:
+                with open(out, "w", encoding="utf-8") as f:
+                    f.write(text)
+            except Exception:
+                pass
+        else:
+            print(text)
         return
     load_config()
     try:
