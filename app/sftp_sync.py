@@ -155,6 +155,9 @@ def _dirs_remote(sftp, root, pats):
 
 
 def _ensure_remote_dir(sftp, path):
+    """逐级把远端目录建出来；建不动就把话说清楚，别留一个 No such file 让人猜。"""
+    if not path.strip("/"):
+        return
     parts, cur = path.strip("/").split("/"), ""
     for p in parts:
         cur += "/" + p
@@ -163,8 +166,13 @@ def _ensure_remote_dir(sftp, path):
         except IOError:
             try:
                 sftp.mkdir(cur)
-            except IOError:
-                pass
+            except IOError as e:
+                try:
+                    sftp.stat(cur)      # 可能是别的线程刚建好，或者本来就在
+                    continue
+                except IOError:
+                    raise IOError(f"远端目录建不出来：{cur}（{e}）。"
+                                  f"多半是对端 SSH 账号对这个位置没有写权限，换一个它有权限的目录试试") from None
 
 
 def _ensure_local_dir(path):

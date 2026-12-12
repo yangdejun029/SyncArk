@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha14"
+APP_VERSION = "1.4.0-alpha15"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -763,7 +763,15 @@ def remote_isdir(peer, path):
 def mkdir_remote(peer, path):
     code, out, err = remote_shell(peer, f"mkdir -p -- {shlex.quote(path)} && echo OK")
     if "OK" not in out:
-        raise RuntimeError(((err or out).strip() or "建目录失败")[:160])
+        raw = ((err or out).strip() or "建目录失败")[:200]
+        low = raw.lower()
+        if "denied" in low or "read-only" in low or "readonly" in low or "operation not permitted" in low:
+            raise RuntimeError(
+                f"目标机上这个目录建不了：{path}。"
+                f"同步账号 {SYNC_USER}@{peer.get('host')} 在这里没有写权限（原始报错：{raw}）。"
+                f"改成一个它自己有权限的位置（比如 ~/syncark/data/xxx），"
+                f"或者先在目标机上把这个目录建好、chown 给 {SYNC_USER}。")
+        raise RuntimeError(f"目标机建目录失败：{path}（{raw}）")
     return True
 
 
@@ -2125,7 +2133,7 @@ def run_task(task_id, manual=False):
                         mkdir_remote(peer, _rdst)
                         log_line(task_id, f"目标机目录已就绪：{peer['name']}:{_rdst}")
                     except Exception as e:
-                        log_line(task_id, f"目标机目录没建出来：{e}（继续试，rsync 会再报一次）")
+                        log_line(task_id, f"目标机目录没建出来：{e}")
             cmds = build_commands(task, peer)
         if not cmds:
             raise RuntimeError(f"方向配置不合法：{direction}")
