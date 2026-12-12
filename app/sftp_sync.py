@@ -10,6 +10,7 @@ import fnmatch
 import os
 import shlex
 import stat as statmod
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -23,6 +24,7 @@ PAR_MIN = 64 * 1024 * 1024      # 小于这个尺寸不分段，握手开销不�
 PAR_SEG = 16 * 1024 * 1024      # 每段目标大小
 PAR_BLOCK = 512 * 1024
 PAR_MAX = 12
+FILE_LANES = 4                  # 小文件同时挂几条连接并行传
 
 
 def _seg_count(size):
@@ -527,33 +529,105 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
         if on_progress and jobs:
             on_progress({"files": len(jobs), "bytes": 0, "pct": 0})
 
-        for idx, (rel, size, mt, way) in enumerate(jobs, 1):
+        lock = threading.Lock()
+
+        def _xfer(job, sf, use_par):
+            """传一个文件。use_par=False 时只走单流（小文件用它，省得再开一堆连接）。"""
+            rel, size, mt, way = job
+            if way == "up":
+                lf, rf = os.path.join(src, rel), f"{dst}/{rel}"
+                if use_par and _put_par(peer, key_file, known, cli, lf, rf, size, state,
+                                        on_bytes, mt, should_stop):
+                    return
+                _put(sf, lf, rf, size, state, on_bytes, mt)
+            else:
+                base = src if direction == "pull" else dst
+                lf = os.path.join(dst if direction == "pull" else src, rel)
+                rm = f"{base}/{rel}"
+                if use_par and _get_par(peer, key_file, known, rm, lf, size, state,
+                                        on_bytes, mt, should_stop):
+                    return
+                _get(sf, rm, lf, size, state, on_bytes, mt)
+
+        def _ok(job):
+            nonlocal files_n, bytes_n
+            with lock:
+                files_n += 1
+                bytes_n += job[1]
+                if hist:
+                    items.append(f">f+++++++++|{job[0]}")
+            if not job[1]:
+                on_bytes(0)
+
+        def _bad(job, e):
+            nonlocal errors
+            with lock:
+                errors += 1
+            log(f"  失败：{job[0]}（{e}）")
+
+        # 小文件单独排队并发跑：每个文件一个来回，串行时几乎全耗在往返延迟上。
+        lanes = [j for j in jobs if j[1] < PAR_MIN]
+        heavy = [j for j in jobs if j[1] >= PAR_MIN]
+        q = list(lanes)
+
+        def _lane():
+            c2 = None
+            try:
+                c2 = _connect(peer, key_file, known, timeout=20)
+                s2 = c2.open_sftp()
+            except Exception as e:
+                log(f"  并发通道建立失败，剩余小文件改单流：{e}")
+                return
+            try:
+                while True:
+                    if should_stop and should_stop():
+                        state["stop"] = True
+                        return
+                    with lock:
+                        if not q:
+                            return
+                        job = q.pop(0)
+                    try:
+                        _xfer(job, s2, False)
+                        _ok(job)
+                    except Exception as e:
+                        _bad(job, e)
+            finally:
+                try:
+                    c2.close()
+                except Exception:
+                    pass
+
+        n_lane = min(FILE_LANES, len(lanes))
+        if n_lane > 1:
+            ths = [threading.Thread(target=_lane, daemon=True) for _ in range(n_lane)]
+            for t in ths:
+                t.start()
+            for t in ths:
+                t.join()
+
+        # 队列里剩下的（并发通道没起来 / 中途停了）用主连接补
+        while q:
+            if should_stop and should_stop():
+                state["stop"] = True
+                break
+            job = q.pop(0)
+            try:
+                _xfer(job, sftp, False)
+                _ok(job)
+            except Exception as e:
+                _bad(job, e)
+
+        # 大文件走分段并发，一条一条来，避免连接数翻倍
+        for job in heavy:
             if should_stop and should_stop():
                 state["stop"] = True
                 break
             try:
-                if way == "up":
-                    lf, rf = os.path.join(src, rel), f"{dst}/{rel}"
-                    if not _put_par(peer, key_file, known, cli, lf, rf, size, state,
-                                    on_bytes, mt, should_stop):
-                        _put(sftp, lf, rf, size, state, on_bytes, mt)
-                    if hist:
-                        items.append(f">f+++++++++|{rel}")
-                else:
-                    base = src if direction == "pull" else dst
-                    lf = os.path.join(dst if direction == "pull" else src, rel)
-                    if not _get_par(peer, key_file, known, f"{base}/{rel}", lf, size, state,
-                                    on_bytes, mt, should_stop):
-                        _get(sftp, f"{base}/{rel}", lf, size, state, on_bytes, mt)
-                    if hist:
-                        items.append(f">f+++++++++|{rel}")
-                files_n += 1
-                bytes_n += size
-                if not size:
-                    on_bytes(0)
+                _xfer(job, sftp, True)
+                _ok(job)
             except Exception as e:
-                errors += 1
-                log(f"  失败：{rel}（{e}）")
+                _bad(job, e)
 
         if delete and direction in ("push", "pull") and not state["stop"]:
             base_map = local_map if direction == "push" else remote_map
