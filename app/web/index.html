@@ -3325,7 +3325,7 @@ function onDirChange(){
   const locDir = isLocalTarget();
   const hints = {
     push: '本机是源。对方严格跟随本机，本机删了对方也删（只有勾了下面那项才会删）。',
-    pull: '本机是目标，从对方把文件拉回来。适合「从 NAS 把东西取到另一台」。',
+    pull: '本机是目标，从对方那台把文件取回来；对方保持原样，本机只落盘。',
     both: '两边互相同步：只传更新的版本，绝不删除文件；被覆盖的旧版本自动留档到 .lan-sync-archive/<时间>，默认保留 7 天。'
   };
   if (locDir){
