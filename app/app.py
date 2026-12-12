@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha9"
+APP_VERSION = "1.4.0-alpha10"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -157,6 +157,7 @@ def default_config():
         # 公网/安全（2.17.0）
         "console_local_only": True,
         "pair_rotate": True,
+        "bw_profile": "1000m",
         "max_parallel": 1,
         "retry_enabled": False,
         "retry_times": 3,
@@ -2179,6 +2180,7 @@ def run_task(task_id, manual=False):
                 except Exception as e:
                     raise RuntimeError(f"内置同步引擎加载失败：{e}")
                 task["_key_file"] = str(KEY_FILE)
+                task["_bw"] = cfg.get("bw_profile") or "1000m"
                 code, out = sftp_sync.run(
                     task, peer, exclude_patterns(task),
                     log=lambda m: log_line(task_id, m),
@@ -3001,6 +3003,7 @@ def snapshot():
         "public_console_allowed": ALLOW_PUBLIC_CONSOLE,
         "pair_rotate": bool(cfg.get("pair_rotate", True)),
         "max_parallel": max_parallel(),
+        "bw_profile": cfg.get("bw_profile") or "1000m",
         "retry_enabled": bool(cfg.get("retry_enabled")),
         "retry_times": retry_cfg()[0],
         "retry_delay": retry_cfg()[1],
@@ -4012,6 +4015,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if p == "/api/settings":
             with cfg_lock:
+                if d.get("bw_profile") in ("100m", "1000m", "10g"):
+                    cfg["bw_profile"] = d["bw_profile"]
                 if d.get("node_name"):
                     cfg["node_name"] = str(d["node_name"])[:40]
                 if "allow_receive" in d:

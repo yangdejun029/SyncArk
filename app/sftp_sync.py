@@ -20,18 +20,33 @@ import paramiko
 # 大文件切成几段、每段一条独立连接并发跑，实测：
 #   下行 200MB 单流 3.7MB/s → 8 段 15.2MB/s（scp 27MB/s）
 #   上行 200MB 单流 6.8MB/s → 8 段 15.1MB/s（scp 11.2MB/s）
-PAR_MIN = 64 * 1024 * 1024      # 小于这个尺寸不分段，握手开销不划算
-PAR_SEG = 16 * 1024 * 1024      # 每段目标大小
 PAR_BLOCK = 512 * 1024
-PAR_MAX = 12
-FILE_LANES = 4                  # 小文件同时挂几条连接并行传
+
+# 带宽档位 -> 传输参数。用户只需要在设置里选自己网络大概多快，
+# 底下开几路、切多大段由这里决定。
+#   seg   每段目标大小（越小切得越细，但每条连接的握手开销摊得越薄）
+#   max   单文件最多切几段
+#   lanes 同时传几个小文件
+#   min   小于这个尺寸不分段（握手开销不划算）
+PROFILES = {
+    "100m":  {"seg": 32 * 1048576, "max": 4,  "lanes": 2, "min": 128 * 1048576},
+    "1000m": {"seg": 16 * 1048576, "max": 12, "lanes": 4, "min": 64 * 1048576},
+    "10g":   {"seg": 8 * 1048576,  "max": 16, "lanes": 8, "min": 32 * 1048576},
+}
+PAR_MIN = PROFILES["1000m"]["min"]      # 兼容旧引用
 
 
-def _seg_count(size):
-    """按段大小约 16MB 定段数：段太小就净花在握手上了。"""
-    if size < PAR_MIN:
+def profile(task):
+    key = (task or {}).get("_bw") or "1000m"
+    return PROFILES.get(key, PROFILES["1000m"])
+
+
+def _seg_count(size, pr=None):
+    """按档位定的段大小算段数：段太小就净花在握手上了。"""
+    pr = pr or PROFILES["1000m"]
+    if size < pr["min"]:
         return 1
-    return min(PAR_MAX, max(2, int(size // PAR_SEG)))
+    return min(pr["max"], max(2, int(size // pr["seg"])))
 
 
 def _is_excluded(rel, pats):
@@ -235,9 +250,9 @@ def _get(sftp, remote, local, size, state, on_bytes, mtime=None):
 
 
 def _get_par(peer, key_file, known, remote, local, size, state, on_bytes,
-             mtime=None, should_stop=None):
+             mtime=None, should_stop=None, pr=None):
     """分段并行下载到 local.part.0..n，再拼接。返回 True 表示已处理完。"""
-    n = _seg_count(size)
+    n = _seg_count(size, pr)
     if n <= 1:
         return False
     part = local + ".part"
@@ -330,12 +345,12 @@ def _get_par(peer, key_file, known, remote, local, size, state, on_bytes,
 
 
 def _put_par(peer, key_file, known, cli, local, remote, size, state, on_bytes,
-             mtime=None, should_stop=None):
+             mtime=None, should_stop=None, pr=None):
     """分段并行上传到 remote.sk0..n，再让对端 cat 合并。返回 True 表示已处理完。
 
     合并依赖对端能执行 shell 命令；SFTP-only 的账号会失败并回退单流。
     """
-    n = _seg_count(size)
+    n = _seg_count(size, pr)
     if n <= 1:
         return False
     if peer.get("_shell_ok") is False:
@@ -467,6 +482,7 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
     if peer is None:
         return _run_local(task, pats, log, on_progress, should_stop)
 
+    pr = profile(task)
     state = {"resume": bool(task.get("resume")), "stop": False}
     cli = None
     items, files_n, bytes_n, del_n, errors = [], 0, 0, 0, 0
@@ -537,7 +553,7 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
             if way == "up":
                 lf, rf = os.path.join(src, rel), f"{dst}/{rel}"
                 if use_par and _put_par(peer, key_file, known, cli, lf, rf, size, state,
-                                        on_bytes, mt, should_stop):
+                                        on_bytes, mt, should_stop, pr):
                     return
                 _put(sf, lf, rf, size, state, on_bytes, mt)
             else:
@@ -545,7 +561,7 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
                 lf = os.path.join(dst if direction == "pull" else src, rel)
                 rm = f"{base}/{rel}"
                 if use_par and _get_par(peer, key_file, known, rm, lf, size, state,
-                                        on_bytes, mt, should_stop):
+                                        on_bytes, mt, should_stop, pr):
                     return
                 _get(sf, rm, lf, size, state, on_bytes, mt)
 
@@ -566,8 +582,8 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
             log(f"  失败：{job[0]}（{e}）")
 
         # 小文件单独排队并发跑：每个文件一个来回，串行时几乎全耗在往返延迟上。
-        lanes = [j for j in jobs if j[1] < PAR_MIN]
-        heavy = [j for j in jobs if j[1] >= PAR_MIN]
+        lanes = [j for j in jobs if j[1] < pr["min"]]
+        heavy = [j for j in jobs if j[1] >= pr["min"]]
         q = list(lanes)
 
         def _lane():
@@ -598,7 +614,7 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
                 except Exception:
                     pass
 
-        n_lane = min(FILE_LANES, len(lanes))
+        n_lane = min(pr["lanes"], len(lanes))
         if n_lane > 1:
             ths = [threading.Thread(target=_lane, daemon=True) for _ in range(n_lane)]
             for t in ths:

@@ -536,6 +536,14 @@
         <input type="checkbox" id="setPairRotate" onchange="saveSec()"><label for="setPairRotate">配对码用一次就换新的（旧码立即失效）</label>
       </div>
       <div class="hint">6 位数字的配对码，暴露在公网上被逐个试出来只是时间问题。配合"错 5 次锁 10 分钟"，基本堵住了。给新设备配对时，去概览页看一眼当前的新码。</div>
+      <label class="field" style="margin-top:16px"><span>两台机器之间的网络带宽</span>
+        <select id="setBw" onchange="saveSec()">
+          <option value="100m">百兆（100Mbps，老路由 / 2.4G WiFi / 公网小水管）</option>
+          <option value="1000m">千兆（1Gbps，常规有线、NAS、WiFi 6）</option>
+          <option value="10g">万兆（10Gbps，万兆网卡；2.5G 也选这个）</option>
+        </select>
+      </label>
+      <div class="hint" style="margin:-6px 0 0">按两端之间实际能跑的速度选。同步时单文件切几段、同时传几个文件、多大的文件才值得切，都由这个档位自动决定，不用再手填参数。选大了只是多开几条连接，不会更慢；选小了同步一个大文件会吃亏。</div>
       <label class="field" style="margin-top:16px"><span>同时最多跑几个任务</span><input id="setParallel" type="number" min="1" max="10" onchange="saveSec()"></label>
       <div class="hint" style="margin:-6px 0 0">默认 1，也就是任务排队跑。公网上行就那么点，三个任务一起跑只会互相拖慢、把每个都拖到超时。</div>
       <div class="switch" style="margin:16px 0 6px">
@@ -1895,6 +1903,7 @@ async function refresh(){
   $('setRetry').checked = !!S.retry_enabled;
   if (document.activeElement !== $('setRetryTimes')) $('setRetryTimes').value = S.retry_times ?? 3;
   if (document.activeElement !== $('setRetryDelay')) $('setRetryDelay').value = S.retry_delay ?? 60;
+  if (document.activeElement !== $('setBw')) $('setBw').value = S.bw_profile || '1000m';
   if (document.activeElement !== $('setParallel')) $('setParallel').value = S.max_parallel ?? 1;
   if (S.public_console_allowed) {
     $('setLocalOnly').checked = false;
@@ -2838,7 +2847,8 @@ async function saveSec(){
     retry_enabled: $('setRetry').checked,
     retry_times: parseInt($('setRetryTimes').value || '3', 10),
     retry_delay: parseInt($('setRetryDelay').value || '60', 10),
-    max_parallel: parseInt($('setParallel').value || '1', 10)
+    max_parallel: parseInt($('setParallel').value || '1', 10),
+    bw_profile: $('setBw').value
   });
   toast(r.ok ? '已保存' : (r.error || '保存失败'));
   refresh();
