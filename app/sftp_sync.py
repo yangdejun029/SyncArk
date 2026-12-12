@@ -25,15 +25,10 @@ PAR_MAX = 8
 
 
 def _seg_count(size):
+    """按段大小约 24MB 定段数：段太小就净花在握手上了。"""
     if size < PAR_MIN:
         return 1
-    if size >= 512 * 1048576:
-        return PAR_MAX
-    if size >= 256 * 1048576:
-        return 6
-    if size >= 128 * 1048576:
-        return 4
-    return 2
+    return min(PAR_MAX, max(2, int(size // (24 * 1048576))))
 
 
 def _is_excluded(rel, pats):
