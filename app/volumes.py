@@ -58,10 +58,18 @@ def _statvfs(path):
         return 0, 0
 
 
+# 容器里把 /media、/usb 这类目录 bind 进来时，挂载表里会多出一条"设备=宿主机系统盘、
+# 挂载点正好是 /media"的假卷（真机实测：设置页会凭空多出一块 48G 的盘）。
+# 真的 U 盘不会用 ext4/xfs 这类系统盘文件系统，借此把它们区分开。
+_SYSTEM_FS = ("ext4", "xfs", "btrfs", "zfs", "overlay", "f2fs")
+
+
 def _looks_removable(vol):
     """这块盘值不值得当成「可移动介质」对待。"""
     mp = (vol.get("mountpoint") or "").lower()
     if not mp:
+        return False
+    if mp.rstrip("/") in REMOVABLE_PREFIXES and (vol.get("fstype") or "").lower() in _SYSTEM_FS:
         return False
     if vol.get("rm") or vol.get("hotplug"):
         return True

@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha25"
+APP_VERSION = "1.4.0-alpha26"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -2084,6 +2084,7 @@ def run_task(task_id, manual=False):
     if task.get("src_kind") == "removable":
         mp = volume_mount(task.get("volume_key"))
         if not mp:
+            log_line(task["id"], "这块盘现在不在位，等它插回来再跑")
             return {"ok": False, "error": "这块盘现在不在位，等它插回来再跑"}
         sub = (task.get("src_sub") or "").strip("/")
         task["src"] = os.path.join(mp, sub) if sub else mp
@@ -2582,6 +2583,10 @@ def poll_local_volumes():
         return []
     keys = {v.get("key") for v in vols if v.get("key")}
     fired = []
+    # 先把卷列表换成本轮结果，再触发任务：fire_attach 会在新线程里立刻跑 run_task，
+    # 而 run_task 要靠 local_volumes 把卷标换算成挂载点。顺序反过来就会
+    # "日志写着插上了、任务却没跑"（真机踩过：同一块盘连续插拔三次只跑成功第一次）。
+    local_volumes = vols
     if local_vol_keys is not None:
         for v in vols:
             if v.get("key") and v["key"] not in local_vol_keys:
@@ -2589,7 +2594,6 @@ def poll_local_volumes():
                 log_line("system", f"检测到接入：{label} → {v.get('mountpoint')}")
                 fired += fire_attach(v)
     local_vol_keys = keys
-    local_volumes = vols
     return fired
 
 
