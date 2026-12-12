@@ -2455,7 +2455,8 @@ function onSrcKindChange(){
   const name = $('fName').value.trim();
   openTask(null, v === 'local' ? undefined : v);
   $('fSrcKind').value = v;
-  if (name) $('fName').value = name;
+  if (name){ $('fName').value = name; $('fName').classList.remove('bad'); }
+  validateTask();
 }
 
 /* 把「谁 → 谁」画成两个块：箭头永远指向数据流动方向，左边是源、右边是目标 */
