@@ -20,15 +20,16 @@ import paramiko
 #   下行 200MB 单流 3.7MB/s → 8 段 15.2MB/s（scp 27MB/s）
 #   上行 200MB 单流 6.8MB/s → 8 段 15.1MB/s（scp 11.2MB/s）
 PAR_MIN = 64 * 1024 * 1024      # 小于这个尺寸不分段，握手开销不划算
+PAR_SEG = 16 * 1024 * 1024      # 每段目标大小
 PAR_BLOCK = 512 * 1024
-PAR_MAX = 8
+PAR_MAX = 12
 
 
 def _seg_count(size):
-    """按段大小约 24MB 定段数：段太小就净花在握手上了。"""
+    """按段大小约 16MB 定段数：段太小就净花在握手上了。"""
     if size < PAR_MIN:
         return 1
-    return min(PAR_MAX, max(2, int(size // (24 * 1048576))))
+    return min(PAR_MAX, max(2, int(size // PAR_SEG)))
 
 
 def _is_excluded(rel, pats):
@@ -257,7 +258,11 @@ def _get_par(peer, key_file, known, remote, local, size, state, on_bytes,
             return
         cli = None
         try:
-            cli = _connect(peer, key_file, known, timeout=20)
+            try:
+                cli = _connect(peer, key_file, known, timeout=20)
+            except Exception:
+                time.sleep(0.8)     # 对端 MaxStartups 限流时错开重试一次
+                cli = _connect(peer, key_file, known, timeout=20)
             sf = cli.open_sftp()
             try:
                 with sf.open(remote, "rb") as f, open(p, "r+b" if have else "wb") as o:
@@ -341,11 +346,16 @@ def _put_par(peer, key_file, known, cli, local, remote, size, state, on_bytes,
 
     def one(i, a, b):
         name = f"{base}.sk{i}"
-        try:
-            seg_cli = _connect(peer, key_file, known, timeout=20)
-        except Exception as e:
-            errs.append(f"段{i} 连接失败: {e}")
-            return
+        seg_cli = None
+        for attempt in range(2):
+            try:
+                seg_cli = _connect(peer, key_file, known, timeout=20)
+                break
+            except Exception as e:
+                if attempt:
+                    errs.append(f"段{i} 连接失败: {e}")
+                    return
+                time.sleep(0.8)
         try:
             sf = seg_cli.open_sftp()
             try:
