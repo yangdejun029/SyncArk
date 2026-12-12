@@ -59,14 +59,18 @@ def _is_excluded(rel, pats):
     return False
 
 
-def _tf(sock, disabled_algorithms=None):
+def _tf(sock, disabled_algorithms=None, **kw):
     """自己造 Transport：默认窗口 2MB 太小，64MB 窗口让对端能连续灌数据。
-    注意窗口必须在这里给 —— connect() 之后再设就没用了。"""
+    注意窗口必须在这里给 —— connect() 之后再设就没用了。
+
+    **kw 是留给 paramiko 的：3.4 起 connect() 会把 gss_kex / gss_host 这些参数
+    一起交给 transport_factory，签名卡死就会 TypeError（Linux 上就栽在这）。"""
     return paramiko.Transport(
         sock,
         default_window_size=64 * 1024 * 1024,
         default_max_packet_size=1024 * 1024,
         disabled_algorithms=disabled_algorithms,
+        **kw
     )
 
 
