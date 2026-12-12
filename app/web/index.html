@@ -3359,6 +3359,18 @@ function validateTask(){
     if ($('fSave')) $('fSave').disabled = errs.length > 0;
     return errs.length === 0;
   }
+  if (peerMode){
+    const peers = S.peers || [];
+    if (!peers.length) errs.push('还没配对任何设备：先去「设备配对」连上那台 NAS/电脑');
+    else if (!$('fPeer').value) errs.push('要选一台设备');
+    if (!src) errs.push('要填对端上的哪个目录');
+    if (!dst) errs.push('要填拉到本机哪个目录');
+    const boxP = $('fErr');
+    boxP.classList.toggle('on', errs.length > 0);
+    boxP.innerHTML = errs.length ? ('⚠ ' + errs.join('<br>⚠ ')) : '';
+    if ($('fSave')) $('fSave').disabled = errs.length > 0;
+    return errs.length === 0;
+  }
   if (cloudMode){
     const remotes = ((S.cloud || {}).remotes) || [];
     const remote = $('fCloudRemote').value;
