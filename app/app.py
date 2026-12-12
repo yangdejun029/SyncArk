@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha22"
+APP_VERSION = "1.4.0-alpha23"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -1437,13 +1437,13 @@ def build_commands(task, peer):
             if task.get("keep_versions"):
                 o += ["--backup", f"--backup-dir={rp(src)}/{ARCHIVE_NAME}/{stamp}"]
             cmds.append((f"取回 {dst} → {src}", o + [f"{rp(dst)}/", f"{rp(src)}/"]))
-            return cmds
-        if task.get("delete"):
-            o.append("--delete")
-        if task.get("keep_versions"):
-            o += ["--backup", f"--backup-dir={rp(dst)}/{ARCHIVE_NAME}/{stamp}"]
-        cmds.append((f"拉取 {peer['name']}:{src} → 本机 {dst}",
-                     o + ["-e", ssh_cmd, f"{SYNC_USER}@{peer['host']}:{src}/", f"{rp(dst)}/"]))
+        else:
+            if task.get("delete"):
+                o.append("--delete")
+            if task.get("keep_versions"):
+                o += ["--backup", f"--backup-dir={rp(dst)}/{ARCHIVE_NAME}/{stamp}"]
+            cmds.append((f"拉取 {peer['name']}:{src} → 本机 {dst}",
+                         o + ["-e", ssh_cmd, f"{SYNC_USER}@{peer['host']}:{src}/", f"{rp(dst)}/"]))
 
     elif direction == "both":
         # 双向的第二趟：把对端 dst 上的改动并回本机 src
@@ -1451,9 +1451,9 @@ def build_commands(task, peer):
         o += ["--update", "--backup", f"--backup-dir={rp(src)}/{ARCHIVE_NAME}/{stamp}"]
         if local:
             cmds.append((f"合并回来 {dst} → {src}", o + [f"{rp(dst)}/", f"{rp(src)}/"]))
-            return cmds
-        cmds.append((f"回传 {peer['name']}:{dst} → {src}",
-                     o + ["-e", ssh_cmd, f"{SYNC_USER}@{peer['host']}:{dst}/", f"{rp(src)}/"]))
+        else:
+            cmds.append((f"回传 {peer['name']}:{dst} → {src}",
+                         o + ["-e", ssh_cmd, f"{SYNC_USER}@{peer['host']}:{dst}/", f"{rp(src)}/"]))
 
     if IS_WIN:
         return [(label, None) for label, _ in cmds]
