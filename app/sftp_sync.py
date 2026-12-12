@@ -33,6 +33,11 @@ def _connect(peer, key_file, known_hosts, timeout=10):
     if key_file and os.path.exists(str(key_file)):
         kw["key_filename"] = str(key_file)
     cli.connect(**kw)
+    try:
+        cli.get_transport().default_window_size = 64 * 1024 * 1024
+        cli.get_transport().default_max_packet_size = 1024 * 1024
+    except Exception:
+        pass
     return cli
 
 
@@ -145,7 +150,7 @@ def _put(sftp, local, remote, size, state, on_bytes, mtime=None):
                 except Exception:
                     pass
             while True:
-                chunk = fsrc.read(1048576)
+                chunk = fsrc.read(4194304)
                 if not chunk:
                     break
                 fdst.write(chunk)
@@ -182,7 +187,7 @@ def _get(sftp, remote, local, size, state, on_bytes, mtime=None):
                 pass
         with open(part, "ab" if done else "wb") as fdst:
             while True:
-                chunk = fsrc.read(1048576)
+                chunk = fsrc.read(4194304)
                 if not chunk:
                     break
                 fdst.write(chunk)
