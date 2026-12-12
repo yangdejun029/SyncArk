@@ -10,11 +10,27 @@ SSHD_CONF=/etc/ssh/sshd_config.lansync
 
 log() { printf '[%s] [ssh] %s\n' "$(date '+%F %T')" "$*"; }
 
-if ! grep -q "^${SYNC_USER}:" /etc/group; then
+# 建同步账号。群晖 / 飞牛这类 NAS 上 PUID/PGID 常和基础镜像里已有账号撞号
+# （alpine 自带 users 组就是 gid 100），addgroup 会失败，接着 adduser 也失败，
+# 结果 sshd 只报一句 "Invalid user lansync"，非常难查。撞号就复用那个已有的组。
+GRP_NAME="$SYNC_USER"
+EXIST_GRP=$(awk -F: -v g="$PGID" '$3==g{print $1; exit}' /etc/group)
+if [ -n "$EXIST_GRP" ]; then
+    GRP_NAME="$EXIST_GRP"
+    if [ "$EXIST_GRP" != "$SYNC_USER" ]; then
+        log "gid $PGID 已被系统组 $EXIST_GRP 占用，同步账号复用这个组"
+    fi
+elif ! grep -q "^${SYNC_USER}:" /etc/group; then
     addgroup -g "$PGID" "$SYNC_USER" 2>/dev/null || true
 fi
 if ! grep -q "^${SYNC_USER}:" /etc/passwd; then
-    adduser -D -u "$PUID" -G "$SYNC_USER" -s /bin/sh -h "/home/$SYNC_USER" "$SYNC_USER" 2>/dev/null || true
+    adduser -D -u "$PUID" -G "$GRP_NAME" -s /bin/sh -h "/home/$SYNC_USER" "$SYNC_USER" 2>/dev/null || true
+fi
+if ! grep -q "^${SYNC_USER}:" /etc/passwd; then
+    log "同步账号 $SYNC_USER 建不出来（uid $PUID / gid $PGID 可能和系统账号撞了），接收端会拒绝登录"
+    grep -E "^[^:]*:[^:]*:$PUID:" /etc/passwd | head -1 | sed "s/^/[ssh] 占用 uid $PUID 的是：/"
+else
+    log "同步账号 $SYNC_USER 就绪（uid $(id -u "$SYNC_USER" 2>/dev/null) / gid $(id -g "$SYNC_USER" 2>/dev/null) / 组 $GRP_NAME）"
 fi
 
 # 如果这个名字已经被基础镜像里的系统账号占了（家目录 /sbin、shell /bin/sync、密码锁定），
