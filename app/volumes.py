@@ -246,6 +246,9 @@ def list_volumes():
         vols = list_volumes_windows()
     else:
         vols = []
+    # Windows 那边是"扫全部盘符"，系统盘 C: 也会被捞进来（真机实测：设置页显示
+    # 认到 2 个外接卷，其中一个其实是 1.9T 的 C 盘）。统一过一遍可移动判定。
+    vols = [v for v in vols if _looks_removable(v)]
     for v in vols:
         v["key"] = _vol_key(v)
         mp = v.get("mountpoint") or ""
