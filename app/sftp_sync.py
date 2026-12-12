@@ -684,7 +684,23 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
 
         cli.close()
     except Exception as e:
-        return 255, f"rsync: {e}"
+        # 连不上时把"用的哪把钥匙、能不能读"一并带出去，
+        # 否则 sshd 只说 Authentication failed，用户和日志都看不出是钥匙没读到
+        _diag = ""
+        if key_file:
+            _kp = str(key_file)
+            if not os.path.exists(_kp):
+                _diag = f"（密钥文件不存在：{_kp}）"
+            else:
+                try:
+                    with open(_kp, "rb") as _f:
+                        _f.read(16)
+                    _diag = f"（用的密钥：{_kp}）"
+                except Exception as _ie:
+                    _diag = f"（密钥读不了：{_kp}：{_ie}）"
+        else:
+            _diag = "（这次没拿到密钥路径）"
+        return 255, f"rsync: {e}{_diag}"
 
     out = [
         f"Number of regular files transferred: {files_n}",

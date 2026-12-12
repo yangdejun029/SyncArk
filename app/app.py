@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha59"
+APP_VERSION = "1.4.0-alpha62"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -2459,7 +2459,9 @@ def run_task(task_id, manual=False):
                     should_stop=lambda: not running.get(task_id))
                 if code == 255:
                     kind, hint = _classify_ssh_error(out)
-                    raise RuntimeError(f"连不上对端：{hint}")
+                    _raw = (out or "").strip().splitlines()
+                    _raw = _raw[0][:200] if _raw else ""
+                    raise RuntimeError(f"连不上对端：{hint}" + (f"（原始：{_raw}）" if _raw else ""))
                 f1, s1 = parse_stats(out)
             elif step_kind == "cloud":
                 def on_cloud_line(line, _sid=task_id):
