@@ -17,6 +17,8 @@ from pathlib import Path
 FROZEN = bool(getattr(sys, "frozen", False))
 ARGS = set(a.lower() for a in sys.argv[1:])
 SILENT = "--silent" in ARGS
+# 自动重启时带上的标记：老进程还在收尾，新进程要等它把端口让出来，别一看占用就退出。
+RESTARTED = "--restarted" in ARGS
 
 HERE = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -59,17 +61,28 @@ def open_ui():
         pass
 
 
-def already_running(port) -> bool:
-    """端口被占说明上一份还在跑：不再起第二个服务，直接把浏览器唤出来。"""
-    s = socket.socket()
-    s.settimeout(0.6)
-    try:
-        s.connect(("127.0.0.1", port))
-        return True
-    except OSError:
-        return False
-    finally:
-        s.close()
+def already_running(port, wait=0.0) -> bool:
+    """端口被占说明上一份还在跑：不再起第二个服务，直接把浏览器唤出来。
+
+    wait > 0 用于自动重启：老进程正在退出，给它几秒把端口让出来，
+    否则新进程一看占用就退出，两边都没了（alpha35 就栽在这）。
+    """
+    deadline = time.time() + wait
+    while True:
+        s = socket.socket()
+        s.settimeout(0.6)
+        try:
+            s.connect(("127.0.0.1", port))
+            busy = True
+        except OSError:
+            busy = False
+        finally:
+            s.close()
+        if not busy:
+            return False
+        if time.time() >= deadline:
+            return True
+        time.sleep(0.5)
 
 
 if __name__ == "__main__":
@@ -83,7 +96,7 @@ if __name__ == "__main__":
     for d in (os.environ["CONFIG_DIR"], os.environ["SSH_DIR"], os.environ["DATA_DIR"]):
         Path(d).mkdir(parents=True, exist_ok=True)
 
-    if already_running(app.WEB_PORT):
+    if already_running(app.WEB_PORT, wait=12 if RESTARTED else 0):
         if not SILENT:
             open_ui()
         sys.exit(0)

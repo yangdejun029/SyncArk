@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha35"
+APP_VERSION = "1.4.0-alpha36"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -2644,7 +2644,8 @@ def self_restart(reason):
         time.sleep(1.5)
         try:
             flags = 0x08000000 if IS_WIN else 0
-            subprocess.Popen([_sys.executable] + (["--silent"] if IS_WIN else []),
+            # --restarted：告诉新进程"老进程正在退"，让它等端口让出来再起
+            subprocess.Popen([_sys.executable] + (["--silent", "--restarted"] if IS_WIN else []),
                              creationflags=flags, close_fds=True)
         except Exception as e:
             log_line("system", f"自动重启没起来：{e}，请手动退出再打开一次")
