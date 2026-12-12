@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import shlex
+import shutil
 import socket
 import subprocess
 import threading
@@ -38,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha52"
+APP_VERSION = "1.4.0-alpha53"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -158,6 +159,9 @@ def default_config():
         "console_local_only": True,
         "pair_rotate": True,
         "bw_profile": "1000m",
+        # 中转过站（1.4.0-alpha53）：「对端 ↔ 网盘/WebDAV」两头说不了话，得先落到本机再接一手。
+        # dir 留空就用数据目录下的 relay/；keep_failed 默认保留，排查和续传都用得上。
+        "relay": {"dir": "", "keep_failed": True},
         "max_parallel": 1,
         "retry_enabled": False,
         "retry_times": 3,
@@ -354,6 +358,98 @@ def build_local_remote_cmds(task, dst_kind):
             raise RuntimeError("这个任务还没选目标网盘")
     fake["src_kind"] = "cloud"          # 借 push 分支：本机 → 远端
     return build_cloud_cmds(fake, "push")
+
+
+# ---------- 经本机中转（1.4.0-alpha53）----------
+# 「对端 ↔ 网盘 / WebDAV」这两条组合里，SSH 和 rclone 谁也直接连不上谁：
+# 对端只会说 SFTP，网盘只会说 rclone。所以落到本机硬盘上接一手——
+# 前半程用内置 SFTP 引擎，后半程用 rclone，两段都是现成的，不新增协议。
+def relay_root():
+    r = cfg.get("relay") or {}
+    d = str(r.get("dir") or "").strip()
+    return Path(d) if d else (DATA_DIR / "relay")
+
+
+def relay_keep_failed():
+    return bool((cfg.get("relay") or {}).get("keep_failed", True))
+
+
+def _relay_excludes(task):
+    pats = [x for x in str(task.get("excludes") or "").split() if x]
+    if task.get("skip_sysjunk", DEFAULT_SKIP_SYSJUNK):
+        pats += SYSJUNK_PATTERNS
+    if task.get("skip_temp", DEFAULT_SKIP_TEMP):
+        pats += TEMP_PATTERNS
+    return pats
+
+
+def build_relay_steps(task, peer):
+    """拼一张两步的接力表：远端 → 本机中转目录 → 另一端。
+
+    返回 [{"label", "kind", "args"/"task", "peer"}]，kind 为 cloud（rclone）或 sftp（内置引擎）。
+    """
+    if cloud_mod is None or not cloud_mod.bin_path():
+        raise RuntimeError("这个镜像里没装 rclone，网盘 / WebDAV 这一路用不了")
+    if peer is None:
+        raise RuntimeError("这个任务没指定对端设备")
+    src_kind = (task.get("src_kind") or "").strip()
+    dst_kind = (task.get("dst_kind") or "").strip()
+    ex = _relay_excludes(task)
+    mode = "sync" if task.get("delete") else "copy"
+    bw = _bw_value(task.get("bwlimit"))
+
+    work = relay_root() / (str(task.get("id") or "task") + "-" + time.strftime("%Y%m%d-%H%M%S"))
+    try:
+        work.mkdir(parents=True, exist_ok=True)
+    except Exception as e:
+        raise RuntimeError(f"中转目录建不出来：{work}（{e}）")
+
+    def sftp_task(src, dst, direction):
+        sub = dict(task)
+        sub.update({"src": src, "dst": dst, "direction": direction})
+        sub["_key_file"] = str(KEY_FILE)
+        sub["_bw"] = cfg.get("bw_profile") or "1000m"
+        return sub
+
+    if src_kind in ("cloud", "webdav") and dst_kind == "peer":
+        spec = _remote_spec_of(task, "src")
+        rdst = (task.get("dst") or task.get("src") or "").rstrip("/")
+        if not rdst:
+            raise RuntimeError("要填对端上的目标目录")
+        steps = [
+            {"label": f"{spec} → 本机中转 {work}",
+             "kind": "cloud", "args": cloud_mod.build_transfer(spec, str(work), mode=mode,
+                                                               excludes=ex, bwlimit=bw)},
+            {"label": f"本机中转 → {peer.get('name')}:{rdst}",
+             "kind": "sftp", "task": sftp_task(str(work), rdst, "push"), "peer": peer},
+        ]
+    elif src_kind == "ssh" and dst_kind in ("cloud", "webdav"):
+        rsrc = (task.get("src") or "").rstrip("/")
+        if not rsrc:
+            raise RuntimeError("要填对端上的源目录")
+        spec = _remote_spec_of(task, "dst")
+        steps = [
+            {"label": f"{peer.get('name')}:{rsrc} → 本机中转 {work}",
+             "kind": "sftp", "task": sftp_task(rsrc, str(work), "pull"), "peer": peer},
+            {"label": f"本机中转 → {spec}",
+             "kind": "cloud", "args": cloud_mod.build_transfer(str(work), spec, mode=mode,
+                                                               excludes=ex, bwlimit=bw)},
+        ]
+    else:
+        raise RuntimeError("这条组合不需要中转")
+    return steps, work
+
+
+def relay_cleanup(task_id, work, ok):
+    """跑完清中转：成功一律清；失败看设置，默认留着好排查、也好续传。"""
+    if not work:
+        return
+    if ok or not relay_keep_failed():
+        if shutil.rmtree(str(work), ignore_errors=True):
+            pass
+        log_line(task_id, f"中转文件已清掉：{work}")
+    else:
+        log_line(task_id, f"失败后中转文件先留着：{work}（设置里可以改成失败也清）")
 
 
 def build_cloud_cmds(task, direction):
@@ -2207,6 +2303,8 @@ def run_task(task_id, manual=False):
     seen_stats = {"n": 0}
     try:
         direction = task.get("direction", "push")
+        relay_work = None
+        relay = False
         if _dst_kind in ("cloud", "webdav") and _kind in ("local", "removable"):
             # 本机 / U 盘 → 网盘或 WebDAV
             cmds = build_local_remote_cmds(task, _dst_kind)
@@ -2214,11 +2312,15 @@ def run_task(task_id, manual=False):
             # 网盘 ↔ 网盘 / WebDAV：rclone 两头都在远端，直接对拷
             cmds = build_cloud_to_cloud_cmds(task, _dst_kind)
         elif _dst_kind == "peer" and _kind in ("cloud", "webdav"):
-            raise RuntimeError("网盘 / WebDAV → 对端 要先落到本机中转，这版还没做；"
-                               "现在可以拉回本机，再由本机推给对端")
+            # 网盘 / WebDAV → 对端：本机中转一手（alpha53）
+            relay_steps, relay_work = build_relay_steps(task, peer)
+            relay = True
+            log_line(task_id, "这一单要经本机中转：先从远端拉下来，再推到对端")
         elif _dst_kind in ("cloud", "webdav") and _kind == "ssh":
-            raise RuntimeError("对端 → 网盘 还差一个中转，这版先没做；"
-                               "现在可以把对端拉到本机再推上去，或者告诉我先做这一条")
+            # 对端 → 网盘 / WebDAV：同样本机中转一手（alpha53）
+            relay_steps, relay_work = build_relay_steps(task, peer)
+            relay = True
+            log_line(task_id, "这一单要经本机中转：先从对端拉下来，再传上远端")
         elif _kind == "webdav":
             cmds = build_dav_cmds(task, direction)
         elif is_cloud:
@@ -2273,18 +2375,30 @@ def run_task(task_id, manual=False):
                     except Exception as e:
                         log_line(task_id, f"目标机目录没建出来：{e}")
             cmds = build_commands(task, peer)
-        if not cmds:
-            raise RuntimeError(f"方向配置不合法：{direction}")
+        if relay:
+            steps = relay_steps
+        else:
+            if not cmds:
+                raise RuntimeError(f"方向配置不合法：{direction}")
+            steps = [{"label": l, "kind": ("cloud" if is_cloud else "cmd"), "args": a}
+                     for l, a in cmds]
 
         total_files, total_size, last_code, ok, err = 0, "0", 0, True, ""
         deleted_total = 0
         stats_seen = False
         hist_items = []
         hist_total = 0
-        for step_no, (label, args) in enumerate(cmds, 1):
+        for step_no, step in enumerate(steps, 1):
+            label = step["label"]
+            args = step.get("args")
+            step_kind = step["kind"]
+            if step_kind == "cloud":
+                # 每一步自己算自己那份统计，别把两段加在一起算成双倍
+                cloud_tally.update({"files": 0, "bytes": 0, "deletes": 0, "errors": 0})
+                seen_stats["n"] = 0
             log_line(task_id, f"开始：{label}")
             status.update({"state": "running", "step": label, "step_no": step_no,
-                           "step_total": len(cmds), "phase": "正在对比文件",
+                           "step_total": len(steps), "phase": "正在对比文件",
                            "pct": 0, "speed": "", "eta": "", "updated": time.time()})
 
             def on_progress(info, _sid=task_id):
@@ -2320,15 +2434,15 @@ def run_task(task_id, manual=False):
                 if info.get("pct", 0) >= 100:
                     cur["phase"] = "收尾中"
 
-            if args is None:
+            if step_kind == "sftp":
                 try:
                     import sftp_sync
                 except Exception as e:
                     raise RuntimeError(f"内置同步引擎加载失败：{e}")
-                task["_key_file"] = str(KEY_FILE)
-                task["_bw"] = cfg.get("bw_profile") or "1000m"
+                sub = step["task"]
+                sub_peer = step["peer"]
                 code, out = sftp_sync.run(
-                    task, peer, exclude_patterns(task),
+                    sub, sub_peer, exclude_patterns(sub),
                     log=lambda m: log_line(task_id, m),
                     on_progress=on_progress,
                     should_stop=lambda: not running.get(task_id))
@@ -2336,7 +2450,7 @@ def run_task(task_id, manual=False):
                     kind, hint = _classify_ssh_error(out)
                     raise RuntimeError(f"连不上对端：{hint}")
                 f1, s1 = parse_stats(out)
-            elif is_cloud:
+            elif step_kind == "cloud":
                 def on_cloud_line(line, _sid=task_id):
                     info = cloud_mod.parse_stats_line(line)
                     if not info:
@@ -2375,8 +2489,9 @@ def run_task(task_id, manual=False):
                     save_config()
                 status.update({"state": "cancelled", "finished": time.time(),
                                "pct": status.get("pct", 0), "phase": "", "speed": "", "eta": ""})
+                relay_cleanup(task_id, relay_work, False)
                 return {"ok": False, "cancelled": True}
-            if is_cloud:
+            if step_kind == "cloud":
                 # rclone 没有 rsync 那套统计行，用最后一条 stats 里的累计值
                 f1 = int(cloud_tally["files"] or 0)
                 s1 = fmt_bytes(cloud_tally["bytes"] or 0)
@@ -2408,12 +2523,16 @@ def run_task(task_id, manual=False):
                     if len(hist_items) < 800:
                         hist_items.append({"op": op, "path": name})
                     hist_total += 1
-            if is_cloud:
+            if step_kind == "cloud":
                 if seen_stats["n"]:
                     stats_seen = True
             elif re.search(r"Number of regular files transferred:", out):
                 stats_seen = True
-            total_files += f1
+            if relay:
+                # 两段搬的是同一批文件：取大的那份，别算成两倍
+                total_files = max(total_files, int(f1 or 0))
+            else:
+                total_files += f1
             try:
                 _m = re.search(r"Number of deleted files:\s*([\d,]+)", out)
                 deleted_total += int(_m.group(1).replace(",", "")) if _m else 0
@@ -2439,11 +2558,11 @@ def run_task(task_id, manual=False):
                     if not cfg.get("portable_mode"):
                         log_line(task_id, f"  诊断：{hint}")
                 else:
-                    engine = "rclone" if is_cloud else "rsync"
-                    if is_cloud and cloud_tally["errors"]:
+                    engine = "rclone" if step_kind == "cloud" else "rsync"
+                    if step_kind == "cloud" and cloud_tally["errors"]:
                         err = explain_code(0, "rclone", cloud_mod.friendly(tail) if tail else "",
                                            cloud_tally["errors"])
-                    elif is_cloud:
+                    elif step_kind == "cloud":
                         err = explain_code(code, "rclone", cloud_mod.friendly(tail) if tail else "")
                     else:
                         err = explain_code(code, "rsync", tail)
@@ -2451,7 +2570,8 @@ def run_task(task_id, manual=False):
                     log_line(task_id, f"  这一步失败：{err}")
                 break
             if f1:
-                total_size = s1 if total_size in ("0",) else total_size
+                if total_size in ("0",) or _size_bytes(s1) > _size_bytes(total_size):
+                    total_size = s1
 
         portable = bool(cfg.get("portable_mode"))
         if not ok and portable and last_code == 255:
@@ -2475,6 +2595,7 @@ def run_task(task_id, manual=False):
                        "pct": 100 if ok else status.get("pct", 0),
                        "phase": "" if ok else status.get("phase", ""),
                        "speed": "", "eta": ""})
+        relay_cleanup(task_id, relay_work, ok)
         _end_why = "" if ok or portable_wait else (f"（{err[:120]}）" if err else f"（rsync {last_code}）")
         log_line(task_id, f"结束：{'等对端上线' if portable_wait else ('成功' if ok else '失败')}，本次传输 {total_files} 个文件 / {total_size}{_end_why}")
 
@@ -3284,6 +3405,9 @@ def snapshot():
         "pair_rotate": bool(cfg.get("pair_rotate", True)),
         "max_parallel": max_parallel(),
         "bw_profile": cfg.get("bw_profile") or "1000m",
+        "relay": {"dir": str((cfg.get("relay") or {}).get("dir") or ""),
+                  "effective_dir": str(relay_root()),
+                  "keep_failed": relay_keep_failed()},
         "autostart": (plat.autostart_get()[1] if plat and hasattr(plat, "autostart_get") else False),
         "autostart_available": (plat.autostart_get()[0] if plat and hasattr(plat, "autostart_get") else False),
         "retry_enabled": bool(cfg.get("retry_enabled")),
@@ -4151,7 +4275,18 @@ class Handler(BaseHTTPRequestHandler):
                 if _dk == "webdav" and not dav_find((t.get("dst_dav_id") or "").strip()):
                     return self.send_json({"ok": False, "error": "目标 WebDAV 不在了，去设置里看一眼"})
                 if kind == "ssh":
-                    return self.send_json({"ok": False, "error": "对端 → 网盘/WebDAV 要先落到本机中转，这版还没做"})
+                    # alpha53：对端 → 网盘/WebDAV 走本机中转，不再拦着了
+                    if not t.get("peer_id"):
+                        return self.send_json({"ok": False, "error": "要先选一台对端设备"})
+                    if not (t.get("src") or "").strip():
+                        return self.send_json({"ok": False, "error": "要填对端上的源目录"})
+            if _dk == "peer" and kind in ("cloud", "webdav"):
+                # alpha53：网盘/WebDAV → 对端 走本机中转
+                if not t.get("peer_id"):
+                    return self.send_json({"ok": False, "error": "要先选一台对端设备"})
+                if not (t.get("dst") or "").strip():
+                    return self.send_json({"ok": False, "error": "要填对端上的目标目录"})
+                t["direction"] = "pull"
             if kind == "local" and _dk not in ("cloud", "webdav"):
                 if not (t.get("dst") or "").strip():
                     return self.send_json({"ok": False, "error": "本机内部同步要填目标目录"})
@@ -4178,13 +4313,13 @@ class Handler(BaseHTTPRequestHandler):
                     if kind == "cloud":
                         old["cloud_remote"] = (t.get("cloud_remote") or "").strip()
                         old["cloud_path"] = (t.get("cloud_path") or "").strip().strip("/")
-                        old["peer_id"] = ""
+                        old["peer_id"] = t.get("peer_id", "") if _dk == "peer" else ""
                         old["volume_key"] = ""
                         old["src_sub"] = ""
                     if kind == "webdav":
                         old["dav_id"] = (t.get("dav_id") or "").strip()
                         old["dav_path"] = (t.get("dav_path") or "").strip().strip("/")
-                        old["peer_id"] = ""
+                        old["peer_id"] = t.get("peer_id", "") if _dk == "peer" else ""
                         old["volume_key"] = ""
                         old["src_sub"] = ""
                         if old.get("direction") not in DIRECTIONS:
@@ -4211,7 +4346,8 @@ class Handler(BaseHTTPRequestHandler):
                     task = {
                         "id": new_id("t"), "name": t.get("name") or "未命名任务",
                         "src": _src, "dst": (t.get("dst") or ("" if kind in ("cloud", "webdav") else _src)),
-                        "peer_id": "" if kind in ("removable", "cloud", "webdav") else t.get("peer_id", ""),
+                        "peer_id": (t.get("peer_id", "") if (_dk == "peer" or kind not in
+                                                                   ("removable", "cloud", "webdav")) else ""),
                         "src_kind": kind, "trigger": trigger,
                         "volume_key": t.get("volume_key") if kind == "removable" else "",
                         "src_sub": (t.get("src_sub") or "").strip("/") if kind == "removable" else "",
@@ -4384,6 +4520,12 @@ class Handler(BaseHTTPRequestHandler):
                     cfg["ui_diag"] = bool(d["ui_diag"])
                 if "progress_enabled" in d:
                     cfg["progress_enabled"] = bool(d["progress_enabled"])
+                if isinstance(d.get("relay"), dict):
+                    r = cfg.setdefault("relay", {})
+                    if "dir" in d["relay"]:
+                        r["dir"] = str(d["relay"].get("dir") or "").strip()
+                    if "keep_failed" in d["relay"]:
+                        r["keep_failed"] = bool(d["relay"].get("keep_failed"))
                 if "console_local_only" in d:
                     cfg["console_local_only"] = bool(d["console_local_only"])
                 if "pair_rotate" in d:
