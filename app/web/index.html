@@ -689,6 +689,7 @@
       <div class="row" style="gap:8px"><input id="fSrc" placeholder="/data/photos" style="flex:1" oninput="updateTwinBtn()">
         <button class="btn browseBtn" onclick="openPicker('fSrc')" style="white-space:nowrap">浏览</button></div>
     </label>
+    <div class="hint" id="srcMountHint" style="margin:-6px 0 12px;display:none"></div>
     <label class="field"><span>同步方向</span>
       <select id="fDir" onchange="onDirChange()">
         <option value="push">推送：本机 → 对方（备份过去）</option>
@@ -3447,7 +3448,19 @@ function onDirChange(){
     del.parentElement.style.opacity = 1;
   }
 }
+function updateSrcMountHint(){
+  const el = $('srcMountHint');
+  if (!el) return;
+  const kind = ($('fSrcKind') || {}).value || 'local';
+  const show = !isWinHost() && kind === 'local' && !window.volMode && !window.cloudMode && !window.davMode;
+  el.style.display = show ? '' : 'none';
+  if (!show) return;
+  el.innerHTML = '同舟跑在容器里，本机能看到的只有<strong>挂载进容器的目录</strong>。NAS 上默认只挂了一个数据目录：群晖是 <code>/volume1/docker/syncark/data</code>、飞牛是 <code>/vol1/syncark/data</code>，容器里都叫 <code>/data</code>。'
+    + '想把 NAS 上其它共享文件夹也当源，启动容器时再加一个挂载，例如 <code>-v /volume1/photo:/photo</code>，然后这里写 <code>/photo/...</code>。';
+}
+
 function validateTask(){
+  updateSrcMountHint();
   const errs = [], bad = new Set();
   const name = $('fName').value.trim(), src = $('fSrc').value.trim(), dst = $('fDst').value.trim();
   const int = parseInt($('fInt').value || '0', 10);
