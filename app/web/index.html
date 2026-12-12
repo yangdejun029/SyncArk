@@ -2975,9 +2975,8 @@ function isLocalTarget(){
 function onPeerChange(){
   const loc = isLocalTarget();
   const dirField = $('fDir') ? $('fDir').closest('label') : null;
-  if (dirField) dirField.style.display = loc ? 'none' : '';
-  if ($('dirHint')) $('dirHint').style.display = loc ? 'none' : '';
-  if (loc) $('fDir').value = 'push';
+  if (dirField) dirField.style.display = '';
+  if ($('dirHint')) $('dirHint').style.display = '';
   onDirChange();
   if (loc){
     $('fSrcLabel').textContent = isWinHost() ? '源目录（本机路径，如 D:\\照片）' : '源目录（本机，容器内路径）';
@@ -2995,12 +2994,6 @@ function onPeerChange(){
     updatePeerDstHint();
   }
   updateTwinBtn();
-  if (loc && $('dirHint') && !window.volMode && !window.cloudMode && !window.davMode){
-    // 目标是本机自己的另一个目录时没有"方向"这回事，得说明白，别让人以为功能缺了
-    $('dirHint').style.display = '';
-    $('dirHint').textContent = '目标是本机自己的另一个目录：这种情况只有「从这里搬到那里」，没有推送／拉取之分。'
-      + '要同步到另一台设备，把上面的「目标设备」改成那台机器，方向选择就出来了。';
-  }
   validateTask();
 }
 
@@ -3073,13 +3066,19 @@ function isLocalPath(v){ return /^\//.test(v) || /^[A-Za-z]:[\\/]/.test(v) || /^
 function onDirChange(){
   const d = $('fDir').value;
   const del = $('fDel');
+  const locDir = isLocalTarget();
   const hints = {
     push: '本机是源。对方严格跟随本机，本机删了对方也删（只有勾了下面那项才会删）。',
     pull: '本机是目标，从对方把文件拉回来。适合「从 NAS 把东西取到另一台」。',
     both: '两边互相同步：只传更新的版本，绝不删除文件；被覆盖的旧版本自动留档到 .lan-sync-archive/<时间>，默认保留 7 天。'
   };
+  if (locDir){
+    hints.push = '本机内部搬：源目录 → 目标目录；勾了「严格镜像」时，源里删掉的文件目标里也删。';
+    hints.pull = '本机内部取回：目标目录 → 源目录，方向反过来，把目标里的东西搬回源。';
+    hints.both = '本机内部合并：两边只传更新的版本，从不删除；谁新用谁。';
+  }
   $('dirHint').textContent = hints[d] || '';
-  const srcIsPeer = (d === 'pull');
+  const srcIsPeer = (d === 'pull' && !locDir);
   $('fSrcLabel').textContent = srcIsPeer ? '源目录（对端机器上，「浏览」会连到对方）' : (isWinHost() ? '源目录（本机路径，如 D:\\照片）' : '源目录（本机，容器内路径）');
   $('fDstLabel').textContent = srcIsPeer ? (isWinHost() ? '目标目录（本机路径，如 D:\\备份）' : '目标目录（本机，容器内路径）') : '目标目录（对端机器上，「浏览」会连到对方）';
   $('dstHint').textContent = srcIsPeer

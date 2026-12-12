@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha20"
+APP_VERSION = "1.4.0-alpha21"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -1431,7 +1431,13 @@ def build_commands(task, peer):
         # 之前这里是反的（拿 dst 当对端源），和界面标签对不上，真机上拉取一直跑不通。
         o = _opts(task)
         if local:
-            return cmds          # 本机内部没有"拉取"这回事，方向由 push 覆盖
+            # 本机内部的"取回"：把目标目录的东西搬回源目录，等价于反向搬运
+            if task.get("delete"):
+                o.append("--delete")
+            if task.get("keep_versions"):
+                o += ["--backup", f"--backup-dir={rp(src)}/{ARCHIVE_NAME}/{stamp}"]
+            cmds.append((f"取回 {dst} → {src}", o + [f"{rp(dst)}/", f"{rp(src)}/"]))
+            return cmds
         if task.get("delete"):
             o.append("--delete")
         if task.get("keep_versions"):
@@ -1442,9 +1448,10 @@ def build_commands(task, peer):
     elif direction == "both":
         # 双向的第二趟：把对端 dst 上的改动并回本机 src
         o = _opts(task)
-        if local:
-            return cmds
         o += ["--update", "--backup", f"--backup-dir={rp(src)}/{ARCHIVE_NAME}/{stamp}"]
+        if local:
+            cmds.append((f"合并回来 {dst} → {src}", o + [f"{rp(dst)}/", f"{rp(src)}/"]))
+            return cmds
         cmds.append((f"回传 {peer['name']}:{dst} → {src}",
                      o + ["-e", ssh_cmd, f"{SYNC_USER}@{peer['host']}:{dst}/", f"{rp(src)}/"]))
 
@@ -2139,10 +2146,20 @@ def run_task(task_id, manual=False):
             else:
                 raise_skip = False
             if not raise_skip and not Path(task["src"]).is_dir():
-                raise RuntimeError(f"本机目录不存在：{task['src']}")
+                if peer is None and _dir == "pull":
+                    # 本机内"拉取"：src 是接收方，可以还不存在，建出来即可
+                    try:
+                        os.makedirs(task["src"], exist_ok=True)
+                        log_line(task_id, f"接收目录已建好：{task['src']}")
+                    except Exception as e:
+                        raise RuntimeError(f"接收目录建不出来：{task['src']}（{e}）")
+                else:
+                    raise RuntimeError(f"本机目录不存在：{task['src']}")
             # 本机搬运时目标目录顺手建出来：rsync 只会建最后一级，父目录没有就报 mkdir failed
             if peer is None:
                 _dst = (task.get("dst") or "").rstrip("/")
+                if _dir == "pull" and _dst and not Path(_dst).is_dir():
+                    raise RuntimeError(f"本机目录不存在：{_dst}（拉取时它是来源）")
                 if _dst and not Path(_dst).exists():
                     try:
                         os.makedirs(_dst, exist_ok=True)

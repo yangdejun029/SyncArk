@@ -694,31 +694,61 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
     return 0, "\n".join(out)
 
 def _run_local(task, pats, log, on_progress, should_stop=None):
-    """两端都在本机：不连 SSH，直接文件系统搬运。"""
+    """两端都在本机：不连 SSH，直接文件系统搬运。
+
+    同样认三个方向：
+    push —— src 是源，dst 是目标
+    pull —— dst 是源，src 是目标（"从目标目录取回源目录"）
+    both —— 两边合并，只传更新的版本，从不删除
+    """
     import shutil
     src, dst = task["src"].rstrip("/"), (task.get("dst") or task["src"]).rstrip("/")
     direction, delete = task.get("direction", "push"), bool(task.get("delete"))
     hist = bool(task.get("hist_files"))
     if src == dst:
         return 0, "Number of regular files transferred: 0"
+    if direction == "pull":
+        a_dir, b_dir = dst, src       # 反向：目标目录的东西回源目录
+    else:
+        a_dir, b_dir = src, dst
     a, b = {}, {}
-    _walk_local(src, pats, a)
-    _ensure_local_dir(dst)
-    _walk_local(dst, pats, b)
-    for d in _dirs_local(src, pats):
-        _ensure_local_dir(os.path.join(dst, d))
+    _walk_local(a_dir, pats, a)
+    _ensure_local_dir(b_dir)
+    _walk_local(b_dir, pats, b)
+    for d in _dirs_local(a_dir, pats):
+        _ensure_local_dir(os.path.join(b_dir, d))
+
     jobs, items, n, size_n, del_n = [], [], 0, 0, 0
-    for rel, (sz, mt) in a.items():
-        if rel not in b or b[rel][0] != sz or abs(b[rel][1] - mt) > 2:
-            jobs.append((rel, sz))
+    if direction == "both":
+        # 合并：谁新用谁，两个方向都可能发生
+        for rel in sorted(set(a) | set(b)):
+            sa, sb = a.get(rel), b.get(rel)
+            if sa and not sb:
+                jobs.append((rel, sa[0], a_dir, b_dir))
+            elif sb and not sa:
+                jobs.append((rel, sb[0], b_dir, a_dir))
+            elif sa[0] != sb[0] or abs(sa[1] - sb[1]) > 2:
+                if sa[1] >= sb[1]:
+                    jobs.append((rel, sa[0], a_dir, b_dir))
+                else:
+                    jobs.append((rel, sb[0], b_dir, a_dir))
+    else:
+        for rel, (sz, mt) in a.items():
+            if rel not in b or b[rel][0] != sz or abs(b[rel][1] - mt) > 2:
+                jobs.append((rel, sz, a_dir, b_dir))
+
     total = sum(j[1] for j in jobs) or 1
     done = 0
-    for rel, sz in jobs:
+    for rel, sz, from_dir, to_dir in jobs:
         if should_stop and should_stop():
             break
-        target = os.path.join(dst, rel)
+        target = os.path.join(to_dir, rel)
         _ensure_local_dir(os.path.dirname(target) or ".")
-        shutil.copy2(os.path.join(src, rel), target)
+        try:
+            shutil.copy2(os.path.join(from_dir, rel), target)
+        except OSError as e:
+            log(f"  失败：{rel}（{e}）")
+            continue
         n += 1
         size_n += sz
         done += sz
@@ -726,10 +756,12 @@ def _run_local(task, pats, log, on_progress, should_stop=None):
             items.append(f">f+++++++++|{rel}")
         if on_progress:
             on_progress({"bytes": done, "pct": min(100, int(done * 100 / total))})
-    if delete and direction == "push":
+
+    if delete and direction in ("push", "pull"):
+        # 严格镜像：把目标端多出来的删掉（拉取时"目标端"是 src）
         for rel in set(b) - set(a):
             try:
-                os.remove(os.path.join(dst, rel))
+                os.remove(os.path.join(b_dir, rel))
                 del_n += 1
                 if hist:
                     items.append(f"*deleting |{rel}")
