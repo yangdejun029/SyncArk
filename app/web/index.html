@@ -2349,6 +2349,7 @@ function openTask(id, fromVolume){
   }
   if (t) $('fPeer').value = (t.src_kind === 'local' || !t.peer_id) ? LOCAL_PEER : t.peer_id;
   else if (!peers.length) $('fPeer').value = LOCAL_PEER;   // 还没配设备时，默认从本机内部试起
+  else $('fPeer').value = peers[0].id;   // 有设备就默认选它，否则"方向"会被本机搬运的表单藏起来
   onDirChange();
   onPeerChange(true);
   onTriggerChange();
@@ -2994,6 +2995,12 @@ function onPeerChange(){
     updatePeerDstHint();
   }
   updateTwinBtn();
+  if (loc && $('dirHint') && !window.volMode && !window.cloudMode && !window.davMode){
+    // 目标是本机自己的另一个目录时没有"方向"这回事，得说明白，别让人以为功能缺了
+    $('dirHint').style.display = '';
+    $('dirHint').textContent = '目标是本机自己的另一个目录：这种情况只有「从这里搬到那里」，没有推送／拉取之分。'
+      + '要同步到另一台设备，把上面的「目标设备」改成那台机器，方向选择就出来了。';
+  }
   validateTask();
 }
 
