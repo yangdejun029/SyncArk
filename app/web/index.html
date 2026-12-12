@@ -853,7 +853,8 @@
 </div>
 <div class="mask" id="picker">
   <div class="modal">
-    <h3 id="pkTitle" style="margin-bottom:10px">选择目录</h3>
+    <h3 id="pkTitle" style="margin-bottom:8px">选择目录</h3>
+    <div class="row" id="pkSides" style="margin-bottom:8px;gap:6px;flex-wrap:wrap"></div>
     <div class="crumb" id="pkCrumb"></div>
     <div class="row" style="margin-bottom:8px;gap:8px">
       <button class="btn" onclick="pkUp()" id="pkUpBtn">↑ 上一级</button>
@@ -2578,6 +2579,7 @@ function openPicker(field){
   pkVolBase = '';
   pkPeer = fieldPeer(field);
   $('pkTitle').textContent = pkPeer ? ('选择目录 · 对端 ' + peerName(pkPeer)) : '选择目录 · 本机';
+  pkTabs();
   $('picker').classList.add('on');
   const remembered = localStorage.getItem('ls-pk-' + field + '-' + (pkPeer || 'local'));
   loadBrowse(($(field).value.trim() || remembered || ''));
@@ -2610,10 +2612,31 @@ function pkJump(e){
 function pkToggleHidden(){ loadBrowse(pkCurrent); }
 function pkCopy(){ copyText(pkCurrent); }
 function pkEnter(p){ loadBrowse(p); }
-function pkUseLocal(){
-  pkPeer = '';
-  $('pkTitle').textContent = '选择目录 · 本机';
-  loadBrowse('');
+function pkUseLocal(){ pkSetSide(''); }
+
+/* 弹窗顶部的手 / 对端 切换：本机、已配对的每台都能点 */
+function pkTabs(){
+  const box = $('pkSides');
+  if (!box) return;
+  const peers = S.peers || [];
+  const want = (pkField === 'fSrc' || pkField === 'fDst') ? fieldPeer(pkField) : pkPeer;
+  let html = `<button class="btn${pkPeer ? '' : ' primary'}" style="padding:4px 10px;font-size:12px"
+      onclick="pkSetSide('')">本机</button>`;
+  peers.forEach(p => {
+    html += `<button class="btn${pkPeer === p.id ? ' primary' : ''}" style="padding:4px 10px;font-size:12px"
+      data-pid="${esc(p.id)}" onclick="pkSetSide(this.dataset.pid)">对端 · ${esc(p.name || p.id)}</button>`;
+  });
+  const tip = want
+    ? `<span style="font-size:12px;color:var(--amber);align-self:center">← 这一格要填「${esc(peerName(want))}」上的路径</span>`
+    : `<span style="font-size:12px;color:var(--muted);align-self:center">这一格要填本机路径</span>`;
+  box.innerHTML = (peers.length ? html + tip : '');
+}
+function pkSetSide(pid){
+  pkPeer = pid || '';
+  $('pkTitle').textContent = pkPeer ? ('选择目录 · 对端 ' + peerName(pkPeer)) : '选择目录 · 本机';
+  pkTabs();
+  const remembered = localStorage.getItem('ls-pk-' + pkField + '-' + (pkPeer || 'local')) || '';
+  loadBrowse(remembered);
 }
 function pkPick(){
   if (pkVolBase){
@@ -2622,6 +2645,12 @@ function pkPick(){
     pkClose();
     validateTask();
     toast(rel ? ('已选：盘里 ' + rel) : '已选：整块盘');
+    return;
+  }
+  const want = (pkField === 'fSrc' || pkField === 'fDst') ? fieldPeer(pkField) : pkPeer;
+  if ((pkField === 'fSrc' || pkField === 'fDst') && pkPeer !== want){
+    toast(want ? ('这一格要的是「' + peerName(want) + '」上的路径，先点上面的「对端」再看目录')
+               : '这一格要的是本机路径，先点上面的「本机」再看目录', 'err');
     return;
   }
   if (pkField) $(pkField).value = pkCurrent;
