@@ -3,7 +3,7 @@
 import sys
 from PyInstaller.utils.hooks import collect_submodules
 
-hidden = ["plat", "sftp_sync", "cloud"] + collect_submodules("paramiko") + collect_submodules("cryptography")
+hidden = ["plat", "sftp_sync", "cloud", "tray", "pystray", "PIL"] + collect_submodules("paramiko") + collect_submodules("cryptography")
 
 a = Analysis(
     ["app/run_win.py"],
@@ -13,7 +13,7 @@ a = Analysis(
     hiddenimports=hidden,
     hookspath=[],
     runtime_hooks=[],
-    excludes=["tkinter", "matplotlib", "numpy", "pandas", "PIL"],
+    excludes=["tkinter", "matplotlib", "numpy", "pandas"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
@@ -27,7 +27,7 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    console=True,
-    icon=None,
+    console=False,
+    icon="installer/syncark.ico",
 )
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="SyncArk")

@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha10"
+APP_VERSION = "1.4.0-alpha11"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -3004,6 +3004,8 @@ def snapshot():
         "pair_rotate": bool(cfg.get("pair_rotate", True)),
         "max_parallel": max_parallel(),
         "bw_profile": cfg.get("bw_profile") or "1000m",
+        "autostart": (plat.autostart_get()[1] if plat and hasattr(plat, "autostart_get") else False),
+        "autostart_available": (plat.autostart_get()[0] if plat and hasattr(plat, "autostart_get") else False),
         "retry_enabled": bool(cfg.get("retry_enabled")),
         "retry_times": retry_cfg()[0],
         "retry_delay": retry_cfg()[1],
@@ -4017,6 +4019,11 @@ class Handler(BaseHTTPRequestHandler):
             with cfg_lock:
                 if d.get("bw_profile") in ("100m", "1000m", "10g"):
                     cfg["bw_profile"] = d["bw_profile"]
+                if "autostart" in d:
+                    want_auto = bool(d["autostart"])
+                    ok_auto = plat.autostart_set(want_auto) if (plat and hasattr(plat, "autostart_set")) else False
+                    if not ok_auto:
+                        log_line("system", "开机自启只在 Windows 安装版里可用（源码运行时跳过）")
                 if d.get("node_name"):
                     cfg["node_name"] = str(d["node_name"])[:40]
                 if "allow_receive" in d:

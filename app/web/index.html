@@ -546,6 +546,10 @@
       <div class="hint" style="margin:-6px 0 0">按两端之间实际能跑的速度选。同步时单文件切几段、同时传几个文件、多大的文件才值得切，都由这个档位自动决定，不用再手填参数。选大了只是多开几条连接，不会更慢；选小了同步一个大文件会吃亏。</div>
       <label class="field" style="margin-top:16px"><span>同时最多跑几个任务</span><input id="setParallel" type="number" min="1" max="10" onchange="saveSec()"></label>
       <div class="hint" style="margin:-6px 0 0">默认 1，也就是任务排队跑。公网上行就那么点，三个任务一起跑只会互相拖慢、把每个都拖到超时。</div>
+      <div class="switch" style="margin:16px 0 6px" id="wrapAutostart">
+        <input type="checkbox" id="setAutostart" onchange="saveSec()"><label for="setAutostart">开机自动启动（登录后直接进托盘，不弹浏览器）</label>
+      </div>
+      <div class="hint" id="autostartHint" style="margin:-4px 0 0">只在 Windows 安装版里生效。启动后程序安静待在托盘，右键图标可以打开控制台、立即同步全部任务或退出。</div>
       <div class="switch" style="margin:16px 0 6px">
         <input type="checkbox" id="setRetry" onchange="saveSec()"><label for="setRetry">失败后自动重试（不用干等下一个间隔）</label>
       </div>
@@ -1904,6 +1908,13 @@ async function refresh(){
   if (document.activeElement !== $('setRetryTimes')) $('setRetryTimes').value = S.retry_times ?? 3;
   if (document.activeElement !== $('setRetryDelay')) $('setRetryDelay').value = S.retry_delay ?? 60;
   if (document.activeElement !== $('setBw')) $('setBw').value = S.bw_profile || '1000m';
+  if ($('wrapAutostart')) {
+    const av = !!S.autostart_available;
+    $('wrapAutostart').style.display = av ? '' : 'none';
+    const hintA = $('autostartHint');
+    if (hintA) hintA.style.display = av ? '' : 'none';
+    if (document.activeElement !== $('setAutostart')) $('setAutostart').checked = !!S.autostart;
+  }
   if (document.activeElement !== $('setParallel')) $('setParallel').value = S.max_parallel ?? 1;
   if (S.public_console_allowed) {
     $('setLocalOnly').checked = false;
@@ -2849,6 +2860,7 @@ async function saveSec(){
     retry_delay: parseInt($('setRetryDelay').value || '60', 10),
     max_parallel: parseInt($('setParallel').value || '1', 10),
     bw_profile: $('setBw').value
+    ,autostart: !!($('setAutostart') && $('setAutostart').checked)
   });
   toast(r.ok ? '已保存' : (r.error || '保存失败'));
   refresh();

@@ -1,9 +1,13 @@
-"""Windows 桌面版入口：双击启动 → 起服务 → 自动打开浏览器。
+"""Windows 桌面版入口：双击启动 → 起服务 → 托盘常驻 → 自动打开浏览器。
 
 和 NAS 版是同一份 app.py，差别只在：配置放 %APPDATA%\\SyncArk、
 数据默认 用户目录\\SyncArkData、同步走内置 SFTP 引擎（不需要 rsync.exe）。
+
+命令行参数：
+  --silent   静默启动（开机自启用）：不开浏览器，只进托盘
 """
 import os
+import socket
 import sys
 import threading
 import time
@@ -11,6 +15,9 @@ import webbrowser
 from pathlib import Path
 
 FROZEN = bool(getattr(sys, "frozen", False))
+ARGS = set(a.lower() for a in sys.argv[1:])
+SILENT = "--silent" in ARGS
+
 HERE = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -25,16 +32,62 @@ os.environ.setdefault("WEB_ROOT", str(BASE / "web"))
 import app  # noqa: E402
 
 
-def _open_ui():
-    time.sleep(2)
+def open_ui():
     try:
         webbrowser.open(f"http://127.0.0.1:{app.WEB_PORT}/")
     except Exception:
         pass
 
 
+def already_running(port) -> bool:
+    """端口被占说明上一份还在跑：不再起第二个服务，直接把浏览器唤出来。"""
+    s = socket.socket()
+    s.settimeout(0.6)
+    try:
+        s.connect(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
 if __name__ == "__main__":
     for d in (os.environ["CONFIG_DIR"], os.environ["SSH_DIR"], os.environ["DATA_DIR"]):
         Path(d).mkdir(parents=True, exist_ok=True)
-    threading.Thread(target=_open_ui, daemon=True).start()
-    app.main()
+
+    if already_running(app.WEB_PORT):
+        if not SILENT:
+            open_ui()
+        sys.exit(0)
+
+    if not SILENT:
+        threading.Thread(target=lambda: (time.sleep(2), open_ui()), daemon=True).start()
+
+    try:
+        import tray
+        tray.start(app.WEB_PORT, open_ui)
+    except Exception as e:      # 托盘只是体验加成，起不来不能拦着同步
+        print(f"[tray] 跳过：{e}")
+
+    try:
+        app.main()
+    except Exception:
+        # 无控制台版：崩了要让人看得见，写日志 + 弹窗，别静悄悄退出
+        import traceback
+        tb = traceback.format_exc()
+        try:
+            err = plat.app_home() / "last_error.log"
+            err.parent.mkdir(parents=True, exist_ok=True)
+            err.write_text(tb, encoding="utf-8")
+        except Exception:
+            err = None
+        if plat.IS_WIN:
+            try:
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(
+                    0, f"同舟启动失败：\n\n{tb[-800:]}\n\n日志：{err}",
+                    "同舟 SyncArk", 0x10)
+            except Exception:
+                pass
+        raise

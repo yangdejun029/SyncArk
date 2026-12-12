@@ -73,3 +73,40 @@ def default_data_dir() -> Path:
 
 def hidden_startup_note() -> str:
     return "Windows 版由托盘程序负责开机自启（登录时启动），不需要另装服务。"
+
+# ---------------------------------------------------------------- 开机自启（Windows）
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_NAME = "SyncArk"
+
+
+def autostart_get():
+    """能不能自启、现在开没开。非 Windows 或源码运行都返回 (False, False)。"""
+    if not IS_WIN or not FROZEN:
+        return False, False
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            winreg.QueryValueEx(k, RUN_NAME)
+        return True, True
+    except OSError:
+        return True, False
+
+
+def autostart_set(on):
+    """写 HKCU 的 Run 项。开机启动带 --silent，只进托盘、不弹浏览器。"""
+    if not IS_WIN or not FROZEN:
+        return False
+    import winreg
+    exe = str(Path(sys.executable).resolve())
+    try:
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            if on:
+                winreg.SetValueEx(k, RUN_NAME, 0, winreg.REG_SZ, f'"{exe}" --silent')
+            else:
+                try:
+                    winreg.DeleteValue(k, RUN_NAME)
+                except OSError:
+                    pass
+        return True
+    except OSError:
+        return False
