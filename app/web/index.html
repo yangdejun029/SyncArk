@@ -2975,6 +2975,7 @@ function isLocalTarget(){
 function onPeerChange(){
   const loc = isLocalTarget();
   const dirField = $('fDir') ? $('fDir').closest('label') : null;
+  setDirOptionLabels(isLocalTarget());
   if (dirField) dirField.style.display = '';
   if ($('dirHint')) $('dirHint').style.display = '';
   onDirChange();
@@ -3062,6 +3063,20 @@ function onTriggerChange(){
 function isWinHost(){ return !!(typeof S !== 'undefined' && S && S.is_win); }
 function localExample(){ return isWinHost() ? 'D:\\照片' : '/data/photos'; }
 function isLocalPath(v){ return /^\//.test(v) || /^[A-Za-z]:[\\/]/.test(v) || /^\\\\/.test(v); }
+
+/* 方向选项的文字要跟着"目标是谁"变：本机内部不该出现"对方"两个字 */
+function setDirOptionLabels(loc){
+  const sel = $('fDir');
+  if (!sel) return;
+  const texts = loc
+    ? { push: '推送：源目录 → 目标目录（搬过去）',
+        pull: '取回：目标目录 → 源目录（搬回来）',
+        both: '合并：两边互相同步（不删除）' }
+    : { push: '推送：本机 → 对方（备份过去）',
+        pull: '拉取：对方 → 本机（取回到本地）',
+        both: '双向：两边互相合并（不删除文件）' };
+  [...sel.options].forEach(o => { if (texts[o.value]) o.textContent = texts[o.value]; });
+}
 
 function onDirChange(){
   const d = $('fDir').value;

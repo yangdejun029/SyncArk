@@ -148,3 +148,4 @@ Windows 上跑 Docker Desktop 是反着的：要开 Hyper-V / WSL2、要 `--netw
 | 1.4.0-alpha20 | 对端目标目录示例改回 /data/photos（Windows 盘符示例只在本机目标时出现） | 已发 |
 | 1.4.0-alpha21 | 本机目录也能选推送/取回/合并三个方向（以前只有单向搬运） | 已发 |
 | 1.4.0-alpha23 | 修本机「取回/合并」在 Windows 上误走 rsync 命令（找不到 rsync，报 WinError 2） | 已发 |
+| 1.4.0-alpha24 | 本机目标时方向选项文案改成"源目录→目标目录"（不再出现"对方"） | 已发 |
