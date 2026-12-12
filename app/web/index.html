@@ -2332,7 +2332,7 @@ function openTask(id, fromVolume){
     onDavDirChange();
   }
   $('fVolWrap').style.display = volMode ? '' : 'none';
-  $('fPeerWrap').style.display = (volMode || davMode) ? 'none' : '';
+  $('fPeerWrap').style.display = davMode ? 'none' : '';
   if (volMode){
     const vols = (S.volumes || S.agent_volumes || []);
     const cur = t ? t.volume_key : '';
@@ -2346,13 +2346,14 @@ function openTask(id, fromVolume){
     $('fDir').closest('label').style.display = 'none';
     $('fSrcLabel').textContent = '源：见上方「哪块盘」';
     $('fSrc').closest('label').style.display = 'none';
-    $('fDstLabel').textContent = isWinHost() ? '搬到本机哪个目录（如 D:\\照片）' : '搬到本机哪个目录（容器内路径）';
+    $('fDstLabel').textContent = '搬到哪个目录';
     $('fDst').value = t ? t.dst : localExample();
     if ($('dstHint')){ $('dstHint').style.display=''; $('dstHint').textContent = '这块盘插到本机后自动搬到这个目录；目标目录不存在会先建好。'; }
   } else {
     $('fSrc').closest('label').style.display = '';
   }
   if (t) $('fPeer').value = (t.src_kind === 'local' || !t.peer_id) ? LOCAL_PEER : t.peer_id;
+  if (volMode && !t) $('fPeer').value = LOCAL_PEER;   // 盘搬到自己电脑是最常见用法
   else if (!peers.length) $('fPeer').value = LOCAL_PEER;   // 还没配设备时，默认从本机内部试起
   else $('fPeer').value = peers[0].id;   // 有设备就默认选它，否则"方向"会被本机搬运的表单藏起来
   onDirChange();
@@ -2564,8 +2565,10 @@ let pkVolBase = '';
 const LOCAL_PEER = '__local__';   // 目标设备下拉里"本机"那一项的取值
 
 function fieldPeer(field){
-  const dir = $('fDir').value, raw = $('fPeer').value || '';
+  const raw = $('fPeer').value || '';
   const pid = (raw === LOCAL_PEER) ? '' : raw;
+  if (window.volMode) return (field === 'fDst') ? pid : '';   // 可移动介质：目标看「搬到哪台」
+  const dir = $('fDir').value;
   const onPeer = (field === 'fSrc' && dir === 'pull') || (field === 'fDst' && dir !== 'pull');
   return onPeer ? pid : '';
 }
@@ -3033,9 +3036,20 @@ function onPeerChange(){
   const loc = isLocalTarget();
   const dirField = $('fDir') ? $('fDir').closest('label') : null;
   setDirOptionLabels(isLocalTarget());
-  if (dirField) dirField.style.display = '';
-  if ($('dirHint')) $('dirHint').style.display = '';
+  if (dirField) dirField.style.display = window.volMode ? 'none' : '';   // 盘只有"搬出去"一个方向
+  if ($('dirHint')) $('dirHint').style.display = window.volMode ? 'none' : '';
   onDirChange();
+  if (window.volMode){
+    const pname = loc ? '本机' : peerName($('fPeer').value);
+    $('fDstLabel').textContent = '搬到「' + pname + '」的哪个目录';
+    $('fDst').placeholder = loc
+      ? (isWinHost() ? 'D:\\备份\\照片' : '/data/backup/photos')
+      : '/vol1/backup/usb';
+    if ($('dstHint')) $('dstHint').textContent = loc
+      ? '这块盘插到本机后自动搬到这个本机目录；目标目录不存在会先建好。'
+      : '这块盘插到本机后自动传到「' + pname + '」上这个目录（走 SSH）。对方没这个目录会先建。';
+    return;
+  }
   if (loc){
     $('fSrcLabel').textContent = isWinHost() ? '源目录（本机路径，如 D:\\照片）' : '源目录（本机，容器内路径）';
     $('fDstLabel').textContent = isWinHost() ? '目标目录（本机路径，如 D:\\备份）' : '目标目录（本机，容器内路径）';
@@ -3255,7 +3269,9 @@ async function saveTask(){
               ? ($('fDavServer').value + ($('fDavPath').value.trim().replace(/^\/+/,'') || ''))
               : $('fSrc').value.trim())),
     dst: $('fDst').value.trim(),
-    peer_id: (volMode || cloudMode || davMode || isLocalTarget()) ? '' : $('fPeer').value,
+    peer_id: (cloudMode || davMode) ? ''
+             : (volMode ? ($('fPeer').value === LOCAL_PEER ? '' : $('fPeer').value)
+                        : (isLocalTarget() ? '' : $('fPeer').value)),
     src_kind: davMode ? 'webdav' : (cloudMode ? 'cloud' : (volMode ? 'removable' : (isLocalTarget() ? 'local' : 'ssh'))),
     trigger: $('fTrigger').value,
     direction: davMode ? $('fDavDir').value : (cloudMode ? $('fCloudDir').value : $('fDir').value),
