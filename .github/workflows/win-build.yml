@@ -23,8 +23,21 @@ jobs:
           python -m pip install --upgrade pip
           pip install pyinstaller -r requirements-win.txt
 
+      - name: 取 rclone（Windows 端走网盘 / WebDAV 要用）
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://downloads.rclone.org/rclone-current-windows-amd64.zip" -OutFile rclone.zip
+          Expand-Archive rclone.zip -DestinationPath rclone-tmp -Force
+          $exe = Get-ChildItem rclone-tmp -Recurse -Filter rclone.exe | Select-Object -First 1
+          New-Item -ItemType Directory -Force app\rclone | Out-Null
+          Copy-Item $exe.FullName app\rclone\rclone.exe
+
       - name: 打包
         run: pyinstaller --noconfirm syncark-win.spec
+
+      - name: 把 rclone 放进程序目录
+        shell: pwsh
+        run: Copy-Item app\rclone\rclone.exe dist\SyncArk\rclone.exe
 
       - name: 压缩（免安装版）
         run: Compress-Archive -Path dist/SyncArk/* -DestinationPath SyncArk-win-x64.zip

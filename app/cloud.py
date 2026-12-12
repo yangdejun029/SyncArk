@@ -34,6 +34,9 @@ CANDIDATES = [
     "/usr/local/bin/rclone",
     "/usr/bin/rclone",
     os.path.join(APP_DIR, "rclone"),
+    os.path.join(APP_DIR, "rclone.exe"),
+    os.path.join(os.path.dirname(sys.executable), "rclone.exe"),   # Windows 免安装版：exe 就放在主程序旁边
+    os.path.join(os.path.dirname(sys.executable), "rclone"),
 ]
 
 
@@ -48,7 +51,14 @@ def bin_path():
 
 
 def config_path():
-    return os.environ.get("RCLONE_CONFIG") or "/config/rclone/rclone.conf"
+    """rclone.conf 在哪儿。Windows 桌面版没有 /config，放到配置目录下，和 config.json 做邻居。"""
+    env = os.environ.get("RCLONE_CONFIG")
+    if env:
+        return env
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "SyncArk", "rclone", "rclone.conf")
+    return "/config/rclone/rclone.conf"
 
 
 # 探测用的快速失败参数：连不上就别让人干等，八秒连不上就算连不上

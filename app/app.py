@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha39"
+APP_VERSION = "1.4.0-alpha40"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -288,6 +288,72 @@ def _cloud_remotes():
     st = _cloud_status()
     claimed = {e.get("remote") for e in dav_entries()}
     return len([r for r in (st.get("remotes") or []) if r not in claimed])
+
+
+def _remote_spec_of(task, which):
+    """取任务里某一端（src/dst）的远端说明：网盘用 cloud_remote:path，WebDAV 用 dav_<id>:path。"""
+    if which == "dst":
+        kind = (task.get("dst_kind") or "").strip()
+        if kind == "webdav":
+            ent = dav_find(task.get("dst_dav_id"))
+            if not ent:
+                raise RuntimeError("目标 WebDAV 已经不在列表里了，重新选一台")
+            return cloud_mod.join_remote((ent.get("remote") or "") + ":", (task.get("dst_dav_path") or "").lstrip("/"))
+        remote = (task.get("dst_cloud_remote") or "").strip()
+        if not remote:
+            raise RuntimeError("这个任务还没选目标网盘")
+        return cloud_mod.join_remote(remote, (task.get("dst_cloud_path") or "").lstrip("/"))
+    kind = (task.get("src_kind") or "").strip()
+    if kind == "webdav":
+        ent = dav_find(task.get("dav_id"))
+        if not ent:
+            raise RuntimeError("这台 WebDAV 已经不在列表里了，重新选一台")
+        return cloud_mod.join_remote((ent.get("remote") or "") + ":", (task.get("dav_path") or "").lstrip("/"))
+    remote = (task.get("cloud_remote") or "").strip()
+    if not remote:
+        raise RuntimeError("这个任务还没选网盘（远端）")
+    return cloud_mod.join_remote(remote, (task.get("cloud_path") or "").lstrip("/"))
+
+
+def build_cloud_to_cloud_cmds(task, dst_kind):
+    """网盘 / WebDAV → 网盘 / WebDAV：两头都在 rclone 手里，直接对拷，不落到本机。"""
+    if cloud_mod is None:
+        raise RuntimeError("这个镜像里没有网盘模块")
+    if not cloud_mod.bin_path():
+        raise RuntimeError("容器里没装 rclone，网盘同步用不了")
+    src_spec = _remote_spec_of(task, "src")
+    dst_spec = _remote_spec_of(task, "dst")
+    excludes = [x for x in str(task.get("excludes") or "").split() if x]
+    if task.get("skip_sysjunk", DEFAULT_SKIP_SYSJUNK):
+        excludes += SYSJUNK_PATTERNS
+    if task.get("skip_temp", DEFAULT_SKIP_TEMP):
+        excludes += TEMP_PATTERNS
+    mode = "sync" if task.get("delete") else "copy"
+    args = cloud_mod.build_transfer(src_spec, dst_spec, mode=mode,
+                                    excludes=excludes, bwlimit=_bw_value(task.get("bwlimit")))
+    return [(f"{src_spec} → {dst_spec}", args)]
+
+
+def build_local_remote_cmds(task, dst_kind):
+    """本机目录（含 U 盘这类可移动介质）→ 网盘 / WebDAV。
+
+    1.4.0-alpha40：目标不再只有"本机"和"对端"，同一份源也能直接丢到网盘或 WebDAV。
+    做法是把目标那边的 remote/path 摊到 cloud_* 字段上，复用 rclone 那条现成的路。
+    """
+    fake = dict(task)
+    if dst_kind == "webdav":
+        ent = dav_find(task.get("dst_dav_id"))
+        if not ent:
+            raise RuntimeError("目标 WebDAV 已经不在列表里了，重新选一台")
+        fake["cloud_remote"] = (ent.get("remote") or "") + ":"
+        fake["cloud_path"] = task.get("dst_dav_path") or ""
+    else:
+        fake["cloud_remote"] = (task.get("dst_cloud_remote") or "").strip()
+        fake["cloud_path"] = (task.get("dst_cloud_path") or "").strip()
+        if not fake["cloud_remote"]:
+            raise RuntimeError("这个任务还没选目标网盘")
+    fake["src_kind"] = "cloud"          # 借 push 分支：本机 → 远端
+    return build_cloud_cmds(fake, "push")
 
 
 def build_cloud_cmds(task, direction):
@@ -2134,12 +2200,26 @@ def run_task(task_id, manual=False):
     if not _use_progress:
         notify_start()
     _kind = task.get("src_kind") or "local"
-    is_cloud = _kind in ("cloud", "webdav")     # 两者都走 rclone，进度与统计共用
+    _dst_kind = (task.get("dst_kind") or "").strip()
+    # 远端当目标时也走 rclone：进度和统计跟网盘任务一个样
+    is_cloud = _kind in ("cloud", "webdav") or _dst_kind in ("cloud", "webdav")
     cloud_tally = {"files": 0, "bytes": 0, "deletes": 0, "errors": 0}
     seen_stats = {"n": 0}
     try:
         direction = task.get("direction", "push")
-        if _kind == "webdav":
+        if _dst_kind in ("cloud", "webdav") and _kind in ("local", "removable"):
+            # 本机 / U 盘 → 网盘或 WebDAV
+            cmds = build_local_remote_cmds(task, _dst_kind)
+        elif _dst_kind in ("cloud", "webdav") and _kind in ("cloud", "webdav"):
+            # 网盘 ↔ 网盘 / WebDAV：rclone 两头都在远端，直接对拷
+            cmds = build_cloud_to_cloud_cmds(task, _dst_kind)
+        elif _dst_kind == "peer" and _kind in ("cloud", "webdav"):
+            raise RuntimeError("网盘 / WebDAV → 对端 要先落到本机中转，这版还没做；"
+                               "现在可以拉回本机，再由本机推给对端")
+        elif _dst_kind in ("cloud", "webdav") and _kind == "ssh":
+            raise RuntimeError("对端 → 网盘 还差一个中转，这版先没做；"
+                               "现在可以把对端拉到本机再推上去，或者告诉我先做这一条")
+        elif _kind == "webdav":
             cmds = build_dav_cmds(task, direction)
         elif is_cloud:
             cmds = build_cloud_cmds(task, direction)

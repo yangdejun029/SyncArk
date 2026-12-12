@@ -728,6 +728,16 @@
         <button class="btn" id="mkTwinBtn" onclick="mkTwinDir()" style="white-space:nowrap;display:none">在这边建同名目录</button></div>
       <div class="hint" style="margin-top:6px" id="dstHint">「浏览」会连到对端那台机器上列目录，选的是对方的路径。</div>
     </label>
+    <div id="fDstRemoteWrap" style="display:none">
+      <label class="field"><span>搬到哪个远端</span>
+        <select id="fDstRemote" onchange="onDstRemote()"></select></label>
+      <label class="field"><span>那边的目录（留空=根目录）</span>
+        <div class="row" style="gap:8px">
+          <input id="fDstRemotePath" placeholder="例如 backup/usb" style="flex:1" oninput="validateTask()">
+          <button class="btn browseBtn" onclick="openDstRemotePicker()" style="white-space:nowrap">浏览</button>
+        </div></label>
+      <div class="hint" id="dstRemoteHint" style="margin:-6px 0 12px"></div>
+    </div>
     <label class="field"><span>触发方式</span>
       <select id="fTrigger" onchange="onTriggerChange()">
         <option value="interval">按间隔自动同步</option>
@@ -1608,10 +1618,12 @@ async function rcSave(){
 }
 
 let cldState = {remote:'', path:'', kind:'cloud'};
+let cldTarget = '';   // '' = 选来源（写 fCloudPath/fDavPath），'dst' = 选目标
 function openCloudPicker(){
   const remotes = ((S.cloud||{}).remotes)||[];
   cldState = {remote: $('fCloudRemote').value || (remotes[0] ? remotes[0]+':' : ''),
               path: $('fCloudPath').value.trim(), kind:'cloud'};
+  cldTarget = '';
   $('cldTitle').textContent = '选网盘目录';
   $('cldpk').classList.add('on');
   cldLoad();
@@ -1670,6 +1682,12 @@ async function cldLoad(){
   $('cldStat').textContent = '共 ' + items.length + ' 个子目录';
 }
 function cldPick(){
+  if (cldTarget === 'dst'){
+    $('fDstRemotePath').value = cldState.path || '';
+    cldTarget = '';
+    cldClose();
+    return validateTask();
+  }
   if (cldState.kind === 'dav'){
     $('fDavServer').value = cldState.remote;
     $('fDavPath').value = cldState.path;
@@ -1689,7 +1707,40 @@ function openDavPicker(){
   const ent = items.find(x=>x.remote === cur);
   if (!ent) return toast('先选一台 WebDAV', 'err');
   cldState = {remote: ent.remote, path: $('fDavPath').value.trim().replace(/^\/+/,''), kind:'dav'};
+  cldTarget = '';
   $('cldTitle').textContent = '选 ' + (ent.name || 'WebDAV') + ' 上的目录';
+  $('cldpk').classList.add('on');
+  cldLoad();
+}
+
+/* 目标是小盘/网盘时：选远端 + 选那边的目录（复用网盘/WebDAV 那个浏览弹窗） */
+function onDstRemote(){
+  const dk = dstKind();
+  const sel = $('fDstRemote');
+  const cur = sel.value;
+  let opts = [];
+  if (dk === 'cloud') opts = (((S.cloud||{}).remotes)||[]).map(r=>({v:'cloud:'+r, t:'网盘 · '+r}));
+  if (dk === 'webdav') opts = ((((S.webdav||{}).items)||[]).map(x=>({v:'dav:'+x.id, t:'WebDAV · '+(x.name||x.remote)})));
+  sel.innerHTML = opts.length ? opts.map(o=>`<option value="${esc(o.v)}">${esc(o.t)}</option>`).join('')
+                              : '<option value="">（还没配，先去设置里加一个）</option>';
+  if (cur && opts.some(o=>o.v===cur)) sel.value = cur;
+  $('dstRemoteHint').textContent = dk === 'cloud'
+    ? '这一路走 rclone：直接从源传到网盘上这个目录，不经过本机硬盘。'
+    : '这一路走 WebDAV：直接从源传到这台服务器上的目录。';
+  validateTask();
+}
+function openDstRemotePicker(){
+  const v = $('fDstRemote').value;
+  if (!v) return toast('先去设置里配一个网盘或 WebDAV', 'err');
+  cldTarget = 'dst';
+  if (v.indexOf('cloud:') === 0){
+    cldState = {remote: v.slice(6) + ':', path: $('fDstRemotePath').value.trim(), kind:'cloud'};
+  } else {
+    const ent = ((((S.webdav||{}).items)||[]).find(x=>x.id === v.slice(4))) || null;
+    if (!ent) return toast('这台 WebDAV 已经不在了', 'err');
+    cldState = {remote: ent.remote, path: $('fDstRemotePath').value.trim(), kind:'dav'};
+  }
+  $('cldTitle').textContent = '选目标目录';
   $('cldpk').classList.add('on');
   cldLoad();
 }
@@ -2272,7 +2323,11 @@ function openTask(id, fromVolume){
   const tl = S.tasks || [], peers = S.peers || [];
   $('mTitle').textContent = id ? '编辑任务' : '新建同步任务';
   $('fPeer').innerHTML = `<option value="${LOCAL_PEER}">本机 · 同一台机器内的另一个目录</option>` +
-    peers.map(p=>`<option value="${p.id}">${esc(p.name)}（${esc(p.host)}）</option>`).join('');
+    peers.map(p=>`<option value="${p.id}">${esc(p.name)}（${esc(p.host)}）</option>`).join('') +
+    (((S.cloud||{}).remotes||[]).length
+      ? `<option value="${CLOUD_TARGET}">网盘 · 直接传到网盘</option>` : '') +
+    ((((S.webdav||{}).items)||[]).length
+      ? `<option value="${DAV_TARGET}">WebDAV · 直接传到某台 WebDAV</option>` : '');
   const t = id ? tl.find(x=>x.id===id) : null;
   $('fName').value = t?t.name:'';
   $('fSrc').value = t?t.src:'/data';
@@ -2352,12 +2407,22 @@ function openTask(id, fromVolume){
   } else {
     $('fSrc').closest('label').style.display = '';
   }
-  if (t) $('fPeer').value = (t.src_kind === 'local' || !t.peer_id) ? LOCAL_PEER : t.peer_id;
+  if (t && (t.dst_kind === 'cloud' || t.dst_kind === 'webdav')){
+    $('fPeer').value = (t.dst_kind === 'cloud') ? CLOUD_TARGET : DAV_TARGET;
+    $('fDstRemotePath').value = (t.dst_kind === 'cloud') ? (t.dst_cloud_path || '') : (t.dst_dav_path || '');
+  } else if (t) $('fPeer').value = (t.src_kind === 'local' || !t.peer_id) ? LOCAL_PEER : t.peer_id;
   if (volMode && !t) $('fPeer').value = LOCAL_PEER;   // 盘搬到自己电脑是最常见用法
   else if (!peers.length) $('fPeer').value = LOCAL_PEER;   // 还没配设备时，默认从本机内部试起
   else $('fPeer').value = peers[0].id;   // 有设备就默认选它，否则"方向"会被本机搬运的表单藏起来
   onDirChange();
   onPeerChange(true);
+  if (t && (t.dst_kind === 'cloud' || t.dst_kind === 'webdav')){
+    const want = (t.dst_kind === 'cloud')
+      ? ('cloud:' + String(t.dst_cloud_remote || '').replace(/:$/, ''))
+      : ('dav:' + (t.dst_dav_id || ''));
+    if ([...$('fDstRemote').options].some(o=>o.value === want)) $('fDstRemote').value = want;
+    onDstRemote();
+  }
   onTriggerChange();
   if (cloudMode){
     // onPeerChange 会把"本机搬运"那套重新摆回来，网盘模式要在它之后再盖一遍
@@ -2563,11 +2628,24 @@ let pkVolBase = '';
 
 // 这个字段落在哪台机器上：源目录在拉取时是对端，目标目录在推送/双向时是对端
 const LOCAL_PEER = '__local__';   // 目标设备下拉里"本机"那一项的取值
+const CLOUD_TARGET = '__cloud__'; // 目标 = 某个网盘
+const DAV_TARGET = '__dav__';     // 目标 = 某台 WebDAV
+
+/* 这一单的目标落在哪儿：local / peer / cloud / webdav */
+function dstKind(){
+  const v = ($('fPeer') && $('fPeer').value) || '';
+  if (v === CLOUD_TARGET) return 'cloud';
+  if (v === DAV_TARGET) return 'webdav';
+  if (v === LOCAL_PEER || !v) return 'local';
+  return 'peer';
+}
 
 function fieldPeer(field){
   const raw = $('fPeer').value || '';
-  const pid = (raw === LOCAL_PEER) ? '' : raw;
+  const dk = dstKind();
+  const pid = (dk === 'peer') ? raw : '';
   if (window.volMode) return (field === 'fDst') ? pid : '';   // 可移动介质：目标看「搬到哪台」
+  if (dk === 'cloud' || dk === 'webdav') return '';           // 远端目标不走 SSH
   const dir = $('fDir').value;
   const onPeer = (field === 'fSrc' && dir === 'pull') || (field === 'fDst' && dir !== 'pull');
   return onPeer ? pid : '';
@@ -3033,6 +3111,18 @@ function isLocalTarget(){
 
 /* 目标设备在"本机"和"另一台设备"之间切换时，整个表单的含义都变了 */
 function onPeerChange(){
+  const dk = dstKind();
+  if (dk === 'cloud' || dk === 'webdav'){
+    $('fPeerWrap').style.display = '';
+    $('fDst').closest('label').style.display = 'none';
+    $('fDir').closest('label').style.display = 'none';
+    if ($('dirHint')) $('dirHint').style.display = 'none';
+    $('fDstRemoteWrap').style.display = '';
+    onDstRemote();
+    return;
+  }
+  $('fDstRemoteWrap').style.display = 'none';
+  $('fDst').closest('label').style.display = '';
   const loc = isLocalTarget();
   const dirField = $('fDir') ? $('fDir').closest('label') : null;
   setDirOptionLabels(isLocalTarget());
@@ -3221,11 +3311,24 @@ function validateTask(){
   }
   if (volMode){
     if (!$('fVolume').value){ errs.push('还没选盘：先在设置里开「可移动介质」并让主机代理跑起来'); bad.add('fVolume'); }
-    if (!dst){ errs.push('要填搬到本机哪个目录'); bad.add('fDst'); }
+    const dkV = dstKind();
+    if (dkV === 'cloud' || dkV === 'webdav'){
+      if (!$('fDstRemote').value) errs.push('要选一个目标' + (dkV === 'cloud' ? '网盘' : ' WebDAV'));
+    } else if (!dst){ errs.push('要填搬到哪个目录'); bad.add('fDst'); }
     ['fName','fDst','fVolume'].forEach(id=>{ const el=$(id); if (el) el.classList.toggle('bad', bad.has(id)); });
     const box0 = $('fErr');
     box0.classList.toggle('on', errs.length > 0);
     box0.innerHTML = errs.length ? ('⚠ ' + errs.join('<br>⚠ ')) : '';
+    if ($('fSave')) $('fSave').disabled = errs.length > 0;
+    return errs.length === 0;
+  }
+  const dkG = dstKind();
+  if (dkG === 'cloud' || dkG === 'webdav'){
+    if (!$('fDstRemote').value) errs.push('要选一个目标' + (dkG === 'cloud' ? '网盘' : ' WebDAV'));
+    if (!src){ errs.push('源目录要填'); bad.add('fSrc'); }
+    const boxR = $('fErr');
+    boxR.classList.toggle('on', errs.length > 0);
+    boxR.innerHTML = errs.length ? ('⚠ ' + errs.join('<br>⚠ ')) : '';
     if ($('fSave')) $('fSave').disabled = errs.length > 0;
     return errs.length === 0;
   }
@@ -3254,13 +3357,19 @@ function validateTask(){
 
 async function saveTask(){
   if (!validateTask()) return toast('还有几项要改一下', 'err');
-  if (!cloudMode && !davMode && !volMode && !isLocalTarget()){
+  if (!cloudMode && !davMode && !volMode && dstKind() === 'peer'){
     const dv = $('fDst').value.trim();
     if (dv && HOSTPATH_RE.test(dv)){
       if (!await askConfirm({title:'目标路径可能是宿主机路径', danger:false, ok:'我知道，照这样存',
           text:'你填的是 <code>' + esc(dv) + '</code>，看着像 NAS 宿主机上的路径。<br><br>同舟在对端容器里运行，只能看到挂载进去的目录（通常是 <code>/data/xxx</code>）。<br>真要是宿主路径，这轮同步会报错。<br><br>建议点「浏览」选一遍对端真实可见的目录。'})) return;
     }
   }
+  const dkSave = (cloudMode || davMode) ? '' : dstKind();
+  const dstRemoteVal = $('fDstRemote').value || '';
+  const dstRemotePath = $('fDstRemotePath').value.trim();
+  const dstLabel = dstRemoteVal
+    ? (($('fDstRemote').selectedOptions[0] || {}).textContent || '').trim() + (dstRemotePath ? (' / ' + dstRemotePath) : '')
+    : '';
   const task = {
     id: editing, name: $('fName').value.trim(),
     src: volMode ? '/' : (cloudMode && $('fCloudDir').value === 'pull'
@@ -3268,13 +3377,20 @@ async function saveTask(){
             : (davMode && $('fDavDir').value === 'pull'
               ? ($('fDavServer').value + ($('fDavPath').value.trim().replace(/^\/+/,'') || ''))
               : $('fSrc').value.trim())),
-    dst: $('fDst').value.trim(),
+    dst: (dkSave === 'cloud' || dkSave === 'webdav')
+           ? (dstLabel || '(远端根目录)')
+           : $('fDst').value.trim(),
     peer_id: (cloudMode || davMode) ? ''
-             : (volMode ? ($('fPeer').value === LOCAL_PEER ? '' : $('fPeer').value)
-                        : (isLocalTarget() ? '' : $('fPeer').value)),
+             : (dkSave === 'peer' ? $('fPeer').value : ''),
+    dst_kind: dkSave,
+    dst_cloud_remote: (dkSave === 'cloud') ? (dstRemoteVal.replace(/^cloud:/, '') + ':') : '',
+    dst_cloud_path: (dkSave === 'cloud') ? dstRemotePath : '',
+    dst_dav_id: (dkSave === 'webdav') ? dstRemoteVal.replace(/^dav:/, '') : '',
+    dst_dav_path: (dkSave === 'webdav') ? dstRemotePath : '',
     src_kind: davMode ? 'webdav' : (cloudMode ? 'cloud' : (volMode ? 'removable' : (isLocalTarget() ? 'local' : 'ssh'))),
     trigger: $('fTrigger').value,
-    direction: davMode ? $('fDavDir').value : (cloudMode ? $('fCloudDir').value : $('fDir').value),
+    direction: (dkSave === 'cloud' || dkSave === 'webdav') ? 'push'
+             : (davMode ? $('fDavDir').value : (cloudMode ? $('fCloudDir').value : $('fDir').value)),
     dav_id: davMode ? ((window._davItems||[]).find(x=>x.remote===$('fDavServer').value)||{}).id || '' : '',
     dav_path: davMode ? $('fDavPath').value.trim().replace(/^\/+/,'') : '',
     volume_key: volMode ? $('fVolume').value : '',
