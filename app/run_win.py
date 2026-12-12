@@ -21,6 +21,26 @@ SILENT = "--silent" in ARGS
 HERE = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+# 无控制台的程序里，任何子进程（ssh / ssh-keygen / rclone）都会自己弹一个黑窗口出来闪一下。
+# 这里一次性给所有子进程加上 CREATE_NO_WINDOW + SW_HIDE，别让它们露头。
+if os.name == "nt":
+    import subprocess as _sp
+
+    _NO_WINDOW = 0x08000000
+    _SI = _sp.STARTUPINFO()
+    _SI.dwFlags |= _sp.STARTF_USESHOWWINDOW
+    _SI.wShowWindow = 0
+    _OrigPopen = _sp.Popen
+
+    class _HiddenPopen(_OrigPopen):
+        def __init__(self, *args, **kwargs):
+            kwargs["creationflags"] = int(kwargs.get("creationflags") or 0) | _NO_WINDOW
+            if kwargs.get("startupinfo") is None:
+                kwargs["startupinfo"] = _SI
+            super().__init__(*args, **kwargs)
+
+    _sp.Popen = _HiddenPopen
+
 import plat  # noqa: E402
 
 os.environ.setdefault("CONFIG_DIR", str(plat.app_home()))
