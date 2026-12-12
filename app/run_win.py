@@ -73,6 +73,13 @@ def already_running(port) -> bool:
 
 
 if __name__ == "__main__":
+    # 卷探针：主进程看不到外接盘时，会开一个"自己"来问一次（见 app.volumes_now）。
+    # 这个分支必须放在 already_running 之前——否则探针一看端口被占用就退出了，
+    # 什么也不写（alpha32/33 两次都栽在这里）。
+    if "--probe-volumes" in ARGS:
+        app.main()
+        sys.exit(0)
+
     for d in (os.environ["CONFIG_DIR"], os.environ["SSH_DIR"], os.environ["DATA_DIR"]):
         Path(d).mkdir(parents=True, exist_ok=True)
 
