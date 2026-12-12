@@ -156,8 +156,10 @@
   nav button:hover{background:var(--bg)}
   .navbadge{margin-left:auto;font-size:11px;font-weight:800;background:var(--red);color:#fff;
     border-radius:99px;padding:1px 7px;line-height:1.5}
-  .navbadge.gray{background:#eef2f7;color:var(--muted)}
-  [data-theme="dark"] .navbadge.gray{background:#22303e}
+  .navbadge.gray,.navbadge.idle{background:#eef2f7;color:var(--muted)}
+  [data-theme="dark"] .navbadge.gray,[data-theme="dark"] .navbadge.idle{background:#22303e}
+  .navbadge.run{background:var(--blue);animation:nbpulse 1.4s ease-in-out infinite}
+  @keyframes nbpulse{0%,100%{opacity:1}50%{opacity:.45}}
   /* 概览状态条 */
   .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
   .stat{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px 15px}
@@ -2055,9 +2057,12 @@ async function refresh(){
   _set('stPeer', _onN + '/' + (S.peers||[]).length, _onN?'ok':'');
   const nb = $('navBadge');
   if (nb){
-    if (_runN){ nb.textContent = _runN; nb.className = 'navbadge'; }
-    else if (_errN){ nb.textContent = _errN; nb.className = 'navbadge'; }
-    else { nb.textContent = tasks.length ? String(tasks.length) : ''; nb.className = 'navbadge gray'; }
+    // 徽标固定显示任务总数，颜色表达状态：有在跑=蓝闪、有失败=红、平时灰
+    nb.textContent = tasks.length ? String(tasks.length) : '';
+    nb.className = 'navbadge ' + (_runN ? 'run' : (_errN ? '' : 'gray'));
+    nb.title = tasks.length
+      ? `共 ${tasks.length} 个任务` + (_runN ? `，${_runN} 个正在跑` : '') + (_errN ? `，${_errN} 个失败` : '')
+      : '还没有同步任务';
   }
   const lastT = tasks.filter(t=>t.last_run).sort((a,b)=>b.last_run-a.last_run)[0];
   $('ovLast').textContent = lastT ? fmtTime(lastT.last_run) : '—';
