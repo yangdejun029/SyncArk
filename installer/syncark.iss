@@ -20,9 +20,9 @@ AppPublisherURL=https://github.com/yangdejun029/SyncArk
 DefaultDirName={localappdata}\Programs\SyncArk
 DefaultGroupName={#AppCn}
 DisableProgramGroupPage=yes
-OutputDir=out
+OutputDir=..\out
 OutputBaseFilename=SyncArk-Setup-x64
-SetupIconFile=installer\syncark.ico
+SetupIconFile=syncark.ico
 UninstallDisplayIcon={app}\SyncArk.exe
 Compression=lzma2/max
 SolidCompression=yes
@@ -39,7 +39,7 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Name: "autostart"; Description: "开机自动启动（登录后直接进托盘）"; GroupDescription: "附加任务："; Flags: unchecked
 
 [Files]
-Source: "dist\SyncArk\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\dist\SyncArk\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
 Name: "{group}\{#AppCn}"; Filename: "{app}\SyncArk.exe"
