@@ -156,11 +156,19 @@ def _dirs_remote(sftp, root, pats):
 
 def _ensure_remote_dir(sftp, path):
     """逐级把远端目录建出来；建不动就把话说清楚，别留一个 No such file 让人猜。"""
-    if not path.strip("/"):
+    raw = (path or "").strip()
+    if not raw.strip("/"):
         return
-    parts, cur = path.strip("/").split("/"), ""
+    # 相对路径必须保持相对：以前这里无条件补 "/"，"data" 会变成 "/data"，
+    # 对端账号对它没权限，报的却是"目录建不出来"，其实是路径被改了。
+    absolute = raw.startswith("/")
+    parts = [x for x in raw.split("/") if x not in ("", ".")]
+    cur = "/" if absolute else ""
     for p in parts:
-        cur += "/" + p
+        if p == "..":
+            cur = cur.rstrip("/").rsplit("/", 1)[0] or ("/" if absolute else "")
+            continue
+        cur = (cur.rstrip("/") + "/" + p) if cur.strip("/") else (cur + p)
         try:
             sftp.stat(cur)
         except IOError:
