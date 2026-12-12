@@ -2341,8 +2341,8 @@ function openTask(id, fromVolume){
     $('fDir').closest('label').style.display = 'none';
     $('fSrcLabel').textContent = '源：见上方「哪块盘」';
     $('fSrc').closest('label').style.display = 'none';
-    $('fDstLabel').textContent = '搬到本机哪个目录（容器内路径）';
-    $('fDst').value = t ? t.dst : '/data/相机卡';
+    $('fDstLabel').textContent = isWinHost() ? '搬到本机哪个目录（如 D:\\照片）' : '搬到本机哪个目录（容器内路径）';
+    $('fDst').value = t ? t.dst : localExample();
     if ($('dstHint')){ $('dstHint').style.display=''; $('dstHint').textContent = '这块盘插到本机后自动搬到这个目录；目标目录不存在会先建好。'; }
   } else {
     $('fSrc').closest('label').style.display = '';
@@ -2979,18 +2979,18 @@ function onPeerChange(){
   if (loc) $('fDir').value = 'push';
   onDirChange();
   if (loc){
-    $('fSrcLabel').textContent = '源目录（本机，容器内路径）';
-    $('fDstLabel').textContent = '目标目录（本机，容器内路径）';
+    $('fSrcLabel').textContent = isWinHost() ? '源目录（本机路径，如 D:\\照片）' : '源目录（本机，容器内路径）';
+    $('fDstLabel').textContent = isWinHost() ? '目标目录（本机路径，如 D:\\备份）' : '目标目录（本机，容器内路径）';
     $('dstHint').textContent = window.volMode
       ? '这块盘插到本机后自动搬到这个目录；目标目录不存在会先建好。'
       : '本机内部搬运，不过网络：把一个目录里的东西整到另一个目录。目标目录不存在会自动建。';
-    $('fDst').placeholder = '/data/backup/photos';
+    $('fDst').placeholder = isWinHost() ? 'D:\\备份\\照片' : '/data/backup/photos';
     const del = $('fDel');
     del.disabled = false;
     del.parentElement.style.opacity = 1;
   } else {
-    $('fDst').placeholder = '/data/photos';
-    if ($('fDstLabel')) $('fDstLabel').textContent = '目标目录（对端容器里的路径）';
+    $('fDst').placeholder = localExample();
+    if ($('fDstLabel')) $('fDstLabel').textContent = '目标目录（对端机器上的路径）';
     updatePeerDstHint();
   }
   updateTwinBtn();
@@ -3020,8 +3020,8 @@ function onCloudDirChange(){
   const pull = $('fCloudDir').value === 'pull';
   $('fSrc').closest('label').style.display = pull ? 'none' : '';
   $('fDst').closest('label').style.display = pull ? '' : 'none';
-  if ($('fSrcLabel')) $('fSrcLabel').textContent = '本机源目录（容器内路径）';
-  if ($('fDstLabel')) $('fDstLabel').textContent = '拉到本机哪个目录（容器内路径）';
+  if ($('fSrcLabel')) $('fSrcLabel').textContent = isWinHost() ? '本机源目录（如 D:\\照片）' : '本机源目录（容器内路径）';
+  if ($('fDstLabel')) $('fDstLabel').textContent = isWinHost() ? '拉到本机哪个目录（如 D:\\备份）' : '拉到本机哪个目录（容器内路径）';
   if ($('dstHint')){
     $('dstHint').style.display = '';
     $('dstHint').textContent = pull
@@ -3038,8 +3038,8 @@ function onDavDirChange(){
   const pull = $('fDavDir').value === 'pull';
   $('fSrc').closest('label').style.display = pull ? 'none' : '';
   $('fDst').closest('label').style.display = pull ? '' : 'none';
-  if ($('fSrcLabel')) $('fSrcLabel').textContent = '本机源目录（容器内路径）';
-  if ($('fDstLabel')) $('fDstLabel').textContent = '拉到本机哪个目录（容器内路径）';
+  if ($('fSrcLabel')) $('fSrcLabel').textContent = isWinHost() ? '本机源目录（如 D:\\照片）' : '本机源目录（容器内路径）';
+  if ($('fDstLabel')) $('fDstLabel').textContent = isWinHost() ? '拉到本机哪个目录（如 D:\\备份）' : '拉到本机哪个目录（容器内路径）';
   if ($('dstHint')){
     $('dstHint').style.display = '';
     $('dstHint').textContent = pull
@@ -3058,6 +3058,11 @@ function onTriggerChange(){
   validateTask();
 }
 
+/* 本机路径长什么样：Windows 是 D:\照片，NAS/容器是 /data/photos。别拿容器的规矩套桌面版。 */
+function isWinHost(){ return !!(typeof S !== 'undefined' && S && S.is_win); }
+function localExample(){ return isWinHost() ? 'D:\\照片' : '/data/photos'; }
+function isLocalPath(v){ return /^\//.test(v) || /^[A-Za-z]:[\\/]/.test(v) || /^\\\\/.test(v); }
+
 function onDirChange(){
   const d = $('fDir').value;
   const del = $('fDel');
@@ -3068,8 +3073,8 @@ function onDirChange(){
   };
   $('dirHint').textContent = hints[d] || '';
   const srcIsPeer = (d === 'pull');
-  $('fSrcLabel').textContent = srcIsPeer ? '源目录（对端机器上，「浏览」会连到对方）' : '源目录（本机，容器内路径）';
-  $('fDstLabel').textContent = srcIsPeer ? '目标目录（本机，容器内路径）' : '目标目录（对端机器上，「浏览」会连到对方）';
+  $('fSrcLabel').textContent = srcIsPeer ? '源目录（对端机器上，「浏览」会连到对方）' : (isWinHost() ? '源目录（本机路径，如 D:\\照片）' : '源目录（本机，容器内路径）');
+  $('fDstLabel').textContent = srcIsPeer ? (isWinHost() ? '目标目录（本机路径，如 D:\\备份）' : '目标目录（本机，容器内路径）') : '目标目录（对端机器上，「浏览」会连到对方）';
   $('dstHint').textContent = srcIsPeer
     ? '「浏览」列的是本机目录。想按对端路径原样取回，点右边的「在本机建同名目录」。'
     : '「浏览」会连到对端那台机器上列目录，选的是对方的路径。对端没建这个目录时点「在对端建同名目录」。';
@@ -3133,8 +3138,9 @@ function validateTask(){
     return errs.length === 0;
   }
   if (!src){ errs.push('源目录要填'); bad.add('fSrc'); }
-  else if (!src.startsWith('/')){ errs.push('源目录要写容器内的绝对路径，以 / 开头，例如 /data/photos'); bad.add('fSrc'); }
-  if (dst && !dst.startsWith('/')){ errs.push('目标目录也要以 / 开头'); bad.add('fDst'); }
+  else if (!isLocalPath(src)){ errs.push(isWinHost() ? '源目录要写绝对路径，例如 D:\\照片' : '源目录要写绝对路径，以 / 开头，例如 /data/photos'); bad.add('fSrc'); }
+  if (dst && isLocalTarget() && !isLocalPath(dst)){ errs.push(isWinHost() ? '目标目录要写绝对路径，例如 D:\\备份' : '目标目录要以 / 开头'); bad.add('fDst'); }
+  else if (dst && !isLocalTarget() && /^[A-Za-z]:[\\/]/.test(dst)){ errs.push('对端是 NAS / Linux，路径不能写成 C:\\ 这样，要写 /data/xxx'); bad.add('fDst'); }
   const manual = $('fTrigger') && $('fTrigger').value === 'manual';
   if (!manual && (!int || int < 30)){ errs.push('检查间隔最少 30 秒'); bad.add('fInt'); }
   if (bw && !/^\d+$/.test(bw)){ errs.push('限速只填数字（KB/s），留空就是不限速'); bad.add('fBw'); }

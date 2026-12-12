@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha16"
+APP_VERSION = "1.4.0-alpha17"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -3044,6 +3044,7 @@ def snapshot():
         "retry_delay": retry_cfg()[1],
         "data_dir": str(DATA_DIR),
         "browse_roots": [str(r) for r in _browse_roots()],
+        "is_win": IS_WIN,
         # 模块（1.1.0）
         "modules": {k: module_on(k) for k in MODULE_ORDER},
         "module_meta": {k: {"label": MODULES[k]["label"], "icon": MODULES[k]["icon"],
