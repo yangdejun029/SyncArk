@@ -50,7 +50,7 @@ if [ ! -s /ssh/authorized_keys ]; then
     log "还没有配对设备，authorized_keys 为空（在 Web 控制台里配对即可）"
 fi
 cp -f /ssh/authorized_keys "/home/$SYNC_USER/.ssh/authorized_keys"
-chown -R "$SYNC_USER:$SYNC_USER" "/home/$SYNC_USER/.ssh"
+chown -R "$SYNC_USER:$(id -gn "$SYNC_USER" 2>/dev/null || echo "$GRP_NAME")" "/home/$SYNC_USER/.ssh" 2>/dev/null || true
 chmod 700 "/home/$SYNC_USER/.ssh"
 chmod 600 "/home/$SYNC_USER/.ssh/authorized_keys"
 
