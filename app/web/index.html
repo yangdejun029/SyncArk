@@ -669,7 +669,8 @@
     <h3 id="mTitle">新建同步任务</h3>
     <label class="field" id="fSrcKindWrap"><span>数据从哪来</span>
       <select id="fSrcKind" onchange="onSrcKindChange()">
-        <option value="local">📁 本机目录 / 另一台设备</option>
+        <option value="local">📁 本机目录</option>
+        <option value="peer">🖧 另一台设备（NAS / 电脑）</option>
         <option value="removable">🖴 U 盘、移动硬盘</option>
         <option value="cloud">☁️ 网盘</option>
         <option value="webdav">🗄 WebDAV</option>
@@ -2321,21 +2322,30 @@ async function clearHistory(){
 let volMode = false; window.volMode = false;   // 这次弹窗是不是在给"可移动介质"建任务
 let cloudMode = false; window.cloudMode = false; // 这次弹窗是不是在给"网盘"建任务
 let davMode = false; window.davMode = false;     // 这次弹窗是不是在给"WebDAV"建任务
+let peerMode = false; window.peerMode = false;   // 这次弹窗是不是在「从另一台设备收」
 
 function openTask(id, fromVolume){
   editing = id || null;
   volMode = (fromVolume === 'removable'); window.volMode = volMode;
   cloudMode = (fromVolume === 'cloud'); window.cloudMode = cloudMode;
   davMode = (fromVolume === 'webdav'); window.davMode = davMode;
+  peerMode = (fromVolume === 'peer'); window.peerMode = peerMode;
   const tl = S.tasks || [], peers = S.peers || [];
   $('mTitle').textContent = id ? '编辑任务' : '新建同步任务';
-  $('fSrcKind').value = volMode ? 'removable' : (cloudMode ? 'cloud' : (davMode ? 'webdav' : 'local'));
+  $('fSrcKind').value = volMode ? 'removable'
+    : (cloudMode ? 'cloud' : (davMode ? 'webdav' : (peerMode ? 'peer' : 'local')));
   $('fPeer').innerHTML = `<option value="${LOCAL_PEER}">本机 · 同一台机器内的另一个目录</option>` +
     peers.map(p=>`<option value="${p.id}">${esc(p.name)}（${esc(p.host)}）</option>`).join('') +
     (((S.cloud||{}).remotes||[]).length
       ? `<option value="${CLOUD_TARGET}">网盘 · 直接传到网盘</option>` : '') +
     ((((S.webdav||{}).items)||[]).length
       ? `<option value="${DAV_TARGET}">WebDAV · 直接传到某台 WebDAV</option>` : '');
+  if (peerMode){
+    // 「另一台设备」当来源：源就是那台机器，只列已配对的对端
+    $('fPeer').innerHTML = peers.length
+      ? peers.map(p=>`<option value="${p.id}">${esc(p.name)}（${esc(p.host)}）</option>`).join('')
+      : '<option value="">（还没配对设备，先去「设备配对」）</option>';
+  }
   const t = id ? tl.find(x=>x.id===id) : null;
   $('fName').value = t?t.name:'';
   $('fSrc').value = t?t.src:'/data';
@@ -2441,6 +2451,15 @@ function openTask(id, fromVolume){
   if (davMode){
     $('fDir').closest('label').style.display = 'none';
     onDavDirChange();
+    onPeerChange();
+  }
+  if (peerMode){
+    // 从对端拉：方向固定「拉取」，用户只需要说清两边目录
+    $('fSrcLabel').textContent = '对端上的目录（对方机器上的路径，如 /volume1/photo）';
+    $('fDstLabel').textContent = isWinHost() ? '拉到本机哪个目录（如 D:\\备份）' : '拉到本机哪个目录（容器内路径）';
+    $('fDir').value = 'pull';
+    $('fPeerWrap').querySelector('span').textContent = '从哪台设备上收';
+    if ($('dstHint')) $('dstHint').textContent = '对端这个目录会拉到本机这个目录；本机目录不存在会先建好。';
     onPeerChange();
   }
   updateTwinBtn();
@@ -3177,7 +3196,7 @@ function onPeerChange(){
   const loc = isLocalTarget();
   const dirField = $('fDir') ? $('fDir').closest('label') : null;
   setDirOptionLabels(isLocalTarget());
-  if (dirField) dirField.style.display = window.volMode ? 'none' : '';   // 盘只有"搬出去"一个方向
+  if (dirField) dirField.style.display = (window.volMode || window.peerMode) ? 'none' : '';   // 盘只有"搬出去"一个方向
   if ($('dirHint')) $('dirHint').style.display = window.volMode ? 'none' : '';
   onDirChange();
   if (window.volMode){
@@ -3450,7 +3469,9 @@ async function saveTask(){
     src_kind: davMode ? 'webdav' : (cloudMode ? 'cloud' : (volMode ? 'removable' : (isLocalTarget() ? 'local' : 'ssh'))),
     trigger: $('fTrigger').value,
     direction: dstRemoteMode ? 'push'
-             : (davMode ? $('fDavDir').value : (cloudMode ? $('fCloudDir').value : $('fDir').value)),
+             : (davMode ? $('fDavDir').value
+               : (cloudMode ? $('fCloudDir').value
+                 : (peerMode ? 'pull' : $('fDir').value))),
     dav_id: davMode ? ((window._davItems||[]).find(x=>x.remote===$('fDavServer').value)||{}).id || '' : '',
     dav_path: davMode ? $('fDavPath').value.trim().replace(/^\/+/,'') : '',
     volume_key: volMode ? $('fVolume').value : '',
