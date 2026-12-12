@@ -2426,14 +2426,14 @@ function openTask(id, fromVolume){
   onTriggerChange();
   if (cloudMode){
     // onPeerChange 会把"本机搬运"那套重新摆回来，网盘模式要在它之后再盖一遍
-    $('fPeerWrap').style.display = 'none';
     $('fDir').closest('label').style.display = 'none';
     onCloudDirChange();
+    onPeerChange();
   }
   if (davMode){
-    $('fPeerWrap').style.display = 'none';
     $('fDir').closest('label').style.display = 'none';
     onDavDirChange();
+    onPeerChange();
   }
   updateTwinBtn();
   validateTask();
