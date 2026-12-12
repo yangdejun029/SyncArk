@@ -198,6 +198,53 @@ def list_volumes_macos():
 
 
 # ---------------------------------------------------------------- Windows
+def _win_bus_type(root):
+    """这块盘到底插在 USB 上，还是焊在主板上的。
+
+    为什么不能只用 GetDriveTypeW：U 盘刚插上、或者盘上带着"需要修复"的脏标志时，
+    系统会短暂把 removable 报成 DRIVE_FIXED（真机踩过：同一块 FAT32 U 盘，
+    插着不动时类型是 2，拔了再插回来那几秒变成 3，于是被判成"不是可移动盘"，
+    整块盘从列表里消失、盯着它的任务也不触发）。
+    这里直接问存储栈要 BusType 和 RemovableMedia 标志，不靠盘符猜。
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateFileW.restype = wintypes.HANDLE
+        path = "\\\\.\\" + root.rstrip("\\")
+        h = k32.CreateFileW(ctypes.c_wchar_p(path), 0, 3, None, 3, 0, None)  # 只问信息，不要读写权限
+        if not h or h == wintypes.HANDLE(-1).value:
+            return ""
+        try:
+            IOCTL_STORAGE_QUERY_PROPERTY = 0x002D1400
+
+            class SPQ(ctypes.Structure):
+                _fields_ = [("PropertyId", ctypes.c_int), ("QueryType", ctypes.c_int),
+                            ("Additional", ctypes.c_byte * 4)]
+
+            buf = ctypes.create_string_buffer(1024)
+            returned = wintypes.DWORD(0)
+            q = SPQ(0, 0, (ctypes.c_byte * 4)(0, 0, 0, 0))
+            ok = k32.DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, ctypes.byref(q),
+                                     ctypes.sizeof(q), buf, ctypes.sizeof(buf),
+                                     ctypes.byref(returned), None)
+            if not ok or returned.value < 29:
+                return ""
+            # STORAGE_DEVICE_DESCRIPTOR：RemovableMedia 在偏移 10，BusType 在偏移 28
+            if buf.raw[10]:
+                return "usb-removable"
+            bustype = buf.raw[28]
+            return {0x01: "scsi", 0x02: "atapi", 0x03: "ata", 0x04: "1394", 0x06: "fibre",
+                    0x07: "usb", 0x08: "raid", 0x09: "iscsi", 0x0A: "sas", 0x0B: "sata",
+                    0x0C: "sd", 0x0D: "mmc", 0x11: "nvme", 0x12: "scm"}.get(bustype, f"bus{bustype}")
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return ""
+
+
 def list_volumes_windows():
     """盘符扫描。拿不到卷标就当空字符串，不抛异常。"""
     vols = []
@@ -240,12 +287,15 @@ def list_volumes_windows():
                                     ctypes.byref(free), ctypes.byref(total), None)
             # 卷序列号当身份：盘没卷标时也能认出来，换个盘符插进来照样对得上
             uuid = f"{serial.value:08X}" if serial.value else ""
+            # 盘符类型不一定靠谱（见 _win_bus_type 的说明），USB 总线上的盘一律算可移动
+            bus = _win_bus_type(root)
+            removable = dtype == DRIVE_REMOVABLE or bus.startswith("usb")
             vols.append({
                 "name": root[:2], "device": root, "label": label_buf.value or "",
                 "uuid": uuid, "fstype": fs_buf.value or "", "mountpoint": root,
                 "size": int(total.value), "total": int(total.value), "free": int(free.value),
-                "rm": dtype == DRIVE_REMOVABLE, "hotplug": dtype == DRIVE_REMOVABLE,
-                "model": "", "tran": "usb" if dtype == DRIVE_REMOVABLE else "",
+                "rm": removable, "hotplug": removable,
+                "model": "", "bus": bus, "tran": "usb" if removable else bus,
             })
     except Exception:
         pass
