@@ -157,10 +157,12 @@ NAS 插上 U 盘会自动挂载到 `/volumeUSB1`、`/media/usb0` 这类位置。
     volumes:
       - /volume1/docker/syncark/data:/data
       - /volumeUSB1:/usb                 # 群晖：USB 口都在这
-      # - /media:/media                  # 通用 Linux
-      # - /mnt:/mnt                      # 飞牛 / 威联通常见
-      # - /share/external:/share/external # 群晖外接设备
+      # - /media:/media:rslave           # 通用 Linux（要加 :rslave，见下）
+      # - /mnt:/mnt:rslave               # 飞牛 / 威联通常见
+      # - /share/external:/share/external:rslave # 群晖外接设备
 ```
+
+**冒号后面那个 `:rslave` 别省。** 默认的 bind 是「单向冻结」的：容器启动那一刻 `/media` 下有什么就一直是什么，之后你在宿主机上插的盘不会传进容器，结果就是插了盘、设置页却一直显示 0 个外接卷。加 `:rslave` 之后宿主机的新挂载才会同步进来（实测就是这么修的）。
 
 挂好之后什么都不用配：同舟每 6 秒看一眼，发现多出来一块盘就按任务规则开跑。设置页「可移动介质」那行会显示「认到 N 个外接卷」，概览对应方块也会亮。
 
