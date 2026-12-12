@@ -667,6 +667,13 @@
 <div class="mask" id="mask">
   <div class="modal">
     <h3 id="mTitle">新建同步任务</h3>
+    <label class="field" id="fSrcKindWrap"><span>数据从哪来</span>
+      <select id="fSrcKind" onchange="onSrcKindChange()">
+        <option value="local">📁 本机目录 / 另一台设备</option>
+        <option value="removable">🖴 U 盘、移动硬盘</option>
+        <option value="cloud">☁️ 网盘</option>
+        <option value="webdav">🗄 WebDAV</option>
+      </select></label>
     <label class="field"><span>任务名</span><input id="fName" placeholder="例如：照片备份"></label>
     <label class="field"><span id="fSrcLabel">源目录（本机，容器内路径）</span>
       <div class="row" style="gap:8px"><input id="fSrc" placeholder="/data/photos" style="flex:1" oninput="updateTwinBtn()">
@@ -2322,6 +2329,7 @@ function openTask(id, fromVolume){
   davMode = (fromVolume === 'webdav'); window.davMode = davMode;
   const tl = S.tasks || [], peers = S.peers || [];
   $('mTitle').textContent = id ? '编辑任务' : '新建同步任务';
+  $('fSrcKind').value = volMode ? 'removable' : (cloudMode ? 'cloud' : (davMode ? 'webdav' : 'local'));
   $('fPeer').innerHTML = `<option value="${LOCAL_PEER}">本机 · 同一台机器内的另一个目录</option>` +
     peers.map(p=>`<option value="${p.id}">${esc(p.name)}（${esc(p.host)}）</option>`).join('') +
     (((S.cloud||{}).remotes||[]).length
@@ -2440,6 +2448,15 @@ function openTask(id, fromVolume){
   $('mask').classList.add('on');
 }
 function closeModal(){ $('mask').classList.remove('on'); }
+
+/* 换「数据从哪来」：按新来源重摆表单，已经填的任务名留着 */
+function onSrcKindChange(){
+  const v = $('fSrcKind').value;
+  const name = $('fName').value.trim();
+  openTask(null, v === 'local' ? undefined : v);
+  $('fSrcKind').value = v;
+  if (name) $('fName').value = name;
+}
 
 /* 把「谁 → 谁」画成两个块：箭头永远指向数据流动方向，左边是源、右边是目标 */
 function routeHtml(t, peer){
