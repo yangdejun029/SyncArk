@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha41"
+APP_VERSION = "1.4.0-alpha42"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -4140,7 +4140,17 @@ class Handler(BaseHTTPRequestHandler):
             if kind == "ssh" and t.get("direction") == "pull" and not (t.get("dst") or "").strip():
                 return self.send_json({"ok": False,
                                        "error": "从对端拉取要填本机目标目录：源目录填对端路径，目标目录填拉回本机放在哪"})
-            if kind == "local":
+            _dk = (t.get("dst_kind") or "").strip()
+            if _dk in ("cloud", "webdav"):
+                if not module_on(_dk):
+                    return self.send_json({"ok": False, "error": "先去设置里把「%s」模块打开" % ("网盘" if _dk == "cloud" else "WebDAV")})
+                if _dk == "cloud" and not (t.get("dst_cloud_remote") or "").strip():
+                    return self.send_json({"ok": False, "error": "要选一个目标网盘"})
+                if _dk == "webdav" and not dav_find((t.get("dst_dav_id") or "").strip()):
+                    return self.send_json({"ok": False, "error": "目标 WebDAV 不在了，去设置里看一眼"})
+                if kind == "ssh":
+                    return self.send_json({"ok": False, "error": "对端 → 网盘/WebDAV 要先落到本机中转，这版还没做"})
+            if kind == "local" and _dk not in ("cloud", "webdav"):
                 if not (t.get("dst") or "").strip():
                     return self.send_json({"ok": False, "error": "本机内部同步要填目标目录"})
                 if (t.get("dst") or "").rstrip("/") == t["src"].rstrip("/"):
@@ -4154,6 +4164,8 @@ class Handler(BaseHTTPRequestHandler):
                     if not old:
                         return self.send_json({"ok": False, "error": "任务不存在"})
                     old.update({k: t[k] for k in ("name", "src", "dst", "peer_id", "direction", "interval",
+                                                  "dst_kind", "dst_cloud_remote", "dst_cloud_path",
+                                                  "dst_dav_id", "dst_dav_path",
                                                   "excludes", "delete", "enabled", "bwlimit", "extra",
                                                   "keep_versions", "keep_days", "skip_temp", "temp_patterns", "skip_sysjunk", "resume",
                                                   "dav_id", "dav_path",
@@ -4183,7 +4195,9 @@ class Handler(BaseHTTPRequestHandler):
                         old["volume_key"] = t.get("volume_key") or ""
                         old["src_sub"] = (t.get("src_sub") or "").strip("/")
                         old["direction"] = "push"
-                        old["peer_id"] = ""
+                        # U 盘也可以搬到对端：只有目标不是对端时才清 peer_id
+                        if (t.get("dst_kind") or "") != "peer":
+                            old["peer_id"] = ""
                         old["src"] = ""
                     if old.get("direction") not in DIRECTIONS:
                         old["direction"] = "push"
@@ -4203,6 +4217,11 @@ class Handler(BaseHTTPRequestHandler):
                         "cloud_path": (t.get("cloud_path") or "").strip().strip("/") if kind == "cloud" else "",
                         "dav_id": (t.get("dav_id") or "").strip() if kind == "webdav" else "",
                         "dav_path": (t.get("dav_path") or "").strip().strip("/") if kind == "webdav" else "",
+                        "dst_kind": (t.get("dst_kind") or "").strip() if (t.get("dst_kind") or "").strip() in ("local", "peer", "cloud", "webdav") else "",
+                        "dst_cloud_remote": (t.get("dst_cloud_remote") or "").strip(),
+                        "dst_cloud_path": (t.get("dst_cloud_path") or "").strip().strip("/"),
+                        "dst_dav_id": (t.get("dst_dav_id") or "").strip(),
+                        "dst_dav_path": (t.get("dst_dav_path") or "").strip().strip("/"),
                         "direction": t.get("direction") if t.get("direction") in DIRECTIONS else "push",
                         "interval": int(t.get("interval") or 300), "excludes": t.get("excludes", ""),
                         "delete": bool(t.get("delete")), "enabled": bool(t.get("enabled", True)),

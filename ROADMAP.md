@@ -166,3 +166,4 @@ Windows 上跑 Docker Desktop 是反着的：要开 Hyper-V / WSL2、要 `--netw
 | 1.4.0-alpha39 | 可移动介质任务的目标不再写死本机：「目标设备」可选本机或任一对端，选对端时走 SSH 传过去；修掉选本机却被要求选对端的拦截 | 已发 |
 | 1.4.0-alpha40 | 目标端通用化：任一源（本机目录/U盘/网盘/WebDAV）都能选「本机 / 对端 / 网盘 / WebDAV」做目标；网盘↔WebDAV 支持直接对拷；Windows 版打包带上 rclone.exe 并把 rclone.conf 放到配置目录 | 已发 |
 | 1.4.0-alpha41 | 修 Windows 上 WebDAV/网盘「可写」探测总失败：临时文件原来写死 /tmp，改用系统临时目录 | 已发 |
+| 1.4.0-alpha42 | 任务保存支持目标端（dst_kind）：本机/U盘 → 网盘/WebDAV 能存能跑；U 盘搬对端不再被清掉 peer_id | 已发 |
