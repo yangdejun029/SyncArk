@@ -684,7 +684,11 @@
       <label class="field"><span>哪块盘（插上就自动同步这块）</span>
         <select id="fVolume" onchange="validateTask()"></select></label>
       <label class="field"><span>盘里从哪个目录开始收（留空表示整块盘）</span>
-        <input id="fSub" placeholder="DCIM 或 Photos/2026" oninput="validateTask()"></label>
+        <div class="row" style="gap:8px">
+          <input id="fSub" placeholder="点右边浏览选，或直接填 DCIM" style="flex:1" oninput="validateTask()">
+          <button class="btn browseBtn" onclick="openVolPicker()" style="white-space:nowrap">浏览盘里</button>
+          <button class="btn" onclick="$('fSub').value='';validateTask()" style="white-space:nowrap">整块盘</button>
+        </div></label>
       <div class="hint" style="margin:-6px 0 12px">这块盘插到本机后，同舟会自动从盘上这个目录搬到下面填的目标目录。</div>
     </div>
     <div id="fCloudWrap" style="display:none">
@@ -2553,6 +2557,7 @@ function clearTaskFilter(){ taskFilter = 'all'; taskMedia = ''; taskQuery = ''; 
 
 /* ---------- 目录选择器 ---------- */
 let pkField = null, pkCurrent = '/', pkPeer = '', pkRows = [], pkHiddenN = 0, pkState = {};
+let pkVolBase = '';
 
 // 这个字段落在哪台机器上：源目录在拉取时是对端，目标目录在推送/双向时是对端
 const LOCAL_PEER = '__local__';   // 目标设备下拉里"本机"那一项的取值
@@ -2570,13 +2575,28 @@ function peerName(pid){
 
 function openPicker(field){
   pkField = field;
+  pkVolBase = '';
   pkPeer = fieldPeer(field);
   $('pkTitle').textContent = pkPeer ? ('选择目录 · 对端 ' + peerName(pkPeer)) : '选择目录 · 本机';
   $('picker').classList.add('on');
   const remembered = localStorage.getItem('ls-pk-' + field + '-' + (pkPeer || 'local'));
   loadBrowse(($(field).value.trim() || remembered || ''));
 }
-function pkClose(){ $('picker').classList.remove('on'); }
+function pkClose(){ $('picker').classList.remove('on'); pkVolBase=''; }
+
+/* 盘里选目录：从这块盘的挂载点开始浏览，选完自动换算成盘内相对路径 */
+function openVolPicker(){
+  const key = $('fVolume').value;
+  const vols = (S.volumes || S.agent_volumes || []);
+  const v = vols.find(x=>x.key===key);
+  if (!v || !v.mountpoint) return toast('先选一块现在插着的盘', 'err');
+  pkField = 'fSub';
+  pkPeer = '';
+  pkVolBase = String(v.mountpoint).replace(/[\\/]+$/,'');
+  $('pkTitle').textContent = '选择盘里的目录 · ' + (v.label || v.name || pkVolBase);
+  $('picker').classList.add('on');
+  loadBrowse(pkVolBase || v.mountpoint);
+}
 function pkReload(){ loadBrowse(pkCurrent); }
 function pkUp(){
   const parts = pkCurrent.split('/').filter(Boolean);
@@ -2596,6 +2616,14 @@ function pkUseLocal(){
   loadBrowse('');
 }
 function pkPick(){
+  if (pkVolBase){
+    let rel = String(pkCurrent || '').slice(pkVolBase.length).replace(/^[\\/]+/,'').replace(/\\/g,'/');
+    $('fSub').value = rel;
+    pkClose();
+    validateTask();
+    toast(rel ? ('已选：盘里 ' + rel) : '已选：整块盘');
+    return;
+  }
   if (pkField) $(pkField).value = pkCurrent;
   localStorage.setItem('ls-pk-' + pkField + '-' + (pkPeer || 'local'), pkCurrent);
   pkClose();
