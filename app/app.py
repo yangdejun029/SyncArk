@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha53"
+APP_VERSION = "1.4.0-alpha54"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -399,10 +399,6 @@ def build_relay_steps(task, peer):
     bw = _bw_value(task.get("bwlimit"))
 
     work = relay_root() / (str(task.get("id") or "task") + "-" + time.strftime("%Y%m%d-%H%M%S"))
-    try:
-        work.mkdir(parents=True, exist_ok=True)
-    except Exception as e:
-        raise RuntimeError(f"中转目录建不出来：{work}（{e}）")
 
     def sftp_task(src, dst, direction):
         sub = dict(task)
@@ -427,6 +423,9 @@ def build_relay_steps(task, peer):
         rsrc = (task.get("src") or "").rstrip("/")
         if not rsrc:
             raise RuntimeError("要填对端上的源目录")
+        # 对端没这个目录时内置引擎会安静地"搬 0 个文件"并报成功，这里先挡一下
+        if not remote_isdir(peer, rsrc):
+            raise RuntimeError(f"对端没有这个目录：{peer.get('name')}:{rsrc}")
         spec = _remote_spec_of(task, "dst")
         steps = [
             {"label": f"{peer.get('name')}:{rsrc} → 本机中转 {work}",
@@ -437,6 +436,11 @@ def build_relay_steps(task, peer):
         ]
     else:
         raise RuntimeError("这条组合不需要中转")
+    # 目录放在校验之后建：参数不对时别留下空目录
+    try:
+        work.mkdir(parents=True, exist_ok=True)
+    except Exception as e:
+        raise RuntimeError(f"中转目录建不出来：{work}（{e}）")
     return steps, work
 
 
