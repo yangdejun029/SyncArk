@@ -182,3 +182,4 @@ Windows 上跑 Docker Desktop 是反着的：要开 Hyper-V / WSL2、要 `--netw
 | 1.4.0-alpha55 | 修：重构中转时把本机搬运任务误判成 rclone 命令行（NoneType 报错）；rclone 报错提示不再带 JSON 统计行 | 已发 |
 | 1.4.0-alpha56 | 导航「同步任务」徽标改成固定显示任务总数，颜色表达状态（在跑=蓝闪、有失败=红、平时灰），不再随状态换数字 | 已发 |
 | 1.4.0-alpha57 | 修：Docker 镜像里一直没装 paramiko，Linux / NAS 上「对端」整条链（含经本机中转）都跑不起来；顺带把缺依赖的报错说人话 | 已发 |
+| 1.4.0-alpha58 | 修：新配对的公钥要重建容器才生效（sshd 只认家目录那份拷贝），改成直读 /ssh/authorized_keys，配对完立刻能连 | 已发 |

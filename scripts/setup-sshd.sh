@@ -50,7 +50,8 @@ Port $SSH_PORT
 ListenAddress 0.0.0.0
 HostKey $HOST_KEY
 PidFile /run/sshd.pid
-AuthorizedKeysFile .ssh/authorized_keys
+# 直接读 /ssh/authorized_keys：配对是运行时写入的，指到家目录那份要重建容器才生效
+AuthorizedKeysFile /ssh/authorized_keys .ssh/authorized_keys
 PubkeyAuthentication yes
 PasswordAuthentication no
 KbdInteractiveAuthentication no
