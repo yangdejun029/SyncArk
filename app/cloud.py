@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -102,7 +103,7 @@ def probe_write(name, path=""):
     rel = str(path or "").strip().strip("/")
     base = f"{name}:" + (rel if rel else "")
     probe = base.rstrip("/") + "/.syncark-wtest"
-    tmp = "/tmp/.syncark-probe"
+    tmp = os.path.join(tempfile.gettempdir(), ".syncark-probe")   # Windows 没有 /tmp
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             f.write("syncark\n")
