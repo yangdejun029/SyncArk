@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha54"
+APP_VERSION = "1.4.0-alpha55"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -2384,7 +2384,10 @@ def run_task(task_id, manual=False):
         else:
             if not cmds:
                 raise RuntimeError(f"方向配置不合法：{direction}")
-            steps = [{"label": l, "kind": ("cloud" if is_cloud else "cmd"), "args": a}
+            # args 为 None 表示走内置引擎（本机搬运 / 对端），别当成 rclone 命令行
+            steps = [{"label": l,
+                      "kind": ("sftp" if a is None else ("cloud" if is_cloud else "cmd")),
+                      "args": a, "task": task, "peer": peer}
                      for l, a in cmds]
 
         total_files, total_size, last_code, ok, err = 0, "0", 0, True, ""
@@ -2554,7 +2557,8 @@ def run_task(task_id, manual=False):
                     line = line.strip()
                     if line.startswith("rsync:"):
                         tail = line
-                    elif line and not tail:
+                    elif line and not tail and not line.startswith("{"):
+                        # rclone 的 JSON 统计行不是报错原因，别拿它当提示
                         tail = line
                 if code == 255:
                     kind, hint = _classify_ssh_error(out)
