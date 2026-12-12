@@ -2636,10 +2636,10 @@ const DAV_TARGET = '__dav__';     // 目标 = 某台 WebDAV
 function setRemoteTargets(t){
   const opts = [`<option value="${LOCAL_PEER}">本机 · 拉回本机</option>`];
   (((S.cloud||{}).remotes)||[]).forEach(r=>{
-    opts.push(`<option value="${CLOUD_TARGET}">网盘 · ${esc(r)}</option>`);
+    opts.push(`<option value="${CLOUD_TARGET}:${esc(r)}">网盘 · ${esc(r)}</option>`);
   });
   ((((S.webdav||{}).items)||[])).forEach(x=>{
-    opts.push(`<option value="${DAV_TARGET}">WebDAV · ${esc(x.name || x.remote)}</option>`);
+    opts.push(`<option value="${DAV_TARGET}:${esc(x.id)}">WebDAV · ${esc(x.name || x.remote)}</option>`);
   });
   $('fPeer').innerHTML = opts.join('');
   const dk = t ? (t.dst_kind || '') : '';
@@ -2648,8 +2648,8 @@ function setRemoteTargets(t){
 
 function dstKind(){
   const v = ($('fPeer') && $('fPeer').value) || '';
-  if (v === CLOUD_TARGET) return 'cloud';
-  if (v === DAV_TARGET) return 'webdav';
+  if (v === CLOUD_TARGET || v.indexOf(CLOUD_TARGET + ':') === 0) return 'cloud';
+  if (v === DAV_TARGET || v.indexOf(DAV_TARGET + ':') === 0) return 'webdav';
   if (v === LOCAL_PEER || !v) return 'local';
   return 'peer';
 }
@@ -3136,7 +3136,10 @@ function onPeerChange(){
     if (srcDirSel) srcDirSel.closest('label').style.display = remote ? 'none' : '';
     if ($('dirHint')) $('dirHint').style.display = 'none';
     if (remote){
+      const want = $('fPeer').value.replace(/^(__dav__|__cloud__):?/, (m, k) => k === '__dav__' ? 'dav:' : 'cloud:');
       onDstRemote();
+      if (want && [...$('fDstRemote').options].some(o=>o.value === want)) $('fDstRemote').value = want;
+      validateTask();
       return;
     }
     if (window.cloudMode) onCloudDirChange(); else onDavDirChange();

@@ -170,3 +170,4 @@ Windows 上跑 Docker Desktop 是反着的：要开 Hyper-V / WSL2、要 `--netw
 | 1.4.0-alpha43 | 远端 → 远端（群晖 WebDAV → 飞牛 WebDAV 等）不再被"要填本机源目录"挡住 | 已发 |
 | 1.4.0-alpha44 | 表单支持「网盘/WebDAV → 本机 / 网盘 / WebDAV」：源是远端时目标可选本机或另一个远端，可直接对拷 | 已发 |
 | 1.4.0-alpha45 | 修：源是网盘/WebDAV 时「目标设备」被重置藏起来，实际选不到 WebDAV 目标 | 已发 |
+| 1.4.0-alpha46 | 源是远端时，目标那一栏自动对上刚选的那台 WebDAV/网盘 | 已发 |
