@@ -137,8 +137,15 @@ def _put(sftp, local, remote, size, state, on_bytes, mtime=None):
         with sftp.open(part, mode) as fdst:
             if done:
                 fdst.seek(done)
+            else:
+                # 流水线：不逐块等对端回执，实测把 Windows→NAS 从 2MB/s 拉到几十 MB/s。
+                # 续传时有 seek 偏移，不能用它。
+                try:
+                    fdst.set_pipelined(True)
+                except Exception:
+                    pass
             while True:
-                chunk = fsrc.read(262144)
+                chunk = fsrc.read(1048576)
                 if not chunk:
                     break
                 fdst.write(chunk)
@@ -165,10 +172,17 @@ def _get(sftp, remote, local, size, state, on_bytes, mtime=None):
             done = 0
     _ensure_local_dir(os.path.dirname(local) or ".")
     with sftp.open(remote, "rb") as fsrc:
-        fsrc.seek(done)
+        if done:
+            fsrc.seek(done)
+        else:
+            try:
+                fsrc.set_pipelined(True)
+                fsrc.prefetch(size)
+            except Exception:
+                pass
         with open(part, "ab" if done else "wb") as fdst:
             while True:
-                chunk = fsrc.read(262144)
+                chunk = fsrc.read(1048576)
                 if not chunk:
                     break
                 fdst.write(chunk)
