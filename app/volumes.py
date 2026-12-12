@@ -253,18 +253,35 @@ def list_volumes_windows():
         from ctypes import wintypes
 
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        bitmask = k32.GetLogicalDrives()
         DRIVE_REMOVABLE = 2
-        for i in range(26):
-            if not (bitmask >> i) & 1:
+        DRIVE_FIXED, DRIVE_REMOTE = 3, 4
+        # 先问系统"现在有哪些盘符"。但有些盘明明插着却不在这张表里：
+        # 带"需要修复"脏标志的盘、以及刚拔插过的盘，Windows 要等有人真的去访问它，
+        # 才会把挂载点挂上（真机踩过：资源管理器里能看到 D:，程序这边 GetLogicalDrives
+        # 一个盘都没有，插上就跑自然也不会触发）。所以对没进表的盘符再戳一下：
+        # 列一下它的根目录，系统就会把这块盘挂上来，之后照常认。
+        roots = [chr(ord("A") + i) + ":\\" for i in range(26)]
+        bitmask = k32.GetLogicalDrives()
+        live = []
+        for i, root in enumerate(roots):
+            if (bitmask >> i) & 1:
+                live.append(root)
                 continue
-            root = chr(ord("A") + i) + ":\\"
+            if i < 2:                       # A: / B: 老软驱位，不用管
+                continue
+            try:
+                os.listdir(root)            # 戳一下，逼系统挂载
+            except Exception:
+                continue
+            if k32.GetDriveTypeW(ctypes.c_wchar_p(root)) in (DRIVE_REMOVABLE, DRIVE_FIXED, DRIVE_REMOTE):
+                live.append(root)
+        for root in live:
             dtype = k32.GetDriveTypeW(ctypes.c_wchar_p(root))
-            if dtype not in (DRIVE_REMOVABLE, 3, 4):
+            if dtype not in (DRIVE_REMOVABLE, DRIVE_FIXED, DRIVE_REMOTE):
                 continue
             # 刚插上的那几秒，卷还没就绪，GetVolumeInformationW 会失败，
             # 于是卷序列号取空、fstype 也取空。这时候如果照报不误，上层拿到的
-            # 是一个"没有身份"的卷（key 退化成 path:D:\），盯着它的任务就对不上、
+            # 是一个"没有身份"的卷（key 退化成 path:D:\\），盯着它的任务就对不上、
             # 不触发（真机踩过：系统日志写着"检测到接入"，任务却一动不动）。
             # 所以这里多试几次；还是拿不到就这一轮先不报，等下一轮它带着卷序列号出现。
             label_buf = ctypes.create_unicode_buffer(261)
