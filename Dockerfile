@@ -5,9 +5,11 @@ FROM alpine:3.20
 # iproute2   算本机网段，做局域网自动发现
 # python3    Web 控制台（纯标准库，零第三方依赖）
 # rclone     网盘同步（一百多种后端：阿里云盘、百度网盘、OneDrive、S3、WebDAV…）
+# py3-paramiko 内置 SFTP 引擎（对端推拉、经本机中转全靠它，缺了整个「对端」都不工作）
 RUN apk add --no-cache \
         bash \
         python3 \
+        py3-paramiko \
         rclone \
         rsync \
         openssh-client \

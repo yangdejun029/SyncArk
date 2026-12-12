@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha56"
+APP_VERSION = "1.4.0-alpha57"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -2445,7 +2445,11 @@ def run_task(task_id, manual=False):
                 try:
                     import sftp_sync
                 except Exception as e:
-                    raise RuntimeError(f"内置同步引擎加载失败：{e}")
+                    hint = ""
+                    if "paramiko" in str(e):
+                        hint = ("（这个环境缺 SFTP 依赖 paramiko：官方镜像已自带，"
+                                "自己打包的请在容器里装 py3-paramiko）")
+                    raise RuntimeError(f"内置同步引擎加载失败：{e}{hint}")
                 sub = step["task"]
                 sub_peer = step["peer"]
                 code, out = sftp_sync.run(
