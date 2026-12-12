@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha34"
+APP_VERSION = "1.4.0-alpha35"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -2600,11 +2600,59 @@ def volumes_now():
     _VOL_PROBE["at"] = now
     fresh = probe_volumes_external()
     if fresh:
-        log_line("system", "这个进程看不到外接盘，换了个新进程去问，发现 "
-                           + str(len(fresh)) + " 个："
-                           + "、".join((v.get("name") or v.get("mountpoint") or "?") for v in fresh))
+        names = "、".join((v.get("name") or v.get("mountpoint") or "?") for v in fresh)
+        if names != _VOL_PROBE.get("last"):      # 同一件事只记一次，别刷日志
+            _VOL_PROBE["last"] = names
+            log_line("system", f"这个进程看不到外接盘，换了个新进程去问，发现 {len(fresh)} 个：{names}"
+                               "（Windows 拔插后的老毛病，必要时会自动重启一次）")
         return fresh
+    _VOL_PROBE["last"] = ""
     return vols
+
+
+def volume_blind(v):
+    """探针说这块盘在，这个进程自己却打不开它的目录。
+
+    Windows 上拔了再插，长期跑着的进程会一直抱着旧的盘视图：GetLogicalDrives 里没它、
+    os.path.isdir("D:\\") 也报不存在，但新开的进程一切正常（真机实测：
+    资源管理器、python、程序自己的探针都能看到，只有主进程瞎）。
+    这种进程级的老花，唯一的解法是换一个新进程——所以直接自动重启一次。
+    """
+    mp = (v.get("mountpoint") or "").rstrip("\\")
+    if not mp:
+        return False
+    return not os.path.isdir(mp)
+
+
+_restarting = {"flag": False}
+
+
+def self_restart(reason):
+    """自己重启一次：起一个新进程，接着老进程退出。"""
+    if _restarting["flag"]:
+        return
+    _restarting["flag"] = True
+    log_line("system", f"{reason}；3 秒后自动重启一次，重启完会补跑「插上就跑」的任务")
+    running_now = [t for t in list(cfg.get("tasks", [])) if running.get(t["id"])]
+    if running_now:
+        log_line("system", "现在还有任务在跑，等它们跑完再重启")
+    def _do():
+        for _ in range(60):
+            if not [t for t in list(cfg.get("tasks", [])) if running.get(t["id"])]:
+                break
+            time.sleep(2)
+        time.sleep(1.5)
+        try:
+            flags = 0x08000000 if IS_WIN else 0
+            subprocess.Popen([_sys.executable] + (["--silent"] if IS_WIN else []),
+                             creationflags=flags, close_fds=True)
+        except Exception as e:
+            log_line("system", f"自动重启没起来：{e}，请手动退出再打开一次")
+            _restarting["flag"] = False
+            return
+        time.sleep(2)
+        os._exit(0)
+    threading.Thread(target=_do, daemon=True).start()
 
 
 def fire_attach(v):
@@ -2620,6 +2668,12 @@ def fire_attach(v):
             continue
         if t.get("volume_key") not in (v.get("key"), v.get("label"), v.get("uuid"), mp):
             near.append(t)
+            continue
+        if volume_blind(v):
+            # 盘是插上了，但这个进程已经打不开它（拔插后进程视图变旧），
+            # 硬跑只会报"目录不存在"。重启一次世界就对了。
+            log_line(t["id"], f"{label} 插上了，但这个进程已经看不到它的目录（{mp}），这次先不跑")
+            self_restart(f"{label} 插上了，但这个进程的盘视图还停在拔之前")
             continue
         if start_task_async(t["id"], manual=False):
             hit.append(t["id"])
@@ -2653,12 +2707,16 @@ def poll_local_volumes():
     # 而 run_task 要靠 local_volumes 把卷标换算成挂载点。顺序反过来就会
     # "日志写着插上了、任务却没跑"（真机踩过：同一块盘连续插拔三次只跑成功第一次）。
     local_volumes = vols
-    if local_vol_keys is not None:
-        for v in vols:
-            if v.get("key") and v["key"] not in local_vol_keys:
-                label = v.get("label") or v.get("name") or "未命名卷"
+    first = local_vol_keys is None
+    for v in vols:
+        if v.get("key") and v["key"] not in (local_vol_keys or set()):
+            label = v.get("label") or v.get("name") or "未命名卷"
+            if first:
+                # 程序刚起来时已经插着的盘也要跑一遍：不然一重启，"插上就跑"就漏了
+                log_line("system", f"启动时已经插着：{label} → {v.get('mountpoint')}")
+            else:
                 log_line("system", f"检测到接入：{label} → {v.get('mountpoint')}")
-                fired += fire_attach(v)
+            fired += fire_attach(v)
     local_vol_keys = keys
     return fired
 
