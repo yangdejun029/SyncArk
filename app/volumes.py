@@ -217,14 +217,18 @@ def list_volumes_windows():
                 continue
             label_buf = ctypes.create_unicode_buffer(261)
             fs_buf = ctypes.create_unicode_buffer(261)
-            k32.GetVolumeInformationW(ctypes.c_wchar_p(root), label_buf, 261, None, None, None, fs_buf, 261)
+            serial = wintypes.DWORD(0)
+            k32.GetVolumeInformationW(ctypes.c_wchar_p(root), label_buf, 261,
+                                      ctypes.byref(serial), None, None, fs_buf, 261)
             free = ctypes.c_ulonglong(0)
             total = ctypes.c_ulonglong(0)
             k32.GetDiskFreeSpaceExW(ctypes.c_wchar_p(root),
                                     ctypes.byref(free), ctypes.byref(total), None)
+            # 卷序列号当身份：盘没卷标时也能认出来，换个盘符插进来照样对得上
+            uuid = f"{serial.value:08X}" if serial.value else ""
             vols.append({
                 "name": root[:2], "device": root, "label": label_buf.value or "",
-                "uuid": "", "fstype": fs_buf.value or "", "mountpoint": root,
+                "uuid": uuid, "fstype": fs_buf.value or "", "mountpoint": root,
                 "size": int(total.value), "total": int(total.value), "free": int(free.value),
                 "rm": dtype == DRIVE_REMOVABLE, "hotplug": dtype == DRIVE_REMOVABLE,
                 "model": "", "tran": "usb" if dtype == DRIVE_REMOVABLE else "",
