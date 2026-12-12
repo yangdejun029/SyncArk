@@ -38,7 +38,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha1"
+APP_VERSION = "1.4.0-alpha2"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -521,8 +521,11 @@ def local_ip():
 
 
 def ssh_prefix(peer, key=KEY_FILE):
+    # Windows 的 ssh.exe 默认从 stdin 读东西转发给对端，stdin 是管道时会一直挂住不返回
+    # （真机实测：不加 -n 卡死 120 秒以上，加上 274ms 就回来）。-n 让它不碰 stdin。
+    extra = ["-n"] if IS_WIN else []
     return [
-        SSH_BIN, "-p", str(peer.get("port", SSH_PORT)), "-i", str(key),
+        SSH_BIN] + extra + ["-p", str(peer.get("port", SSH_PORT)), "-i", str(key),
         "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
         "-o", f"UserKnownHostsFile={KNOWN_HOSTS}", "-o", "ConnectTimeout=5",
         "-o", "ServerAliveInterval=30", "-o", "LogLevel=ERROR",
