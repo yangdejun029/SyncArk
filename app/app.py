@@ -29,11 +29,20 @@ try:
 except Exception:      # 卷检测只是可选能力，导不进来不能拖垮主程序
     _list_volumes = None
 try:
+    import plat
+except Exception:      # 平台层抽不出来也不能拖垮主程序，退回 Linux 容器的老假设
+    plat = None
+
+try:
     import cloud as cloud_mod
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.3.12"
+APP_VERSION = "1.4.0-alpha1"
+IS_WIN = bool(plat and plat.IS_WIN)
+RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
+SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
+SSH_KEYGEN_BIN = os.environ.get("SSH_KEYGEN_BIN") or (plat.SSH_KEYGEN_BIN if plat else "ssh-keygen")
 
 # 功能模块：界面显隐 + 后端是否加载，都由它们决定
 # base 永远开着（同舟最小可用的形态就是"本机目录搬运"）
@@ -73,9 +82,11 @@ SRC_KINDS = {
     "phone":     {"label": "手机", "icon": "📱", "ready": False},
 }
 TRIGGERS = {"interval": "按间隔", "manual": "仅手动", "attach": "插上就跑"}
-CONFIG_DIR = Path(os.environ.get("CONFIG_DIR", "/config"))
-DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
-SSH_DIR = Path(os.environ.get("SSH_DIR", "/ssh"))
+_PLAT_HOME = plat.app_home() if plat else Path("/config")
+_PLAT_DATA = plat.default_data_dir() if plat else Path("/data")
+CONFIG_DIR = Path(os.environ.get("CONFIG_DIR", str(_PLAT_HOME)))
+DATA_DIR = Path(os.environ.get("DATA_DIR", str(_PLAT_DATA)))
+SSH_DIR = Path(os.environ.get("SSH_DIR", str(_PLAT_HOME / "ssh")))
 WEB_PORT = int(os.environ.get("WEB_PORT", "18089"))
 WEB_ROOT = Path(os.environ.get("WEB_ROOT", "/app/web"))
 SSHD_CTL = os.environ.get("SSHD_CTL", "/opt/lansync/sshd-ctl.sh")
@@ -85,7 +96,9 @@ CONFIG_FILE = CONFIG_DIR / "config.json"
 KEYS_DIR = SSH_DIR / "keys"
 KEY_FILE = KEYS_DIR / "id_ed25519"
 AUTH_KEYS = SSH_DIR / "authorized_keys"
-KNOWN_HOSTS = Path(os.environ.get("KNOWN_HOSTS", "/root/.ssh/known_hosts"))
+# Linux 容器里沿用老位置（已配对主机的指纹都在那）；Windows 没好地方就放 SSH_DIR
+KNOWN_HOSTS = Path(os.environ.get("KNOWN_HOSTS",
+                                  str(SSH_DIR / "known_hosts") if IS_WIN else "/root/.ssh/known_hosts"))
 LOG_DIR = CONFIG_DIR / "logs"
 HISTORY_DIR = CONFIG_DIR / "history"
 HISTORY_KEEP = 200
@@ -509,18 +522,34 @@ def local_ip():
 
 def ssh_prefix(peer, key=KEY_FILE):
     return [
-        "ssh", "-p", str(peer.get("port", SSH_PORT)), "-i", str(key),
+        SSH_BIN, "-p", str(peer.get("port", SSH_PORT)), "-i", str(key),
         "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
         "-o", f"UserKnownHostsFile={KNOWN_HOSTS}", "-o", "ConnectTimeout=5",
         "-o", "ServerAliveInterval=30", "-o", "LogLevel=ERROR",
     ]
 
 
+def _gen_keypair_py():
+    """Windows 上没有 ssh-keygen：直接用密码学库生成标准 OpenSSH 格式的 ed25519，
+    和 Linux 版生成的密钥一模一样，对端配对逻辑完全不用改。"""
+    from cryptography.hazmat.primitives import serialization as ser
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    k = ed25519.Ed25519PrivateKey.generate()
+    KEY_FILE.write_bytes(k.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.OpenSSH,
+                                         ser.NoEncryption()))
+    pub = k.public_key().public_bytes(ser.Encoding.OpenSSH, ser.PublicFormat.OpenSSH).decode()
+    (KEYS_DIR / "id_ed25519.pub").write_text(pub + " syncark\n", "utf-8")
+
+
 def ensure_keypair():
     KEYS_DIR.mkdir(parents=True, exist_ok=True)
+    if IS_WIN:
+        if not KEY_FILE.exists():
+            _gen_keypair_py()
+        return
     KEY_FILE.chmod(0o600) if KEY_FILE.exists() else None
     if not KEY_FILE.exists():
-        subprocess.run(["ssh-keygen", "-t", "ed25519", "-N", "", "-C", "syncark",
+        subprocess.run([SSH_KEYGEN_BIN, "-t", "ed25519", "-N", "", "-C", "syncark",
                         "-f", str(KEY_FILE), "-q"], check=True)
         KEY_FILE.chmod(0o600)
         (KEYS_DIR / "id_ed25519.pub").chmod(0o644)
@@ -613,6 +642,8 @@ _MOUNT_SKIP_PREFIX = ("/proc", "/sys", "/dev", "/run", "/etc", "/usr", "/lib",
 
 
 def _mount_roots():
+    if IS_WIN:
+        return [DATA_DIR] if DATA_DIR.exists() else [Path.home()]
     """容器里 bind mount 进来的目录，从 /proc/self/mounts 里捡出来当浏览根。
 
     这样 compose 里多加几个 volumes，目录浏览器就自动能看到，不用去改 BROWSE_ROOTS。
@@ -1274,9 +1305,21 @@ def _bw_value(v):
     return f"{num}{unit}" if unit else num
 
 
+def exclude_patterns(task):
+    """任务的排除规则（rsync 和 Windows 内置引擎共用，保证两边一致）。"""
+    pats = [".rsync-partial", ARCHIVE_NAME]
+    if task.get("skip_temp", DEFAULT_SKIP_TEMP):
+        pats += list(TEMP_PATTERNS)
+        for pat in str(task.get("temp_patterns", "")).replace(",", " ").split():
+            pats.append(pat if any(c in pat for c in "*?") else f"*{pat}")
+    if task.get("skip_sysjunk", DEFAULT_SKIP_SYSJUNK):
+        pats += list(SYSJUNK_PATTERNS)
+    pats += str(task.get("excludes", "")).split()
+    return pats
+
+
 def _opts(task):
-    o = ["rsync", "-a", "--numeric-ids", "--human-readable", "--stats", "--modify-window=2",
-         "--exclude=.rsync-partial", f"--exclude={ARCHIVE_NAME}"]
+    o = [RSYNC_BIN, "-a", "--numeric-ids", "--human-readable", "--stats", "--modify-window=2"]
     # 历史明细：让 rsync 报出每个变更项（>f 传输 / *deleting 删除），只影响输出不影响行为
     if task.get("hist_files"):
         o += ["--itemize-changes", "--out-format=%i|%n"]
@@ -1303,18 +1346,15 @@ def _opts(task):
     _bw = _bw_value(task.get("bwlimit"))
     if _bw:
         o.append(f"--bwlimit={_bw}")
-    if task.get("skip_temp", DEFAULT_SKIP_TEMP):
-        for pat in TEMP_PATTERNS:
-            o.append(f"--exclude={pat}")
-        for pat in str(task.get("temp_patterns", "")).replace(",", " ").split():
-            o.append(f"--exclude={pat}" if any(c in pat for c in "*?") else f"--exclude=*{pat}")
-    if task.get("skip_sysjunk", DEFAULT_SKIP_SYSJUNK):
-        for pat in SYSJUNK_PATTERNS:
-            o.append(f"--exclude={pat}")
-    for pat in str(task.get("excludes", "")).split():
+    for pat in exclude_patterns(task):
         o.append(f"--exclude={pat}")
     o += str(task.get("extra", "")).split()
     return o
+
+
+def rp(p):
+    """给 rsync 用的本机路径写法：Windows 上反斜杠会被当成转义符吃掉。"""
+    return plat.rsync_path(p) if plat else str(p)
 
 
 def build_commands(task, peer):
@@ -1345,7 +1385,7 @@ def build_commands(task, peer):
             o += ["--backup", f"--backup-dir={ARCHIVE_NAME}/{stamp}"]
         label = f"推送 {src} → {dst}" if local else f"推送 {src} → {who}:{dst}"
         if local:
-            cmds.append((label, o + [f"{src}/", f"{dst}/"]))
+            cmds.append((label, o + [f"{rp(src)}/", f"{rp(dst)}/"]))
         else:
             cmds.append((label, o + ["-e", ssh_cmd, f"{src}/", f"{SYNC_USER}@{peer['host']}:{dst}/"]))
 
@@ -1358,19 +1398,21 @@ def build_commands(task, peer):
         if task.get("delete"):
             o.append("--delete")
         if task.get("keep_versions"):
-            o += ["--backup", f"--backup-dir={dst}/{ARCHIVE_NAME}/{stamp}"]
+            o += ["--backup", f"--backup-dir={rp(dst)}/{ARCHIVE_NAME}/{stamp}"]
         cmds.append((f"拉取 {peer['name']}:{src} → 本机 {dst}",
-                     o + ["-e", ssh_cmd, f"{SYNC_USER}@{peer['host']}:{src}/", f"{dst}/"]))
+                     o + ["-e", ssh_cmd, f"{SYNC_USER}@{peer['host']}:{src}/", f"{rp(dst)}/"]))
 
     elif direction == "both":
         # 双向的第二趟：把对端 dst 上的改动并回本机 src
         o = _opts(task)
         if local:
             return cmds
-        o += ["--update", "--backup", f"--backup-dir={src}/{ARCHIVE_NAME}/{stamp}"]
+        o += ["--update", "--backup", f"--backup-dir={rp(src)}/{ARCHIVE_NAME}/{stamp}"]
         cmds.append((f"回传 {peer['name']}:{dst} → {src}",
-                     o + ["-e", ssh_cmd, f"{SYNC_USER}@{peer['host']}:{dst}/", f"{src}/"]))
+                     o + ["-e", ssh_cmd, f"{SYNC_USER}@{peer['host']}:{dst}/", f"{rp(src)}/"]))
 
+    if IS_WIN:
+        return [(label, None) for label, _ in cmds]
     return cmds
 
 
@@ -1802,6 +1844,13 @@ def repair_peer(peer_id, code):
 
 
 def _stat(path):
+    if IS_WIN:                      # Windows 没有 uid/gid 这套，只看得到大小和时间
+        try:
+            st = os.stat(path)
+            return {"ok": True, "size": st.st_size, "mtime": int(st.st_mtime),
+                    "mode": "dir" if os.path.isdir(path) else "file", "owner": ""}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
     import grp
     import pwd
     import stat as _st
@@ -2121,7 +2170,22 @@ def run_task(task_id, manual=False):
                 if info.get("pct", 0) >= 100:
                     cur["phase"] = "收尾中"
 
-            if is_cloud:
+            if args is None:
+                try:
+                    import sftp_sync
+                except Exception as e:
+                    raise RuntimeError(f"内置同步引擎加载失败：{e}")
+                task["_key_file"] = str(KEY_FILE)
+                code, out = sftp_sync.run(
+                    task, peer, exclude_patterns(task),
+                    log=lambda m: log_line(task_id, m),
+                    on_progress=on_progress,
+                    should_stop=lambda: not running.get(task_id))
+                if code == 255:
+                    kind, hint = _classify_ssh_error(out)
+                    raise RuntimeError(f"连不上对端：{hint}")
+                f1, s1 = parse_stats(out)
+            elif is_cloud:
                 def on_cloud_line(line, _sid=task_id):
                     info = cloud_mod.parse_stats_line(line)
                     if not info:
@@ -2715,6 +2779,9 @@ SSH_HOME = Path(os.environ.get("SSH_HOME", f"/home/{SYNC_USER}/.ssh"))
 
 
 def ensure_sync_account():
+    """Windows 版不做接收端（对端往这台机器推），没有 sshd 也没有同步账号这回事。"""
+    if IS_WIN:
+        return
     """同步账号必须是"能用密钥登录"的普通账号。
 
     基础镜像里自带一个 sync 系统账号（家目录 /sbin、密码锁定），
@@ -2875,6 +2942,8 @@ def remove_authorized_key(key):
 
 
 def sshd_ctl(action):
+    if IS_WIN:
+        return
     try:
         subprocess.run(["bash", SSHD_CTL, action], capture_output=True, timeout=20)
     except Exception:
@@ -2882,6 +2951,8 @@ def sshd_ctl(action):
 
 
 def sshd_running():
+    if IS_WIN:
+        return False
     try:
         r = subprocess.run(["bash", SSHD_CTL, "status"], capture_output=True, text=True, timeout=10)
         return "running" in (r.stdout or "")

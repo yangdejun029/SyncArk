@@ -1,0 +1,33 @@
+# PyInstaller 打包配置：在 Windows 上 pyinstaller syncark-win.spec
+# 产物 dist/SyncArk/SyncArk.exe（目录版，启动快；整个目录一起发）
+import sys
+from PyInstaller.utils.hooks import collect_submodules
+
+hidden = ["plat", "sftp_sync", "cloud"] + collect_submodules("paramiko") + collect_submodules("cryptography")
+
+a = Analysis(
+    ["app/run_win.py"],
+    pathex=["app"],
+    binaries=[],
+    datas=[("app/web", "web")],
+    hiddenimports=hidden,
+    hookspath=[],
+    runtime_hooks=[],
+    excludes=["tkinter", "matplotlib", "numpy", "pandas", "PIL"],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="SyncArk",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=True,
+    icon=None,
+)
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="SyncArk")
