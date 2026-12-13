@@ -4680,7 +4680,8 @@ async function delTask(id){
 }
 async function runTask(id){
   const r = await api('/api/tasks/run', {id});
-  toast(r.ok ? '已开始同步，稍后看结果' : (r.error||'启动失败'));
+  if (r.ok && r.queued) toast(r.note || '前面的任务跑完就自动开始这一轮');
+  else toast(r.ok ? '已开始同步，稍后看结果' : (r.error||'启动失败'));
   setTimeout(refresh, 1200);
 }
 

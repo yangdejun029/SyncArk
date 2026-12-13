@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha93"
+APP_VERSION = "1.4.0-alpha94"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -276,6 +276,8 @@ agent_seen = {"host": "", "platform": "", "last_seen": 0}
 deleted_tids = set()     # 刚被删掉的任务：跑完收尾还会往里写日志/历史，得拦住
 start_lock = threading.Lock()
 pending_start = set()      # 已受理、还没真正开跑的任务，防止同一个任务被连点两次
+_run_queue = []            # 并发满了还点了「立即运行」的任务，排队等空位
+_run_queue_lock = threading.Lock()
 
 
 # ---------------------------------------------------------------- 配置
@@ -2081,12 +2083,50 @@ def notify_channels():
     return chans
 
 
+_NOTIFY_GUARD = {"key_at": {}, "hour_at": 0.0, "hour_n": 0}
+
+
+def notify_guard_ok(text):
+    """同类通知别刷屏。
+
+    真机踩过：群晖关机那 20 分钟，企业微信每 30-40 秒被推一条「对端离线」，
+    一晚上几十条。改成同样的内容 30 分钟内只发一次，且一小时最多 12 条。
+    """
+    n = cfg.get("notify") or {}
+    try:
+        win = max(1, int(n.get("dedupe_min") or 30)) * 60
+    except Exception:
+        win = 1800
+    try:
+        cap = max(1, int(n.get("hour_cap") or 12))
+    except Exception:
+        cap = 12
+    now = time.time()
+    key = "\n".join((text or "").strip().splitlines()[:2])[:200]
+    if now - _NOTIFY_GUARD["key_at"].get(key, 0.0) < win:
+        log_line("system", "同类通知刚发过，这次跳过（防刷屏）")
+        return False
+    if now - _NOTIFY_GUARD["hour_at"] > 3600:
+        _NOTIFY_GUARD["hour_at"] = now
+        _NOTIFY_GUARD["hour_n"] = 0
+    if _NOTIFY_GUARD["hour_n"] >= cap:
+        log_line("system", "一小时内的通知已达上限，这条先压住（防刷屏）")
+        return False
+    if len(_NOTIFY_GUARD["key_at"]) > 500:
+        _NOTIFY_GUARD["key_at"] = {k: v for k, v in _NOTIFY_GUARD["key_at"].items() if now - v < win}
+    _NOTIFY_GUARD["key_at"][key] = now
+    _NOTIFY_GUARD["hour_n"] += 1
+    return True
+
+
 def send_notify(text, title="同舟 SyncArk"):
     n = cfg.get("notify") or {}
     if not n.get("enabled"):
         return False
     chans = notify_channels()
     if not chans:
+        return False
+    if not notify_guard_ok(text):
         return False
     ok_any = False
     for ch in chans:
@@ -3665,6 +3705,42 @@ def run_task(task_id, manual=False):
                     save_config()
         except Exception:
             pass
+
+
+def queue_run_when_free(task_id, manual=True, wait_limit=3600):
+    """并发槽满了不直接拒绝，先排队，等前面的跑完自动开始。
+
+    以前这里只回一句「同时最多跑 1 个任务」，小白点了「立即运行」看到失败，
+    以为是程序坏了；其实只是别的任务占着（比如某轮卡在掉线的网盘上）。
+    """
+    with _run_queue_lock:
+        if task_id in _run_queue:
+            return max(1, len(_run_queue))
+        _run_queue.append(task_id)
+        pos = len(_run_queue)
+
+    def go():
+        end = time.time() + wait_limit
+        while time.time() < end:
+            with start_lock:
+                busy = bool(running.get(task_id)) or task_id in pending_start
+                free = running_count() < max_parallel()
+            if busy:
+                return
+            if free and start_task_async(task_id, manual):
+                with _run_queue_lock:
+                    if task_id in _run_queue:
+                        _run_queue.remove(task_id)
+                log_line(task_id, "轮到空位了，这一轮手动触发开始跑")
+                return
+            time.sleep(2)
+        with _run_queue_lock:
+            if task_id in _run_queue:
+                _run_queue.remove(task_id)
+        log_line(task_id, f"等了 {int(wait_limit // 60)} 分钟一直没有空位，这一轮手动触发放弃了")
+
+    threading.Thread(target=go, daemon=True).start()
+    return pos
 
 
 def running_count():
@@ -5934,11 +6010,14 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/tasks/run":
             tid = d.get("id")
             if running.get(tid) or tid in pending_start:
-                return self.send_json({"ok": False, "error": "这一轮还没跑完"})
-            if not start_task_async(tid, manual=True):
-                return self.send_json({"ok": False,
-                                       "error": f"同时最多跑 {max_parallel()} 个任务，先等手上的跑完（去设置里能调高）"})
-            return self.send_json({"ok": True})
+                return self.send_json({"ok": False, "error": "这一轮还没跑完，等它结束"})
+            if start_task_async(tid, manual=True):
+                return self.send_json({"ok": True})
+            # 并发满了：排队，别让用户看到一个「失败」
+            pos = queue_run_when_free(tid, manual=True)
+            return self.send_json({"ok": True, "queued": True, "ahead": pos,
+                                   "note": f"现在有 {running_count()} 个任务在跑，这一轮已排队（第 {pos} 个），"
+                                           f"前面的跑完会自动开始"})
 
         if p == "/api/settings":
             browse_extra_bad = []
