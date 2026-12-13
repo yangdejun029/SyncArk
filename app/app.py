@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.5.0-alpha113"
+APP_VERSION = "1.5.0-alpha114"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -1080,11 +1080,14 @@ def firewall_rule_exists(refresh=False):
         return _FW_CACHE["ok"]
     ok = False
     try:
+        # 中文 Windows 下 netsh 输出是 GBK，用 text=True 解码会抛异常，
+        # 这里只按字节找规则名，跟控制台语言无关。
         r = subprocess.run(["netsh", "advfirewall", "firewall", "show", "rule",
                             f"name={FIREWALL_RULE}"],
-                           capture_output=True, text=True, timeout=15,
+                           capture_output=True, timeout=15,
                            creationflags=(0x08000000 if IS_WIN else 0))
-        ok = FIREWALL_RULE in ((r.stdout or "") + (r.stderr or "")) and r.returncode == 0
+        blob = (r.stdout or b"") + (r.stderr or b"")
+        ok = FIREWALL_RULE.encode() in blob and r.returncode == 0
     except Exception:
         ok = False
     _FW_CACHE["at"] = now
@@ -1102,7 +1105,7 @@ def firewall_open():
              "dir=in", "action=allow", "protocol=TCP",
              f"localport={WEB_PORT}", "profile=any"]
     try:
-        subprocess.run(["netsh"] + parts, capture_output=True, text=True, timeout=20,
+        subprocess.run(["netsh"] + parts, capture_output=True, timeout=20,
                        creationflags=0x08000000)
     except Exception:
         pass
@@ -1112,7 +1115,7 @@ def firewall_open():
     ps = f"Start-Process -FilePath netsh -ArgumentList {arg} -Verb RunAs -Wait -WindowStyle Hidden"
     try:
         subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                       capture_output=True, text=True, timeout=180,
+                       capture_output=True, timeout=180,
                        creationflags=0x08000000)
     except Exception as e:
         return False, f"提权没成功：{e}"
