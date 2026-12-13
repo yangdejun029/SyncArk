@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.5.0-alpha114"
+APP_VERSION = "1.5.0-alpha115"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -3012,13 +3012,92 @@ def _mount_points():
     return pts
 
 
+def _port_open(port):
+    try:
+        c = socket.create_connection(("127.0.0.1", int(port)), timeout=1.5)
+        c.close()
+        return True
+    except Exception:
+        return False
+
+
+def _rclone_status():
+    """网盘和 WebDAV 都靠 rclone，Windows 上它跟主程序放在同一个目录。"""
+    import shutil
+    cands = []
+    if IS_WIN:
+        cands.append(str(Path(_sys.executable).parent / "rclone.exe"))
+    w = shutil.which("rclone")
+    if w:
+        cands.append(w)
+    for c in cands:
+        if not c:
+            continue
+        if not (Path(c).exists() or shutil.which(c)):
+            continue
+        try:
+            r = subprocess.run([c, "version"], capture_output=True, timeout=10,
+                               creationflags=(0x08000000 if IS_WIN else 0))
+            lines = (r.stdout or b"").decode("utf-8", "ignore").splitlines()
+            if r.returncode == 0 and lines:
+                return True, lines[0].strip()
+        except Exception:
+            continue
+    return False, "没找到 rclone"
+
+
+def selfcheck_win(items):
+    """Windows 原生版没有容器，挂载/sshd 那套检查在这里全都不成立，换成本机该看的几项。"""
+    def add(name, ok, detail, fix=""):
+        items.append({"name": name, "ok": bool(ok), "detail": str(detail), "fix": fix})
+
+    for path, why in ((CONFIG_DIR, "任务、配对记录、设置"),
+                      (DATA_DIR, "同步中转和收件箱")):
+        ok = False
+        det = ""
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            probe = path / ".selfcheck_probe"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink()
+            ok = True
+            det = f"{path} 能读能写（{why}）"
+        except Exception as e:
+            det = f"{path} 写不进去：{e}"
+        add(f"{path} 可读写", ok, det,
+            "" if ok else "换一个你有权限的目录，或看看杀毒软件是不是把这个文件夹锁住了")
+
+    listening = _port_open(WEB_PORT)
+    add(f"控制台端口 {WEB_PORT} 在监听", listening,
+        "本机能连上自己的控制台" if listening else "端口没起来，界面可能也打不开",
+        "" if listening else "退出 SyncArk（托盘右键退出）再启动一次")
+
+    fw = firewall_rule_exists()
+    add("防火墙已放行手机上传", fw,
+        "已放行，手机扫二维码能连进来" if fw else "没放行，手机扫码会一直转圈打不开",
+        "" if fw else "在「手机」卡片里点「一键放行防火墙」")
+
+    rk, rv = _rclone_status()
+    add("rclone 可用（网盘、WebDAV 要用）", rk, rv,
+        "" if rk else "重装一次安装包，rclone.exe 应该和主程序在一起")
+
+    add("这是 Windows 原生版", True,
+        "不涉及容器和挂载，数据和配置都在本机的 SyncArkData 目录里")
+    return items
+
+
 def selfcheck():
-    mp = _mount_points()
     items = []
 
     def add(name, ok, detail, fix=""):
         items.append({"name": name, "ok": bool(ok), "detail": str(detail), "fix": fix})
 
+    if IS_WIN:
+        selfcheck_win(items)
+        return {"ok": all(x["ok"] for x in items), "items": items, "version": APP_VERSION,
+                "node_name": cfg.get("node_name", ""), "platform": "windows"}
+
+    mp = _mount_points()
     for path, why in (
         (CONFIG_DIR, "任务、配对记录、设置都存在这里，没挂载的话容器一重启就全没了"),
         (SSH_DIR, "密钥和主机指纹存在这里，没挂载的话每次重启对方都要重新信任本机"),
