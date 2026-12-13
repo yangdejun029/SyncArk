@@ -97,6 +97,12 @@
     <ul id="list"></ul>
     <div class="empty" id="emptyTip">还没有选文件</div>
   </div>
+
+  <div class="card" id="recCard" hidden>
+    <div class="row"><b style="font-size:13.5px">最近同步</b><span class="hint" style="margin:0" id="recAt"></span></div>
+    <ul id="recList"></ul>
+    <div class="empty" id="recEmpty" style="padding:8px 0">还没跑过</div>
+  </div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -136,7 +142,8 @@ async function boot(){
     INFO = j;
     $('nodeName').textContent = j.node_name || '这台机器';
     $('subline').textContent = '同舟 ' + (j.version || '') + ' · 单文件上限 ' + j.max_mb + ' MB';
-    const sel = $('dirSel');
+    renderRecent();
+  const sel = $('dirSel');
     sel.innerHTML = j.dirs.map(d=>`<option value="${d.path.replace(/"/g,'&quot;')}">${d.label} · ${d.path}</option>`).join('');
     // 扫码时带了目录就直接选好；没带就是第一个（收件箱）
     const want = qs.get('dir') || '';
@@ -153,6 +160,43 @@ function showDir(){
   const d = (INFO.dirs || []).find(x=>x.path === $('dirSel').value) || {};
   $('dirHint').textContent = '落在 ' + $('dirSel').value + (typeof d.free === 'number' ? '（剩 ' + fmt(d.free) + '）' : '');
 }
+
+function relTime(ts){
+  if (!ts) return '';
+  const d = Math.max(0, Date.now()/1000 - ts);
+  if (d < 60) return '刚刚';
+  if (d < 3600) return Math.floor(d/60) + ' 分钟前';
+  if (d < 86400) return Math.floor(d/3600) + ' 小时前';
+  return Math.floor(d/86400) + ' 天前';
+}
+
+function renderRecent(){
+  const box = $('recCard'), ul = $('recList'), empty = $('recEmpty');
+  const rows = (INFO && INFO.recent) || [];
+  if (!rows.length){ box.hidden = true; return; }
+  box.hidden = false;
+  empty.hidden = rows.length > 0;
+  $('recAt').textContent = relTime(rows[0].at);
+  ul.innerHTML = rows.map(r=>{
+    const ok = r.state === 'ok';
+    const bad = r.state === 'error';
+    const tag = ok ? '<span class="badge" style="background:#e7f7ec;color:#16a34a">成功</span>'
+              : bad ? '<span class="badge" style="background:#fdecec;color:#dc2626">失败</span>'
+              : '<span class="badge">待跑</span>';
+    return `<li class="b"><div class="row"><span class="nm">${esc(r.name)}</span>${tag}</div>
+      <div class="sz">${ok ? r.files + ' 个文件 · ' + r.size : (bad ? esc(r.error || '出错了') : '还没跑')} · ${relTime(r.at)}</div></li>`;
+  }).join('');
+}
+
+async function refreshRecent(){
+  try{
+    const r = await fetch('/api/m/info?t=' + encodeURIComponent(TOKEN), {credentials:'omit', cache:'no-store'});
+    const j = await r.json();
+    if (j && j.ok){ INFO = j; renderRecent(); }
+  }catch(e){}
+}
+
+setInterval(()=>{ if (INFO && !document.hidden) refreshRecent(); }, 5000);
 
 function addFiles(files){
   if (!files || !files.length) return;
@@ -217,6 +261,9 @@ function pump(){
       const st = job.li.querySelector('.st');
       st.className = 'st ok'; st.textContent = '已存到 ' + j.name + (j.name !== job.file.name ? '（重名，改了名）' : '');
       running = false; pump();
+      // 传完过几秒看一眼同步结果（自动触发是 8 秒防抖，多刷两次）
+      setTimeout(refreshRecent, 12000);
+      setTimeout(refreshRecent, 25000);
     }else{
       fail(job, j.error || ('服务器返回 ' + xhr.status));
     }

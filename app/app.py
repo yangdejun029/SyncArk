@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha86"
+APP_VERSION = "1.4.0-alpha87"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -381,6 +381,8 @@ def load_config():
         mb["dirs"] = []
     if "auto" not in mb:
         mb["auto"] = False
+    if not isinstance(mb.get("keep_days"), int):
+        mb["keep_days"] = 0
     # desired 是「期望它跑还是不跑」，先跟实际状态对齐。以后总舵下发就是改这个字段，
     # 本地 reconcile 再拿它跟真实状态比，不需要另开一套数据结构。
     for t in cfg.get("tasks", []):
@@ -4413,7 +4415,7 @@ def mobile_conf():
     inbox = m.get("inbox") or str(DATA_DIR / "inbox")
     dirs = [d for d in (m.get("dirs") or []) if isinstance(d, str) and d.strip()]
     return {"token": m.get("token") or "", "inbox": inbox, "dirs": dirs,
-            "auto": bool(m.get("auto"))}
+            "auto": bool(m.get("auto")), "keep_days": int(m.get("keep_days") or 0)}
 
 
 def mobile_token_ok(tok):
@@ -4421,8 +4423,86 @@ def mobile_token_ok(tok):
     return bool(real) and bool(tok) and secrets.compare_digest(str(tok), real)
 
 
+def mobile_cleanup(days=None, log=False):
+    """清收件箱里放太久的文件。days<=0 表示不清理（默认）。
+
+    只动收件箱，不动用户手动加进来的目录；.part 半截文件单独走 janitor。
+    """
+    c = mobile_conf()
+    days = c["keep_days"] if days is None else days
+    if not days or days <= 0:
+        return 0
+    cutoff = time.time() - days * 86400
+    n = 0
+    for dp, _dns, fns in os.walk(c["inbox"]):
+        for fn in fns:
+            if fn.endswith(".part") or fn.startswith("."):
+                continue
+            p = os.path.join(dp, fn)
+            try:
+                if os.path.getmtime(p) < cutoff:
+                    os.remove(p)
+                    n += 1
+            except Exception:
+                pass
+    if n and log:
+        log_line("system", f"[手机] 收件箱清理：删掉 {n} 个超过 {days} 天的文件")
+    return n
+
+
+def mobile_janitor():
+    """清上传中断留下的 .part（超过 6 小时）。"""
+    c = mobile_conf()
+    cutoff = time.time() - 6 * 3600
+    n = 0
+    for root in [c["inbox"]] + c["dirs"]:
+        if not os.path.isdir(root):
+            continue
+        for dp, _dns, fns in os.walk(root):
+            for fn in fns:
+                if not fn.endswith(".part") or not fn.startswith("."):
+                    continue
+                p = os.path.join(dp, fn)
+                try:
+                    if os.path.getmtime(p) < cutoff:
+                        os.remove(p)
+                        n += 1
+                except Exception:
+                    pass
+    if n:
+        log_line("system", f"[手机] 清掉了 {n} 个没传完的半截文件")
+    return n
+
+
+def mobile_recent(limit=5):
+    """手机上能看到「传完之后同步成没成」，不用回电脑查。"""
+    ids = set(inbox_task_ids())
+    rows = [t for t in (cfg.get("tasks") or []) if t.get("id") in ids]
+    rows.sort(key=lambda t: t.get("last_run") or 0, reverse=True)
+    out = []
+    for t in rows[:limit]:
+        out.append({"id": t.get("id"), "name": t.get("name") or "",
+                    "state": t.get("last_result") or "", "files": t.get("last_files") or 0,
+                    "size": t.get("last_size") or "0", "at": t.get("last_run") or 0,
+                    "error": (t.get("last_error") or "")[:200]})
+    return out
+
+
 _KICK_LOCK = threading.Lock()
 _KICK = {"at": 0.0, "busy": False}
+
+
+def mobile_clean_loop():
+    """每 6 小时看一眼收件箱：该清的清、该扫的扫。"""
+    time.sleep(60)
+    while True:
+        try:
+            if module_on("mobile"):
+                mobile_janitor()
+                mobile_cleanup(log=True)
+        except Exception as e:
+            log_line("system", f"[手机] 清理线程出错：{e}")
+        time.sleep(6 * 3600)
 
 
 def inbox_task_ids():
@@ -4890,6 +4970,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json({
             "ok": True, "node_name": cfg.get("node_name") or "", "version": APP_VERSION,
             "dirs": dirs, "max_mb": MOBILE_MAX_MB, "now": time.time(),
+            "recent": mobile_recent(), "keep_days": c["keep_days"],
         })
 
     def h_m_upload(self, d):
@@ -5865,6 +5946,22 @@ class Handler(BaseHTTPRequestHandler):
                         log_line("system", "开机自启只在 Windows 安装版里可用（源码运行时跳过）")
                 if isinstance(d.get("mobile"), dict) and "auto" in d["mobile"]:
                     cfg.setdefault("mobile", {})["auto"] = bool(d["mobile"]["auto"])
+                if isinstance(d.get("mobile"), dict) and "keep_days" in d["mobile"]:
+                    try:
+                        cfg.setdefault("mobile", {})["keep_days"] = max(0, min(3650, int(d["mobile"]["keep_days"] or 0)))
+                    except Exception:
+                        pass
+                if isinstance(d.get("mobile"), dict) and isinstance(d["mobile"].get("dirs"), list):
+                    clean, seen = [], set()
+                    for x in d["mobile"]["dirs"]:
+                        x = str(x or "").strip().rstrip("/")
+                        if not x.startswith("/") or not os.path.isdir(x) or x in seen:
+                            continue
+                        seen.add(x)
+                        clean.append(x)
+                        if len(clean) >= 10:
+                            break
+                    cfg.setdefault("mobile", {})["dirs"] = clean
                 if d.get("node_name"):
                     cfg["node_name"] = str(d["node_name"])[:40]
                 if "allow_receive" in d:
@@ -6180,6 +6277,7 @@ def main():
     threading.Thread(target=startup_kick, daemon=True).start()
     threading.Thread(target=lambda: (time.sleep(3), run_selfcheck()), daemon=True).start()
     threading.Thread(target=digest_loop, daemon=True).start()
+    threading.Thread(target=mobile_clean_loop, daemon=True).start()
     threading.Thread(target=update_loop, daemon=True).start()
     threading.Thread(target=done_loop, daemon=True).start()
     print(f"同舟 SyncArk {APP_VERSION} 启动：http://{local_ip()}:{WEB_PORT}", flush=True)
