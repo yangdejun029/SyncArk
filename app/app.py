@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha74"
+APP_VERSION = "1.4.0-alpha75"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -140,7 +140,8 @@ def default_config():
                    "channels": [], "offline_enabled": False, "offline_hours": 24,
                    "done_enabled": False, "done_idle_min": 3,
                    "on_start": False, "skip_empty": True, "fail_threshold": 3,
-                   "format": "text"},
+                   "format": "text",
+                   "digest": {"enabled": False, "at": "09:00", "last_sent": ""}},
         "auth": {"enabled": False, "user": "admin", "salt": "", "hash": "", "sessions": {}},
         "startup_sync": False,
         "startup_delay": 15,
@@ -363,6 +364,19 @@ def path_desc(task, peer=None):
     if d == "pull":
         return f"{_endpoint_label(task, 'local', peer)} ← {_endpoint_label(task, 'remote', peer)}"
     return f"{_endpoint_label(task, 'local', peer)} → {_endpoint_label(task, 'remote', peer)}"
+
+
+def _clean_extra_targets(v):
+    """一对多的额外目标：最多 3 个，每个都要有对端和路径，缺一个就丢掉。"""
+    out = []
+    for x in (v or [])[:3]:
+        if not isinstance(x, dict):
+            continue
+        pid = str(x.get("peer_id") or "").strip()
+        dst = str(x.get("dst") or "").strip().rstrip("/")
+        if pid and dst:
+            out.append({"peer_id": pid, "dst": dst})
+    return out
 
 
 def build_cloud_to_cloud_cmds(task, dst_kind):
@@ -2153,6 +2167,93 @@ def fmt_bytes(n):
     return f"{int(n)}B"
 
 
+def _history_entries(tid, limit=600):
+    p = history_path(tid)
+    if not p.exists():
+        return []
+    out = []
+    try:
+        for line in p.read_text("utf-8").splitlines()[-limit:]:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                out.append(json.loads(line))
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return out
+
+
+def build_digest(hours=24):
+    """过去 N 小时的汇总，给「每天一条」用。只读历史，不碰任务。"""
+    since = time.time() - hours * 3600
+    runs = oks = bads = files = conflicts = 0
+    size = 0
+    fails = {}
+    for t in cfg.get("tasks") or []:
+        for e in _history_entries(t.get("id")):
+            try:
+                if float(e.get("t1") or 0) < since:
+                    continue
+            except Exception:
+                continue
+            runs += 1
+            if e.get("ok"):
+                oks += 1
+            else:
+                bads += 1
+                key = t.get("name") or t.get("id")
+                rec = fails.setdefault(key, {"n": 0, "err": ""})
+                rec["n"] += 1
+                rec["err"] = (e.get("error") or "失败").strip()[:60]
+            try:
+                files += int(e.get("files") or 0)
+            except Exception:
+                pass
+            size += _size_bytes(e.get("size") or "0")
+            try:
+                conflicts += int(e.get("conflict_count") or 0)
+            except Exception:
+                pass
+
+    head = f"📊 同舟日报 · {time.strftime('%m-%d')}"
+    if not runs:
+        return f"{head}\n设备：{cfg.get('node_name')}\n过去 24 小时没有任务跑过。"
+    body = (f"{head}\n设备：{cfg.get('node_name')}\n"
+            f"过去 24 小时：{runs} 轮，成功 {oks}，失败 {bads}\n"
+            f"传输：{files} 个文件 / {fmt_bytes(size)}")
+    if conflicts:
+        body += f"\n冲突：{conflicts} 个文件两边都改过（旧的已留档）"
+    if fails:
+        top = sorted(fails.items(), key=lambda kv: -kv[1]["n"])[:5]
+        body += "\n失败：" + "；".join(f"{k}（{v['n']} 次）{v['err']}" for k, v in top)
+    return body
+
+
+def digest_loop():
+    """每分钟看一眼到点没有；同一自然日只发一次。"""
+    time.sleep(25)
+    while True:
+        try:
+            g = (cfg.get("notify") or {}).get("digest") or {}
+            if g.get("enabled"):
+                now = time.localtime()
+                hhmm = f"{now.tm_hour:02d}:{now.tm_min:02d}"
+                today = time.strftime("%Y-%m-%d")
+                if (g.get("at") or "09:00") == hhmm and (g.get("last_sent") or "") != today:
+                    text = build_digest()
+                    ok = send_notify(text, "同舟日报")
+                    with cfg_lock:
+                        cfg.setdefault("notify", {}).setdefault("digest", {})["last_sent"] = today
+                        save_config()
+                    log_line("system", "日报已发送" if ok else "日报没发出去：检查通知总开关和渠道")
+        except Exception as e:
+            log_line("system", f"日报出错：{e}")
+        time.sleep(40)
+
+
 def fmt_bytes_rate(bps):
     """把 字节/秒 变成 1.2MB/s 这种。慢链路上 kB/s 也该显示出来。"""
     bps = max(0.0, float(bps))
@@ -2783,6 +2884,27 @@ def run_task(task_id, manual=False):
                       "kind": ("sftp" if a is None else ("cloud" if is_cloud else "cmd")),
                       "args": a, "task": task, "peer": peer}
                      for l, a in cmds]
+
+            # 一对多：同一次推送再抄一份到别的对端。只支持「推送」（拉取没有合并多源的意义）。
+            _extras = _clean_extra_targets(task.get("extra_targets"))
+            # 注意 src_kind=="ssh" 只表示"有对端参与"，推送时源仍在本机，别把这类漏掉
+            if _extras and direction == "push" and not relay and _kind in ("local", "removable", "ssh"):
+                for _i, _et in enumerate(_extras, 1):
+                    _p2 = next((x for x in cfg.get("peers") or [] if x["id"] == _et["peer_id"]), None)
+                    if not _p2:
+                        log_line(task_id, f"副本{_i} 跳过：那台设备已经不在列表里了")
+                        continue
+                    try:
+                        mkdir_remote(_p2, _et["dst"])
+                    except Exception as e:
+                        log_line(task_id, f"副本{_i} 目标机目录没建出来：{e}")
+                    _t2 = dict(task)
+                    _t2["dst"] = _et["dst"]
+                    _c2 = [x for x in build_commands(_t2, _p2) if x[1] is not None]
+                    for _l, _a in _c2[:1]:
+                        steps.append({"label": f"副本{_i} · {_l}", "kind": "cmd",
+                                      "args": _a, "task": _t2, "peer": _p2})
+                    log_line(task_id, f"副本{_i}：再抄一份到 {_p2.get('name')}:{_et['dst']}")
 
         total_files, total_size, last_code, ok, err = 0, "0", 0, True, ""
         deleted_total = 0
@@ -4558,6 +4680,12 @@ class Handler(BaseHTTPRequestHandler):
             fps = authorized_fingerprints()
             return self.send_json({"ok": True, "keys": fps, "count": len(fps)})
 
+        if p == "/api/digest/preview":
+            try:
+                return self.send_json({"ok": True, "text": build_digest()})
+            except Exception as e:
+                return self.send_json({"ok": False, "error": str(e)})
+
         if p == "/api/selfcheck":
             try:
                 return self.send_json(selfcheck())
@@ -4748,6 +4876,8 @@ class Handler(BaseHTTPRequestHandler):
                         old["both_policy"] = _bp if _bp in ("newer", "local", "remote") else "newer"
                     if "conflict_check" in t:
                         old["conflict_check"] = bool(t.get("conflict_check"))
+                    if "extra_targets" in t:
+                        old["extra_targets"] = _clean_extra_targets(t.get("extra_targets"))
                     old["src_kind"] = kind
                     old["trigger"] = trigger
                     if kind == "cloud":
@@ -4818,6 +4948,7 @@ class Handler(BaseHTTPRequestHandler):
                         "window_to": _hhmm(t.get("window_to")),
                         "both_policy": (t.get("both_policy") if t.get("both_policy") in ("newer", "local", "remote") else "newer"),
                         "conflict_check": bool(t.get("conflict_check", True)),
+                        "extra_targets": _clean_extra_targets(t.get("extra_targets")),
                         "last_run": 0, "last_result": "", "last_files": 0, "last_size": "0",
                     }
                     if task["direction"] == "both":
@@ -5001,6 +5132,13 @@ class Handler(BaseHTTPRequestHandler):
                             pass
                     if nn.get("format") in ("text", "markdown"):
                         n["format"] = nn["format"]
+                    if isinstance(nn.get("digest"), dict):
+                        g = n.setdefault("digest", {"enabled": False, "at": "09:00", "last_sent": ""})
+                        dg = nn["digest"]
+                        if "enabled" in dg:
+                            g["enabled"] = bool(dg["enabled"])
+                        if "at" in dg:
+                            g["at"] = _hhmm(dg["at"]) or "09:00"
                 if "startup_sync" in d:
                     cfg["startup_sync"] = bool(d["startup_sync"])
                 if "startup_delay" in d:
@@ -5260,6 +5398,7 @@ def main():
     threading.Thread(target=monitor_loop, daemon=True).start()
     threading.Thread(target=startup_kick, daemon=True).start()
     threading.Thread(target=lambda: (time.sleep(3), run_selfcheck()), daemon=True).start()
+    threading.Thread(target=digest_loop, daemon=True).start()
     threading.Thread(target=done_loop, daemon=True).start()
     print(f"同舟 SyncArk {APP_VERSION} 启动：http://{local_ip()}:{WEB_PORT}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", WEB_PORT), Handler).serve_forever()

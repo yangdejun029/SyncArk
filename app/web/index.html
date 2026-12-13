@@ -671,6 +671,10 @@
         <input type="checkbox" id="setOffline" onchange="notifySubOn(this)"><label for="setOffline">对端离线提醒（设备关机或掉线太久时提醒我）</label>
       </div>
       <label class="field"><span>连续离线超过多少小时提醒</span><input id="setOfflineHours" value="24" onchange="notifySubOn(this)"></label>
+      <div class="switch" style="margin:14px 0 6px">
+        <input type="checkbox" id="setDigest" onchange="saveDigest()"><label for="setDigest">每天发一条汇总（跑了多少轮、成功几次、失败哪条）</label>
+      </div>
+      <label class="field"><span>汇总时间（每天这个点发一次）</span><input id="setDigestAt" placeholder="09:00" onchange="saveDigest()"></label>
       </div>
       <h3 style="margin-top:18px">通知渠道</h3>
       <div id="chanList"></div>
@@ -725,6 +729,15 @@
       </select>
     </label>
     <div class="hint" id="dirHint" style="margin:-6px 0 12px"></div>
+    <div id="fExtraWrap" style="display:none">
+      <label class="field"><span>再备份一份到（选填）</span>
+        <select id="fExtraPeer" onchange="onExtraChange()"></select></label>
+      <div id="fExtraDstWrap" style="display:none">
+        <label class="field"><span>那份放在对方的哪个目录</span>
+          <input id="fExtraDst" placeholder="例如 /data/photo-backup"></label>
+        <div class="hint" style="margin:-6px 0 12px">同一次推送会多跑一趟，把这批文件再抄一份到另一台设备。只支持推送方向；副本失败不影响主目标，日志里会分开写。</div>
+      </div>
+    </div>
     <div id="fBothWrap" style="display:none">
       <label class="field"><span>两边都改过同一个文件时，听谁的</span>
         <select id="fBothPolicy" onchange="onBothPolicyChange()">
@@ -2001,6 +2014,9 @@ async function refresh(){
   $('setRecv').checked = !!S.allow_receive;
   const nf = S.notify || {};
   $('setNotify').checked = !!nf.enabled;
+  const dg = nf.digest || {};
+  if ($('setDigest')) $('setDigest').checked = !!dg.enabled;
+  if ($('setDigestAt') && document.activeElement !== $('setDigestAt')) $('setDigestAt').value = dg.at || '09:00';
   $('setNotifyOn').value = nf.on || 'fail';
   $('setOffline').checked = !!nf.offline_enabled;
   if ($('setNotifyFmt')) $('setNotifyFmt').value = nf.format || 'text';
@@ -2444,6 +2460,15 @@ function openTask(id, fromVolume){
   $('fExc').value = t?t.excludes:'.DS_Store @eaDir ._*';
   $('fBw').value = t?(t.bwlimit||''):'';
   $('fDir').value = t ? (t.direction || 'push') : 'push';
+  const _ep = $('fExtraPeer');
+  if (_ep){
+    const _peers = (S && S.peers) || [];
+    _ep.innerHTML = '<option value="">不额外备份</option>' + _peers.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+    const _et = (t && (t.extra_targets || [])[0]) || null;
+    _ep.value = _et ? _et.peer_id : '';
+    $('fExtraDst').value = _et ? (_et.dst || '') : '';
+    onExtraChange();
+  }
   $('fBothPolicy').value = (t && t.both_policy) || 'newer';
   $('fConflict').checked = t ? (t.conflict_check !== false) : true;
   $('fWinFrom').value = (t && t.window_from) || '';
@@ -3286,6 +3311,15 @@ function notifyStatusText(){
   return t;
 }
 
+async function saveDigest(){
+  const r = await api('/api/settings', {digest: {
+    enabled: !!($('setDigest') && $('setDigest').checked),
+    at: (($('setDigestAt') && $('setDigestAt').value.trim()) || '09:00')
+  }});
+  toast(r.ok ? '已保存' : (r.error || '保存失败'));
+  refresh();
+}
+
 function toggleNotifyMaster(){
   syncNotifySubs();
   saveNotifySilent();
@@ -3526,6 +3560,14 @@ function setDirOptionLabels(loc){
   [...sel.options].forEach(o => { if (texts[o.value]) o.textContent = texts[o.value]; });
 }
 
+function onExtraChange(){
+  const wrap = $('fExtraWrap'), dstWrap = $('fExtraDstWrap'), sel = $('fExtraPeer');
+  if (!wrap || !sel) return;
+  const push = ($('fDir').value === 'push');
+  wrap.style.display = push ? '' : 'none';
+  dstWrap.style.display = (push && sel.value) ? '' : 'none';
+}
+
 function onBothPolicyChange(){
   const p = $('fBothPolicy').value;
   $('fConflict').disabled = (p !== 'newer');
@@ -3535,6 +3577,7 @@ function onBothPolicyChange(){
 function onDirChange(){
   const d = $('fDir').value;
   if ($('fBothWrap')) $('fBothWrap').style.display = (d === 'both') ? '' : 'none';
+  onExtraChange();
   onBothPolicyChange();
   const del = $('fDel');
   const locDir = isLocalTarget();
@@ -3766,6 +3809,8 @@ async function saveTask(){
     window_to: $('fWinTo').value.trim(),
     both_policy: $('fBothPolicy').value,
     conflict_check: $('fConflict').checked,
+    extra_targets: ($('fExtraPeer') && $('fExtraPeer').value && $('fExtraDst').value.trim())
+      ? [{peer_id: $('fExtraPeer').value, dst: $('fExtraDst').value.trim()}] : [],
   };
   const r = await api('/api/tasks/save', {task});
   if (!r.ok) return toast(r.error || '保存失败');
