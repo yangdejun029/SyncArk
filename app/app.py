@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha100"
+APP_VERSION = "1.4.0-alpha101"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -3619,6 +3619,12 @@ def run_task(task_id, manual=False):
         if _ts.replace(",", "").isdigit():
             _ts = fmt_bytes(int(_ts.replace(",", "")))
         log_line(task_id, f"结束：{'等对端上线' if portable_wait else ('成功' if ok else '失败')}，本次传输 {total_files} 个文件 / {_ts}{_end_why}")
+        # WebDAV 的每个文件都要单独发一次请求，实测约 90 个/秒（LAB 真机：5000 个 54 秒），
+        # 文件一多进度条看着像卡住，这里把预期说清楚，省得用户以为坏了。
+        if ok and total_files >= 500 and "webdav" in (task.get("src_kind") or "", task.get("dst_kind") or ""):
+            _mins = max(1, round(total_files / 90 / 60))
+            log_line(task_id, f"提示：WebDAV 是一个文件一次通信，{total_files} 个文件大约要 "
+                              f"{_mins} 分钟，进度条慢慢走是正常的")
 
         # 留档清理（双向模式或勾了历史版本）
         if direction == "both" or task.get("keep_versions"):
