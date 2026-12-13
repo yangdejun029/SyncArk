@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha99"
+APP_VERSION = "1.4.0-alpha100"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -55,7 +55,7 @@ MODULES = {
     "removable": {"label": "可移动介质", "icon": "🖴",
                   "desc": "U 盘、移动硬盘、SD 卡插上就自动同步"},
     "cloud":     {"label": "网盘", "icon": "☁️",
-                  "desc": "阿里云盘、百度网盘、OneDrive 等（走 rclone）"},
+                  "desc": "OneDrive、S3、PikPak 等 rclone 直连；阿里云盘、百度网盘走 OpenList 转 WebDAV"},
     "webdav":    {"label": "WebDAV", "icon": "🗄",
                   "desc": "群晖、飞牛、Alist、Nextcloud 等给了地址就能用的存储"},
     "mobile":    {"label": "手机接入", "icon": "📱",

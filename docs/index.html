@@ -185,6 +185,13 @@
       <div class="body">这类系统插上盘<b>不会自动挂载</b>：<code>lsblk</code> 里能看到 <code>/dev/sdb1</code>，但它没有挂载点，探针只认「已经挂载」的盘。手动挂一句：<code>sudo mkdir -p /media/usb &amp;&amp; sudo mount /dev/sdb1 /media/usb</code>（盘符按 <code>lsblk</code> 显示的换）。想以后自动挂，装 <code>udisks2</code>。群晖、飞牛这类成品 NAS 会自动挂载，不受影响。</div></details>
     <details><summary>看不到 U 盘 / 插上没反应</summary>
       <div class="body">两件事要同时成立：宿主机装了探针，且容器把 U 盘的挂载路径 bind 进去了（例如 <code>-v /volumeUSB1:/volumeUSB1</code>）。只装探针不 bind，能认到盘但搬不动文件。</div></details>
+    <details><summary>阿里云盘 / 百度网盘 / 115 怎么接</summary>
+      <div class="body">rclone 没有这几家的原生支持（里面的「阿里云」是 OSS 对象存储，不是个人网盘）。用 OpenList 转一道 WebDAV，再让同舟按 WebDAV 接。<br>
+      ① 起容器（群晖先 <code>sudo mkdir -p /volume1/docker/openlist</code>，飞牛换成 <code>/vol1/docker/openlist</code>）：<br>
+      <code>docker run -d --name openlist --restart unless-stopped -p 5244:5244 -v /volume1/docker/openlist:/opt/openlist/data -e PUID=1000 -e PGID=100 openlistteam/openlist:latest</code><br>
+      ② 设管理员密码：<code>docker exec -it openlist ./openlist admin set 你要的密码</code><br>
+      ③ 打开 <code>http://这台机器的IP:5244</code> 登录 → 存储 → 添加 → 选「阿里云盘 Open」→ 扫码授权。<br>
+      ④ 同舟「设置 → WebDAV」添加：地址 <code>http://这台机器的IP:5244/dav</code>，账号 <code>admin</code>，密码是第 ② 步设的。</div></details>
     <details><summary>怎么升级</summary>
       <div class="body">一条命令：<code>docker pull ghcr.io/yangdejun029/syncark:latest && docker rm -f syncark</code>，再把当初那条 <code>docker run</code> 重跑一遍。data / config / ssh 三个目录不动，任务、配对、密钥都还在。</div></details>
     <details><summary>装完怎么删干净</summary>

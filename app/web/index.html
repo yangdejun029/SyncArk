@@ -554,7 +554,7 @@
     <div class="card">
       <h3>网盘 <span class="pill gray" id="connCldN">0 个</span>
         <button class="btn" style="margin-left:auto" onclick="gotoStorage()">去设置里加 / 管</button></h3>
-      <div class="hint" style="margin:-4px 0 10px">走 rclone 的那一类（阿里云盘、OneDrive、S3…）。这里只看配了哪些，授权和测试在设置里。</div>
+      <div class="hint" style="margin:-4px 0 10px">走 rclone 直连的那一类（OneDrive、S3、PikPak…）。阿里云盘、百度网盘、115 这类 rclone 没有原生支持，先用 OpenList 转成 WebDAV，再到「WebDAV」里添加。这里只看配了哪些，授权和测试在设置里。</div>
       <div id="connCloud"></div>
     </div>
     <div class="card" id="mobCard">
@@ -657,6 +657,13 @@
         <div class="hint">两件事要同时成立：宿主机装了探针（第 3 步），且容器把 U 盘的挂载路径 bind 进去了。只装探针不 bind，探针能报「认到盘」，但同步会失败。</div></details>
       <details class="tilefold"><summary>插上了，探针却看不到盘（Linux 服务器 / 无桌面环境）</summary>
         <div class="hint">这类系统插上盘<b>不会自动挂载</b>：<code>lsblk</code> 里能看到 <code>/dev/sdb1</code>，但它没有挂载点，探针只认「已经挂载」的盘，所以什么都不报。手动挂一句：<code>sudo mkdir -p /media/usb && sudo mount /dev/sdb1 /media/usb</code>（盘符按 <code>lsblk</code> 显示的换）。想以后自动挂，装 <code>udisks2</code>（<code>sudo apt install udisks2</code> 或 <code>sudo dnf install udisks2</code>）。群晖、飞牛这类成品 NAS 会自动挂载，不会遇到这个问题。</div></details>
+      <details class="tilefold"><summary>阿里云盘 / 百度网盘 / 115 怎么接？</summary>
+        <div class="hint">rclone 没有这几家的原生支持（rclone 里的「阿里云」是 OSS 对象存储，不是个人网盘）。用 OpenList 中转一次，它给你一个 WebDAV 地址，同舟按 WebDAV 接进来就行。<br>
+        ① 起容器（群晖先 <code>sudo mkdir -p /volume1/docker/openlist</code>，飞牛换成 <code>/vol1/docker/openlist</code>）：<br>
+        <code>docker run -d --name openlist --restart unless-stopped -p 5244:5244 -v /volume1/docker/openlist:/opt/openlist/data -e PUID=1000 -e PGID=100 openlistteam/openlist:latest</code><br>
+        ② 设管理员密码：<code>docker exec -it openlist ./openlist admin set 你要的密码</code><br>
+        ③ 浏览器打开 <code>http://这台机器的IP:5244</code> 登录 → 存储 → 添加 → 选「阿里云盘 Open」→ 扫码授权（扫码在这一步，不在同舟里）。<br>
+        ④ 回同舟「设置 → WebDAV」添加：地址 <code>http://这台机器的IP:5244/dav</code>，账号 <code>admin</code>，密码是第 ② 步设的。同一个 OpenList 可以挂多个网盘，同舟这边只当一条 WebDAV 用。</div></details>
       <details class="tilefold"><summary>怎么升级</summary>
         <div class="hint">一条命令：<code>docker pull ghcr.io/yangdejun029/syncark:latest && docker rm -f syncark</code>，再把当初那条 <code>docker run</code> 重跑一遍。三个目录（data / config / ssh）不动，任务、配对、密钥都还在。控制台「概览」里出现新版本提示时也是这个流程。</div></details>
     </div>
@@ -1216,7 +1223,7 @@
     <label class="field"><span>起个名字（任务里显示这个）</span>
       <input id="rcName" placeholder="比如 aliyun、onedrive、nas-webdav"></label>
     <label class="field"><span>哪种网盘</span>
-      <input id="rcFind" placeholder="搜一下：webdav / s3 / onedrive / 阿里云盘" oninput="rcFilter()">
+      <input id="rcFind" placeholder="搜一下：webdav / s3 / onedrive / pikpak" oninput="rcFilter()">
       <div id="rcQuick" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px"></div>
       <select id="rcType" onchange="rcPick(this.value)" style="margin-top:8px"></select>
     </label>
@@ -1436,7 +1443,7 @@ const SRC_TILES = [
   {key:'peer', icon:'🖧', name:'另一台电脑 / NAS', desc:'两台同舟互相推拉，走 SSH', mod:'peer', ready:true},
   {key:'removable', icon:'🖴', name:'U 盘、移动硬盘', desc:'插上就自动同步进来或拷出去', mod:'removable', ready:true},
   {key:'sdcard', icon:'📷', name:'SD 卡、相机卡', desc:'插卡就把素材收进库', mod:'removable', ready:true},
-  {key:'cloud', icon:'☁️', name:'网盘', desc:'阿里云盘、百度网盘、OneDrive', mod:'cloud', ready:true},
+  {key:'cloud', icon:'☁️', name:'网盘', desc:'OneDrive、S3、PikPak（rclone 直连）', mod:'cloud', ready:true},
   {key:'webdav', icon:'🗄', name:'WebDAV', desc:'群晖、飞牛、Alist 给了地址就能用', mod:'webdav', ready:true},
   {key:'mobile', icon:'📱', name:'手机、平板', desc:'扫码连上，照片自动进库', mod:'mobile', ready:false, soon:'1.4.0'},
   {key:'local', icon:'📁', name:'本机目录', desc:'同一台机器里搬，先跑通试试', mod:'base', ready:true},
@@ -1650,7 +1657,7 @@ function renderConnStorage(){
       <div class="item"><div class="t">${esc(r)} <span class="pill gray">已配置</span>
         <button class="btn ghost" style="margin-left:auto" onclick="gotoStorage()">管理</button></div>
         <div class="s">网盘上的路径形式：<code>${esc(r)}:目录</code></div></div>`).join('')
-      : `<div class="empty">还没配网盘（阿里云盘要浏览器授权一次，在设置里做）
+      : `<div class="empty">还没配网盘（OneDrive、S3 这类填参数就能用；阿里云盘、百度网盘先用 OpenList 转 WebDAV）
           <div class="cta" style="margin-top:8px"><button class="btn primary" onclick="gotoStorage()">去设置里看看</button></div></div>`);
   }
 }

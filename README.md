@@ -312,7 +312,7 @@ WebDAV 是一条和「网盘」平级的途径，不再混在网盘列表里。�
 
 ## 网盘（rclone）
 
-网盘不认 rsync，这一路交给 rclone：它支持一百多种后端——阿里云盘、百度网盘、OneDrive、Google Drive、S3、SMB……镜像里已经装好，不用另装。
+网盘不认 rsync，这一路交给 rclone：它支持一百多种后端——OneDrive、Google Drive、S3、SMB、PikPak……镜像里已经装好，不用另装。阿里云盘、百度网盘、115 这类个人网盘 rclone 没有原生支持（rclone 里的「阿里云」是 OSS 对象存储），用 OpenList 转成 WebDAV 接进来，见本节最后。
 
 （WebDAV 从 1.3.4 起单独成了一条途径，见上一节；这一节的网盘类型列表里不再列它。）
 
@@ -322,11 +322,29 @@ WebDAV 是一条和「网盘」平级的途径，不再混在网盘列表里。�
 
 表单是按 rclone 自己的元数据现画的：选完类型，它需要哪些项就出现哪些项，必填的带 `*`，不知道填什么就看输入框里的提示；不常用的几十项收在「高级选项」里，一般不用碰。配好的网盘在下面列表里，可以「改参数」「删除」，删除只动配置，**网盘上的文件一个都不动**。
 
-支持什么后端，看 rclone：WebDAV、S3、SFTP、SMB、FTP、本地目录、Google Drive、OneDrive、Dropbox、阿里云盘、百度网盘、115……一共七十多种，表单里的搜索框能按名字找。
+支持什么后端，看 rclone：S3、SFTP、SMB、FTP、本地目录、Google Drive、OneDrive、Dropbox、PikPak……一共七十多种，表单里的搜索框能按名字找。阿里云盘、百度网盘、115 不在其中，走下面的 WebDAV 桥。
 
 **存下来会自动试连一次**：能连上会告诉你「看到几个目录、花了多少毫秒」；连不上就把原因写在表单底部（比如「对方端口没开，或者 IP / 端口写错了」「账号或密码不对（401）」「这个路径在网盘上不存在（404）」），配置照样存着，改完再点一次「存下来」即可。列表里每个网盘都带状态徽章，随时可以点「测连接」重测，结果会记在 `/config/cloud_probe.json`，重启也还认。
 
 试连最多等 15 秒（连不上就不让你干等）；建任务时浏览网盘目录也是同样的快速失败，读不到会直接说原因，不会一直转圈。
+
+### 个人网盘（阿里云盘 / 百度网盘 / 115）：用 OpenList 桥一次
+
+这几家没有对外的标准接口，rclone 里也没有它们的后端，所以中间要有一道 WebDAV 桥。OpenList 是最常用的那个，一个容器就能起：
+
+```bash
+# 群晖先建目录：sudo mkdir -p /volume1/docker/openlist（飞牛用 /vol1/docker/openlist）
+docker run -d --name openlist --restart unless-stopped -p 5244:5244 \
+  -v /volume1/docker/openlist:/opt/openlist/data -e PUID=1000 -e PGID=100 \
+  openlistteam/openlist:latest
+```
+
+1. 设管理员密码：`docker exec -it openlist ./openlist admin set 你要的密码`
+2. 打开 `http://这台机器的IP:5244` 登录，进「存储 → 添加」，选「阿里云盘 Open」，点扫码授权——**扫码在这一步，不在同舟里**。
+3. 回同舟「设置 → WebDAV → 添加」：地址 `http://这台机器的IP:5244/dav`，账号 `admin`，密码是第 1 步设的，名字随意（比如 `aliyun`）。
+4. 建任务时源选 `aliyun:目录`，目标选 NAS 上的目录，剩下的和普通 WebDAV 任务完全一样。
+
+一个 OpenList 里可以同时挂阿里云盘、百度网盘、115，同舟这边只当一条 WebDAV 用；某个网盘的 token 过期了，回 OpenList 重新扫码，同舟不用改配置。
 
 配置落在 `/config/rclone/rclone.conf`，跟着 `./config` 目录走，升级镜像、重启容器都不会丢。
 
