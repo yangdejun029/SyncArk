@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha66"
+APP_VERSION = "1.4.0-alpha67"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -863,6 +863,14 @@ def _browse_roots():
     for item in (os.environ.get("BROWSE_ROOTS") or str(DATA_DIR)).split():
         try:
             roots.append(Path(item).resolve())
+        except Exception:
+            pass
+    for item in (cfg.get("browse_extra") or []):
+        t = str(item or "").strip()
+        if not t:
+            continue
+        try:
+            roots.append(Path(t).expanduser().resolve())
         except Exception:
             pass
     if os.environ.get("BROWSE_AUTO", "1") != "0":
@@ -3439,6 +3447,7 @@ def snapshot():
         "retry_delay": retry_cfg()[1],
         "data_dir": str(DATA_DIR),
         "browse_roots": [str(r) for r in _browse_roots()],
+        "browse_extra": list(cfg.get("browse_extra") or []),
         "is_win": IS_WIN,
         # 模块（1.1.0）
         "modules": {k: module_on(k) for k in MODULE_ORDER},
@@ -4478,6 +4487,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True})
 
         if p == "/api/settings":
+            browse_extra_bad = []
             with cfg_lock:
                 if d.get("bw_profile") in ("100m", "1000m", "10g"):
                     cfg["bw_profile"] = d["bw_profile"]
@@ -4566,6 +4576,28 @@ class Handler(BaseHTTPRequestHandler):
                         cfg["retry_delay"] = max(5, min(3600, int(d["retry_delay"] or 60)))
                     except Exception:
                         pass
+                if "browse_extra" in d:
+                    raw = d.get("browse_extra")
+                    if isinstance(raw, str):
+                        raw = re.split(r"[\n;]+", raw)
+                    items, bad = [], []
+                    for it in (raw or []):
+                        t = str(it or "").strip().strip('"')
+                        if not t:
+                            continue
+                        try:
+                            pp = Path(t).expanduser()
+                            if not pp.is_dir():
+                                bad.append(t)
+                                continue
+                            v = str(pp.resolve())
+                        except Exception:
+                            bad.append(t)
+                            continue
+                        if v not in items:
+                            items.append(v)
+                    cfg["browse_extra"] = items[:12]
+                    browse_extra_bad = bad
                 if "max_parallel" in d:
                     try:
                         cfg["max_parallel"] = max(1, min(10, int(d["max_parallel"] or 1)))
@@ -4581,7 +4613,10 @@ class Handler(BaseHTTPRequestHandler):
                 if d.get("new_pair_code"):
                     cfg["pair_code"] = "".join(secrets.choice("0123456789") for _ in range(6))
                 save_config()
-            return self.send_json({"ok": True, "state": snapshot()})
+            _resp = {"ok": True, "state": snapshot()}
+            if browse_extra_bad:
+                _resp["browse_bad"] = browse_extra_bad
+            return self.send_json(_resp)
 
         if p == "/api/browse/mkdir":
             try:
