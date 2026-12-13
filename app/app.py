@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha82"
+APP_VERSION = "1.4.0-alpha83"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -286,6 +286,10 @@ def default_config():
         "allow_receive": True,
         "ssh_port": SSH_PORT,
         "web_port": WEB_PORT,
+        # 1.6.0 总舵要用的两个身份字段：先有字段，语义后面再定。
+        # role: node = 一条船，hub = 总舵；node_id 是这台机器的稳定指纹，改名不改号。
+        "role": "node",
+        "node_id": "",
         "peers": [],
         "tasks": [],
         "incoming": [],
@@ -359,6 +363,16 @@ def load_config():
         else:
             cfg[k] = base[k]
     cfg["modules"]["base"] = True          # 基础目录同步永久开着
+    # 总舵口子：node_id 只生成一次，之后跟着配置走（导出/恢复配置也带着，换机器才换号）
+    if not cfg.get("node_id"):
+        cfg["node_id"] = secrets.token_hex(8)
+    if cfg.get("role") not in ("node", "hub"):
+        cfg["role"] = "node"
+    # desired 是「期望它跑还是不跑」，先跟实际状态对齐。以后总舵下发就是改这个字段，
+    # 本地 reconcile 再拿它跟真实状态比，不需要另开一套数据结构。
+    for t in cfg.get("tasks", []):
+        if t.get("desired") not in ("running", "paused"):
+            t["desired"] = "paused" if t.get("paused") else "running"
     # 老任务没有 src_kind / trigger：按有没有对端推断，然后写回配置，前端就不用到处兜底
     for t in cfg.get("tasks", []):
         if not t.get("src_kind"):
@@ -4326,6 +4340,57 @@ def sshd_running():
 
 
 # ---------------------------------------------------------------- HTTP
+BOOT_TS = time.time()
+
+
+def effective_role():
+    """这条船是什么角色：node（默认）还是 hub。环境变量优先，方便同一个镜像换身份。"""
+    r = (os.environ.get("SYNCARK_ROLE") or cfg.get("role") or "node").strip().lower()
+    return r if r in ("node", "hub") else "node"
+
+
+def federation_payload():
+    """给总舵（或脚本）看的一份「这条船现在怎么样」。
+
+    只读、不含密码和密钥。1.6.0 的总舵就用它做设备目录和状态汇聚，
+    这样到时候不用再改被控端，只加一个轮询。
+    """
+    tasks = cfg.get("tasks") or []
+    run_ids = set(running.keys())
+    last = []
+    for t in tasks:
+        last.append({
+            "id": t.get("id"), "name": t.get("name"),
+            "enabled": bool(t.get("enabled", True)),
+            "desired": t.get("desired") or ("paused" if t.get("paused") else "running"),
+            "running": t.get("id") in run_ids,
+            "last_run": t.get("last_run") or 0,
+            "last_result": t.get("last_result") or "",
+            "last_files": t.get("last_files") or 0,
+            "last_size": t.get("last_size") or "0",
+            "last_error": (t.get("last_error") or "")[:200],
+        })
+    return {
+        "ok": True,
+        "schema": 1,
+        "node_id": cfg.get("node_id") or "",
+        "node_name": cfg.get("node_name") or "",
+        "role": effective_role(),
+        "version": APP_VERSION,
+        "platform": "windows" if IS_WIN else ("macos" if (plat and getattr(plat, "IS_MAC", False)) else "linux"),
+        "ts": time.time(),
+        "uptime": int(time.time() - BOOT_TS),
+        "tasks": {
+            "total": len(tasks),
+            "running": len(run_ids),
+            "paused": sum(1 for t in tasks if t.get("paused")),
+            "failed": sum(1 for x in last if x["last_result"] == "error"),
+            "ok": sum(1 for x in last if x["last_result"] == "ok"),
+        },
+        "last": last[:200],
+    }
+
+
 def snapshot():
     state = {}
     for t in cfg.get("tasks", []):
@@ -4336,6 +4401,8 @@ def snapshot():
         "version": APP_VERSION,
         "now": time.time(),
         "node_name": cfg["node_name"],
+        "node_id": cfg.get("node_id") or "",
+        "role": effective_role(),
         "pair_code": cfg["pair_code"],
         "ip": local_ip(),
         "web_port": cfg["web_port"],
@@ -4766,6 +4833,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(WEB_ROOT / "sw.js", "application/javascript; charset=utf-8")
         if p in ("/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"):
             return self.send_file(WEB_ROOT / p.lstrip("/"), "image/png")
+        if p == "/api/federation":
+            return self.send_json(federation_payload())
         if p == "/api/info":
             return self.send_json({
                 "node_name": cfg["node_name"], "ssh_port": cfg["ssh_port"],
@@ -5335,6 +5404,7 @@ class Handler(BaseHTTPRequestHandler):
                         old["extra_targets"] = _clean_extra_targets(t.get("extra_targets"))
                     old["src_kind"] = kind
                     old["trigger"] = trigger
+                    old["desired"] = "running" if old.get("enabled") else "paused"
                     if kind == "cloud":
                         old["cloud_remote"] = (t.get("cloud_remote") or "").strip()
                         old["cloud_path"] = (t.get("cloud_path") or "").strip().strip("/")
@@ -5404,6 +5474,7 @@ class Handler(BaseHTTPRequestHandler):
                         "both_policy": (t.get("both_policy") if t.get("both_policy") in ("newer", "local", "remote") else "newer"),
                         "conflict_check": bool(t.get("conflict_check", True)),
                         "extra_targets": _clean_extra_targets(t.get("extra_targets")),
+                        "desired": "running" if bool(t.get("enabled", True)) else "paused",
                         "last_run": 0, "last_result": "", "last_files": 0, "last_size": "0",
                     }
                     if task["direction"] == "both":
@@ -5472,6 +5543,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not t:
                     return self.send_json({"ok": False, "error": "任务不存在"})
                 t["paused"] = bool(d.get("paused"))
+                t["desired"] = "paused" if t["paused"] else "running"
                 if d.get("paused"):
                     retry_state.pop(d.get("id"), None)   # 手动暂停就别偷偷重试了
                 save_config()
