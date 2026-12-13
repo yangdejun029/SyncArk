@@ -3473,9 +3473,15 @@ function updateSrcMountHint(){
   el.style.display = show ? '' : 'none';
   if (!show) return;
   if (isWinHost()){
-    el.innerHTML = '「浏览」默认只列数据根目录 <code>' + esc((S && S.data_dir) || 'C:\\Users\\你\\SyncArkData') + '</code>。'
-      + '想用 D 盘、移动硬盘这类目录，也可以直接在这里写完整路径（例如 <code>D:\\照片</code>）；'
-      + '想让它们出现在「浏览」里，到设置 →「本机可浏览的目录」加一行就行。';
+    const roots = (S && S.browse_roots) || [];
+    const drives = roots.some(r => /^[A-Za-z]:\\?$/.test(r));
+    if (drives){
+      el.innerHTML = '「浏览」从各个盘符开始（' + roots.map(r => '<code>' + esc(r) + '</code>').join('、') + '），可以直接选任意目录，也可以在这里手写 <code>D:\\照片</code>。'
+        + '数据目录默认在 <code>' + esc((S && S.data_dir) || 'C:\\Users\\你\\SyncArkData') + '</code>。';
+    } else {
+      el.innerHTML = '「浏览」现在只列这些目录：' + (roots.length ? roots.map(r => '<code>' + esc(r) + '</code>').join('、') : '（没有）')
+        + '。想加别的盘或目录，到设置 →「本机可浏览的目录」一行写一个，例如 <code>D:\\照片</code>；也可以直接在这里手写完整路径。';
+    }
     return;
   }
   el.innerHTML = '同舟跑在容器里，本机能看到的只有<strong>挂载进容器的目录</strong>。NAS 上默认只挂了一个数据目录：群晖是 <code>/volume1/docker/syncark/data</code>、飞牛是 <code>/vol1/syncark/data</code>，容器里都叫 <code>/data</code>。'
