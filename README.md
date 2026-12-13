@@ -341,7 +341,7 @@ docker run -d --name openlist --restart unless-stopped -p 5244:5244 \
   openlistteam/openlist:latest
 ```
 
-1. 设管理员密码：`docker exec -it openlist ./openlist admin set 你要的密码`
+1. 拿管理员密码：先看首次启动日志 `docker logs openlist | grep -i "initial password"`；错过了就自己设 `docker exec -it openlist ./openlist admin set 你要的密码`（设完还是登不上，再执行一次 `docker exec -it openlist ./openlist admin random` 取新密码）
 2. 打开 `http://这台机器的IP:5244` 登录，进「存储 → 添加」，选「阿里云盘 Open」，点扫码授权——**扫码在这一步，不在同舟里**。
 3. 回同舟「设置 → WebDAV → 添加」：地址 `http://这台机器的IP:5244/dav`，账号 `admin`，密码是第 1 步设的，名字随意（比如 `aliyun`）。
 4. 建任务时源选 `aliyun:目录`，目标选 NAS 上的目录，剩下的和普通 WebDAV 任务完全一样。

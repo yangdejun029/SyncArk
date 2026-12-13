@@ -189,7 +189,7 @@
       <div class="body">rclone 没有这几家的原生支持（里面的「阿里云」是 OSS 对象存储，不是个人网盘）。用 OpenList 转一道 WebDAV，再让同舟按 WebDAV 接。<br>
       ① 起容器（群晖先 <code>sudo mkdir -p /volume1/docker/openlist</code>，飞牛换成 <code>/vol1/docker/openlist</code>）：<br>
       <code>docker run -d --name openlist --restart unless-stopped -p 5244:5244 -v /volume1/docker/openlist:/opt/openlist/data -e PUID=1000 -e PGID=100 openlistteam/openlist:latest</code><br>
-      ② 设管理员密码：<code>docker exec -it openlist ./openlist admin set 你要的密码</code><br>
+      ② 拿管理员密码：<code>docker logs openlist | grep -i "initial password"</code> 看首次启动生成的密码；错过了就 <code>docker exec -it openlist ./openlist admin set 你要的密码</code>，还是登不上再执行 <code>docker exec -it openlist ./openlist admin random</code><br>
       ③ 打开 <code>http://这台机器的IP:5244</code> 登录 → 存储 → 添加 → 选「阿里云盘 Open」→ 扫码授权。<br>
       ④ 同舟「设置 → WebDAV」添加：地址 <code>http://这台机器的IP:5244/dav</code>，账号 <code>admin</code>，密码是第 ② 步设的。</div></details>
     <details><summary>怎么升级</summary>
