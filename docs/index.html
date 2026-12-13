@@ -173,6 +173,13 @@
   </div>
 
   <div class="card">
+    <h2><span class="n">6</span>手机拍照直接传上来<span class="tag">可选</span></h2>
+    <div class="sub">不用装 App：控制台「设置 → 功能模块 → 手机接入」打开后会生成带令牌的链接和二维码，手机扫一下就是上传页，选文件或直接拍照传上来。</div>
+    <div class="hint" style="margin-top:0">默认落在收件箱 <code>/data/inbox</code>。想把照片直接丢进某个目录，在设置里「还能传到的其他目录」加一条容器内路径（比如 <code>/data/照片</code>），手机上传页的下拉里就能选。</div>
+    <div class="hint">想让传完自动同步，打开「传完自动触发同步」：上传完等 8 秒，源目录在收件箱或这些目录里的本机任务会跑一轮（连拍十几张只跑一轮）。收件箱可以设 7 / 30 / 90 天自动清理。</div>
+  </div>
+
+  <div class="card">
     <h2><span class="n">?</span>卡住了看这里</h2>
     <details><summary>提示找不到 ssh / 连不上 22 端口</summary>
       <div class="body">群晖：控制面板 → 终端机和 SNMP → 勾「启动 SSH 功能」，端口默认 22。<br>飞牛：设置 → 远程访问 → 打开 SSH。<br>Windows 自带 OpenSSH 默认没开，用管理员 PowerShell 执行 <code>Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0</code>。</div></details>

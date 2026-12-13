@@ -1447,7 +1447,7 @@ const SRC_TILES = [
   {key:'sdcard', icon:'📷', name:'SD 卡、相机卡', desc:'插卡就把素材收进库', mod:'removable', ready:true},
   {key:'cloud', icon:'☁️', name:'网盘', desc:'OneDrive、S3、PikPak（rclone 直连）', mod:'cloud', ready:true},
   {key:'webdav', icon:'🗄', name:'WebDAV', desc:'群晖、飞牛、Alist 给了地址就能用', mod:'webdav', ready:true},
-  {key:'mobile', icon:'📱', name:'手机、平板', desc:'扫码连上，照片自动进库', mod:'mobile', ready:false, soon:'1.4.0'},
+  {key:'mobile', icon:'📱', name:'手机、平板', desc:'扫码连上，传到指定目录，传完自动同步', mod:'mobile', ready:true},
   {key:'local', icon:'📁', name:'本机目录', desc:'同一台机器里搬，先跑通试试', mod:'base', ready:true},
 ];
 
@@ -1586,7 +1586,9 @@ function moduleStatusText(k){
     if (n > 0) return {cls:'ok', text:`配了 ${n} 台 WebDAV${st.tasks?` · ${st.tasks} 个任务`:''}`};
     return {cls:'', text:'rclone 在，还没配 WebDAV —— 在设置里加一台就行'};
   }
-  if (k === 'mobile') return {cls:'', text:'已开启，等 1.4.0 的 WebDAV 接入后可用'};
+  if (k === 'mobile') return {cls: S.mobile && S.mobile.token ? 'ok' : '', text: S.mobile && S.mobile.token
+    ? `上传页已就绪${(S.mobile.dirs||[]).length?` · 另有 ${(S.mobile.dirs||[]).length} 个目录可选`:''}${S.mobile.auto?' · 传完自动同步':' · 传完只落盘，不自动跑任务'}`
+    : '还没生成上传链接'}
   return {cls:'', text:''};
 }
 
