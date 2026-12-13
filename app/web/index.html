@@ -393,7 +393,12 @@
     <div class="card">
       <h3 style="justify-content:space-between">
         <span>同步任务</span>
-        <button class="btn primary" onclick="openTask()">+ 新建任务</button>
+        <span class="row" style="gap:6px">
+          <button class="btn" onclick="exportTasks()">导出配置</button>
+          <button class="btn" onclick="$('importFile').click()">导入配置</button>
+          <input type="file" id="importFile" accept=".json,application/json" style="display:none" onchange="importTasks(this)">
+          <button class="btn primary" onclick="openTask()">+ 新建任务</button>
+        </span>
       </h3>
       <div class="row" style="gap:8px;margin:4px 0 10px">
         <input id="taskSearch" placeholder="搜索任务名或路径" oninput="onTaskSearch()" style="flex:1;min-width:160px">
@@ -2199,6 +2204,7 @@ async function refresh(){
           <button class="btn" onclick="togglePause('${t.id}', ${t.paused?1:0})">${t.paused?'恢复':'暂停'}</button>
           <button class="btn" onclick="openHistory('${t.id}')">历史</button>
           <button class="btn diagBtn" onclick="diagTask('${t.id}')">诊断</button>
+          <button class="btn" onclick="duplicateTask('${t.id}')">复制</button>
           <button class="btn" onclick="openTask('${t.id}')">编辑</button>
           <button class="btn danger" onclick="delTask('${t.id}')">删除</button>
         </span></div>
@@ -2520,32 +2526,50 @@ function routeHtml(t, peer){
     const ent = (((S.webdav||{}).items)||[]).find(x=>x.id === t.dav_id) || {};
     const spec = (ent.name || 'WebDAV') + ':' + (t.dav_path || '');
     const pull = (t.direction || 'pull') === 'pull';
+    if (pull) return `<div class="route">
+      <div class="node local"><div class="who"><em>目标 · 本机</em>
+        <b>${esc(t.dst || '')}</b></div>
+        <div class="pth">落到这台机器的目录</div></div>
+      <div class="arrow"><i>←</i><span>拉取</span></div>
+      <div class="node"><div class="who"><em>源 · WebDAV</em>
+        <b>${esc(spec)}</b></div>
+        <div class="pth">从这台 WebDAV 拉回来</div></div></div>`;
     return `<div class="route">
-      <div class="node"><div class="who"><em>${pull ? '源 · WebDAV' : '源 · 本机'}</em>
-        <b>${esc(pull ? spec : (t.src || ''))}</b></div>
-        <div class="pth">${pull ? '从这台 WebDAV 拉回来' : '本机目录'}</div></div>
-      <div class="arrow"><i>${pull ? '←' : '→'}</i><span>${pull ? '拉取' : '上传'}</span></div>
-      <div class="node local"><div class="who"><em>${pull ? '目标 · 本机' : '目标 · WebDAV'}</em>
-        <b>${esc(pull ? (t.dst || '') : spec)}</b></div>
-        <div class="pth">${pull ? '落到这台机器的目录' : '存到 WebDAV 上'}</div></div></div>`;
+      <div class="node local"><div class="who"><em>源 · 本机</em>
+        <b>${esc(t.src || '')}</b></div>
+        <div class="pth">本机目录</div></div>
+      <div class="arrow"><i>→</i><span>上传</span></div>
+      <div class="node"><div class="who"><em>目标 · WebDAV</em>
+        <b>${esc(spec)}</b></div>
+        <div class="pth">存到 WebDAV 上</div></div></div>`;
   }
   if (t.src_kind === 'cloud'){
     const spec = (t.cloud_remote || '') + (t.cloud_path || '');
     const pull = (t.direction || 'pull') === 'pull';
+    if (pull) return `<div class="route">
+      <div class="node local"><div class="who"><em>目标 · 本机</em>
+        <b>${esc(t.dst || '')}</b></div>
+        <div class="pth">落到这台机器的目录</div></div>
+      <div class="arrow"><i>←</i><span>拉取</span></div>
+      <div class="node"><div class="who"><em>源 · 网盘</em>
+        <b>${esc(spec)}</b></div>
+        <div class="pth">走 rclone 拉回来</div></div></div>`;
     return `<div class="route">
-      <div class="node"><div class="who"><em>${pull ? '源 · 网盘' : '源 · 本机'}</em>
-        <b>${esc(pull ? spec : (t.src || ''))}</b></div>
-        <div class="pth">${pull ? '走 rclone 拉回来' : '本机目录，走 rclone 传上去'}</div></div>
-      <div class="arrow"><i>${pull ? '←' : '→'}</i><span>${pull ? '拉取' : '上传'}</span></div>
-      <div class="node local"><div class="who"><em>${pull ? '目标 · 本机' : '目标 · 网盘'}</em>
-        <b>${esc(pull ? (t.dst || '') : spec)}</b></div>
-        <div class="pth">${pull ? '落到这台机器的目录' : '存到网盘上'}</div></div></div>`;
+      <div class="node local"><div class="who"><em>源 · 本机</em>
+        <b>${esc(t.src || '')}</b></div>
+        <div class="pth">本机目录，走 rclone 传上去</div></div>
+      <div class="arrow"><i>→</i><span>上传</span></div>
+      <div class="node"><div class="who"><em>目标 · 网盘</em>
+        <b>${esc(spec)}</b></div>
+        <div class="pth">存到网盘上</div></div></div>`;
   }
   if (!t.peer_id || t.src_kind === 'local'){
+    const ld = t.direction || 'push';
+    const la = ld === 'both' ? '↔' : (ld === 'pull' ? '←' : '→');
     return `<div class="route">
       <div class="node local"><div class="who"><em>源 · 本机</em><b>${esc(localName)}</b></div>
         <div class="pth">${esc(t.src)}</div></div>
-      <div class="arrow"><i>→</i><span>本机搬运</span></div>
+      <div class="arrow"><i>${la}</i><span>${ld === 'both' ? '本机双向' : '本机搬运'}</span></div>
       <div class="node"><div class="who"><em>目标 · 同一台机器</em><b>${esc(t.dst)}</b></div>
         <div class="pth">不过网络，只在本地磁盘之间搬</div></div></div>`;
   }
@@ -2556,17 +2580,18 @@ function routeHtml(t, peer){
       <div class="who"><em>对端</em><b>${esc(peerName)}</b></div>
       <div class="pth">${esc(t.dst || t.src)}${peerHost?'<span style="color:#98a6b8"> · '+esc(peerHost)+'</span>':''}</div></div>`;
   if (d === 'pull'){
-    return `<div class="route"><div class="node"><div class="who"><em>源</em><b>${esc(peerName)}</b></div>
-        <div class="pth">${esc(t.dst || t.src)}</div></div>
-      <div class="arrow"><i>→</i><span>拉取</span></div>
+    return `<div class="route">
       <div class="node local"><div class="who"><em>目标 · 本机</em><b>${esc(localName)}</b></div>
-        <div class="pth">${esc(t.src)}</div></div></div>`;
+        <div class="pth">${esc(t.src)}</div></div>
+      <div class="arrow"><i>←</i><span>拉取</span></div>
+      <div class="node"><div class="who"><em>源</em><b>${esc(peerName)}</b></div>
+        <div class="pth">${esc(t.dst || t.src)}${peerHost?'<span style="color:#98a6b8"> · '+esc(peerHost)+'</span>':''}</div></div></div>`;
   }
   if (d === 'both'){
     return `<div class="route">
       <div class="node local"><div class="who"><em>本机</em><b>${esc(localName)}</b></div>
         <div class="pth">${esc(t.src)}</div></div>
-      <div class="arrow"><i>⇄</i><span>双向合并</span></div>
+      <div class="arrow"><i>↔</i><span>双向合并</span></div>
       ${nodePeer}</div>`;
   }
   return `<div class="route">
@@ -3694,6 +3719,44 @@ async function runTask(id){
   const r = await api('/api/tasks/run', {id});
   toast(r.ok ? '已开始同步，稍后看结果' : (r.error||'启动失败'));
   setTimeout(refresh, 1200);
+}
+
+async function duplicateTask(id){
+  const r = await api('/api/tasks/duplicate', {id});
+  if (!r.ok) return toast(r.error || '复制失败');
+  toast('已复制为「' + r.task.name + '」，处于暂停状态，改好路径再开');
+  refresh();
+}
+
+async function exportTasks(){
+  const r = await api('/api/tasks/export', {});
+  if (!r.ok) return toast(r.error || '导出失败');
+  const name = '同舟任务-' + (r.node || 'node') + '-' + (r.exported || '').replace(/[^\d]/g, '').slice(0, 12) + '.json';
+  const blob = new Blob([JSON.stringify({version: r.version, exported: r.exported, node: r.node, tasks: r.tasks}, null, 2)],
+                        {type: 'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+  toast('已导出 ' + r.tasks.length + ' 个任务：' + name);
+}
+
+async function importTasks(input){
+  const f = input.files && input.files[0];
+  input.value = '';
+  if (!f) return;
+  let data;
+  try { data = JSON.parse(await f.text()); }
+  catch(e){ return toast('这个文件不是任务配置（读不出 JSON）'); }
+  const list = Array.isArray(data) ? data : (data.tasks || []);
+  if (!list.length) return toast('文件里没有任务');
+  if (!await askConfirm({title:'导入任务', ok:'导入',
+      text:`从「${f.name}」导入 ${list.length} 个任务？导入后处于暂停状态，确认路径对得上再逐个开启。`})) return;
+  const r = await api('/api/tasks/import', {tasks: list});
+  if (!r.ok) return toast(r.error || '导入失败');
+  let msg = `已导入 ${r.added} 个任务（暂停中）`;
+  if (r.skipped && r.skipped.length) msg += `，跳过 ${r.skipped.length} 个：` + r.skipped.map(s=>s.name+'( '+s.reason+' )').join('；');
+  toast(msg);
+  refresh();
 }
 
 /* ---------- 配对 ---------- */

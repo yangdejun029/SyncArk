@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha70"
+APP_VERSION = "1.4.0-alpha71"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -317,6 +317,39 @@ def _remote_spec_of(task, which):
     if not remote:
         raise RuntimeError("这个任务还没选网盘（远端）")
     return cloud_mod.join_remote(remote, (task.get("cloud_path") or "").lstrip("/"))
+
+
+def _endpoint_label(task, which, peer=None):
+    """把任务某一端说成一句人话：本机:/data/x、4125-FNOS:/photo、gdrive:backup。"""
+    if which == "dst":
+        kind = (task.get("dst_kind") or "").strip()
+        if not kind:
+            kind = "peer" if task.get("peer_id") else "local"
+    else:
+        kind = (task.get("src_kind") or "").strip()
+        if not kind:
+            kind = "ssh" if task.get("peer_id") else "local"
+    path = (task.get("dst") if which == "dst" else task.get("src")) or ""
+    if kind in ("cloud", "webdav"):
+        try:
+            return _remote_spec_of(task, which)
+        except Exception:
+            return path or ("网盘" if kind == "cloud" else "WebDAV")
+    if kind == "peer":
+        return f"{(peer or {}).get('name') or '对端'}:{path}"
+    if kind == "removable":
+        return f"U盘:{path}"
+    return f"本机:{path}"
+
+
+def path_desc(task, peer=None):
+    """一句话描述数据流向：推送 源 → 目标，拉取 源 ← 目标（本机永远在左边）。
+
+    以前不管方向都写成「A ↔ B」，看不出谁流向谁；双向才用 ↔。
+    """
+    d = (task.get("direction") or "push").strip() or "push"
+    arrow = {"pull": "←", "both": "↔"}.get(d, "→")
+    return f"{_endpoint_label(task, 'src', peer)} {arrow} {_endpoint_label(task, 'dst', peer)}"
 
 
 def build_cloud_to_cloud_cmds(task, dst_kind):
@@ -606,6 +639,25 @@ def save_config():
 
 def new_id(prefix):
     return prefix + secrets.token_hex(4)
+
+
+# 复制 / 导出时要去掉的运行态字段：这些东西属于「这台机器跑到哪一步了」，
+# 换了机器或者新建一条任务都该从零开始，不能跟着配置走。
+TASK_RUNTIME_KEYS = ("id", "last_run", "last_result", "last_files", "last_size", "last_error",
+                     "last_code", "running_since", "paused", "fail_streak", "next_run",
+                     "last_items", "retry_count", "retry_at")
+
+
+def _task_clean_copy(task):
+    """任务配置的可搬运副本：去掉运行态，只留「该怎么同步」。"""
+    n = json.loads(json.dumps(task))
+    for k in TASK_RUNTIME_KEYS:
+        n.pop(k, None)
+    n["last_run"] = 0
+    n["last_result"] = ""
+    n["last_files"] = 0
+    n["last_size"] = "0"
+    return n
 
 
 # ---------------------------------------------------------------- 公网防护
@@ -2266,8 +2318,7 @@ def run_task(task_id, manual=False):
             return {"ok": False, "error": "这块盘现在不在位，等它插回来再跑"}
         sub = (task.get("src_sub") or "").strip("/")
         task["src"] = os.path.join(mp, sub) if sub else mp
-    link_desc = (f"{task['src']} ↔ 本机:{task.get('dst') or ''}" if peer is None
-                 else f"{task['src']} ↔ {peer['name']}:{task.get('dst') or task['src']}")
+    link_desc = path_desc(task, peer)
     if running.get(task_id):
         return {"ok": False, "error": "这一轮还没跑完"}
 
@@ -4422,6 +4473,56 @@ class Handler(BaseHTTPRequestHandler):
                     cfg["tasks"].append(task)
                 save_config()
             return self.send_json({"ok": True, "task": task})
+
+        if p == "/api/tasks/duplicate":
+            with cfg_lock:
+                src_task = next((x for x in cfg["tasks"] if x["id"] == d.get("id")), None)
+                if not src_task:
+                    return self.send_json({"ok": False, "error": "任务不存在"})
+                n = _task_clean_copy(src_task)
+                n["id"] = new_id("t")
+                n["name"] = (src_task.get("name") or "任务") + " 副本"
+                n["paused"] = True          # 复制出来先停着，别跟原任务抢带宽
+                cfg["tasks"].append(n)
+                save_config()
+            log_line("system", f"已复制任务：{src_task.get('name')} → {n['name']}（处于暂停状态）")
+            return self.send_json({"ok": True, "task": n})
+
+        if p == "/api/tasks/export":
+            with cfg_lock:
+                items = [_task_clean_copy(t) for t in cfg["tasks"]]
+            return self.send_json({"ok": True, "version": APP_VERSION,
+                                   "exported": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                   "node": cfg.get("node_name"), "tasks": items})
+
+        if p == "/api/tasks/import":
+            incoming = d.get("tasks")
+            if isinstance(incoming, dict):
+                incoming = incoming.get("tasks")
+            if not isinstance(incoming, list) or not incoming:
+                return self.send_json({"ok": False, "error": "这份文件里没有任务列表"})
+            added, skipped = [], []
+            with cfg_lock:
+                for raw in incoming[:200]:
+                    if not isinstance(raw, dict):
+                        skipped.append({"name": "", "reason": "不是一条任务"})
+                        continue
+                    name = (raw.get("name") or "").strip() or "导入的任务"
+                    if not (raw.get("src") or raw.get("cloud_remote") or raw.get("dav_id")):
+                        skipped.append({"name": name, "reason": "缺少源目录或远端"})
+                        continue
+                    n = _task_clean_copy(raw)
+                    n["id"] = new_id("t")
+                    n["name"] = name
+                    n["paused"] = True      # 导入的先停着，确认路径对得上再开
+                    if (n.get("direction") or "push") not in DIRECTIONS:
+                        n["direction"] = "push"
+                    cfg["tasks"].append(n)
+                    added.append({"id": n["id"], "name": n["name"]})
+                if added:
+                    save_config()
+            log_line("system", f"导入任务：新增 {len(added)} 条，跳过 {len(skipped)} 条")
+            return self.send_json({"ok": True, "added": len(added), "tasks": added, "skipped": skipped})
 
         if p == "/api/tasks/pause":
             with cfg_lock:
