@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>同舟 SyncArk · 同步的渡船</title>
+<meta name="theme-color" content="#2563eb">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="同舟">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <style>
   :root{
     --bg:#f5f7fa; --card:#fff; --line:#e6eaf0; --text:#1b2430; --muted:#6b7787;
@@ -711,6 +719,9 @@
       </div>
       <div class="switch" style="margin:4px 0 6px">
         <input type="checkbox" id="setSkipEmpty" onchange="notifySubOn(this)"><label for="setSkipEmpty">这一轮 0 个文件就不发通知（没变化不用吵）</label>
+      </div>
+      <div class="switch" style="margin:4px 0 6px">
+        <input type="checkbox" id="setRecover" onchange="notifySubOn(this)"><label for="setRecover">从连续失败里恢复时，单独发一条（知道它好了）</label>
       </div>
       <div class="switch" style="margin:14px 0 6px">
         <input type="checkbox" id="setDone" onchange="notifySubOn(this)"><label for="setDone">同步跑完后提醒「可以关机带走了」</label>
@@ -1536,7 +1547,15 @@ function renderConnStorage(){
 
 async function testDavFromConn(id){
   const r = await api('/api/webdav/test', {id}, 20000);
-  toast(r.ok ? '连上了' : ('没连上：' + (r.error||'检查地址和账号')));
+  let msg = r.ok ? '连上了' : ('没连上：' + (r.error||'检查地址和账号'));
+  const sk = r.test && r.test.skew;
+  if (r.ok && typeof sk === 'number' && Math.abs(sk) > 120){
+    const m = Math.abs(sk) >= 3600
+      ? Math.floor(Math.abs(sk)/3600) + ' 小时 ' + Math.floor(Math.abs(sk)%3600/60) + ' 分'
+      : Math.floor(Math.abs(sk)/60) + ' 分钟';
+    msg += '，但服务器时间比本机' + (sk > 0 ? '快' : '慢') + ' ' + m + '（双向会误判）';
+  }
+  toast(msg);
   refresh();
 }
 
@@ -2225,6 +2244,7 @@ async function refresh(){
   $('setDone').checked = !!nf.done_enabled;
   $('setOnStart').checked = !!nf.on_start;
   $('setSkipEmpty').checked = nf.skip_empty !== false;
+  $('setRecover').checked = nf.recover !== false;
   if (document.activeElement !== $('setDoneIdle')) $('setDoneIdle').value = nf.done_idle_min || 3;
   const au = S.auth || {};
   $('setAuthUser').value = au.user || 'admin';
@@ -3486,6 +3506,7 @@ async function saveNotifySilent(){
     format: $('setNotifyFmt') ? $('setNotifyFmt').value : 'text',
     done_enabled: $('setDone').checked, done_idle_min: parseInt($('setDoneIdle').value || '3', 10),
     on_start: $('setOnStart').checked, skip_empty: $('setSkipEmpty').checked,
+    recover: $('setRecover').checked,
     fail_threshold: parseInt($('setFailStreak').value || '3', 10),
     offline_enabled: $('setOffline').checked, offline_hours: parseInt($('setOfflineHours').value || '24', 10)
   }});
@@ -4461,6 +4482,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('picker').classList.contains('on')) pkClose();
 });
 window.addEventListener('scroll', ()=>{ const b = $('toTop'); if (b) b.classList.toggle('on', window.scrollY > 400); }, {passive:true});
+// PWA：加到主屏幕后没有地址栏，像 App。只在 https 或 localhost 下浏览器才会注册
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});
 
 refresh();
 let refreshTimer = null;

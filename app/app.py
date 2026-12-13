@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha81"
+APP_VERSION = "1.4.0-alpha82"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -295,7 +295,7 @@ def default_config():
         "notify": {"enabled": False, "webhook": "", "on": "fail",
                    "channels": [], "offline_enabled": False, "offline_hours": 24,
                    "done_enabled": False, "done_idle_min": 3,
-                   "on_start": False, "skip_empty": True, "fail_threshold": 3,
+                   "on_start": False, "skip_empty": True, "fail_threshold": 3, "recover": True,
                    "format": "text",
                    "digest": {"enabled": False, "at": "09:00", "last_sent": ""}},
         "auth": {"enabled": False, "user": "admin", "salt": "", "hash": "", "sessions": {}},
@@ -1101,6 +1101,57 @@ def _dir_size_capped(path, cap=2.0):
     return total, done
 
 
+def fmt_skew(sec):
+    """把秒差说成人话：3 小时 12 分 / 7 天 4 小时。"""
+    a = abs(int(sec))
+    if a >= 86400:
+        return f"{a // 86400} 天 {a % 86400 // 3600} 小时"
+    if a >= 3600:
+        return f"{a // 3600} 小时 {a % 3600 // 60} 分"
+    return f"{a // 60} 分钟"
+
+
+def peer_clock_offset(peer, timeout=6):
+    """对端时钟比本机快多少秒（负数=慢）。拿不到就返回 None，不瞎猜。"""
+    out, _err = _peer_run(peer, 'date +%s', timeout=timeout)
+    if not out or not out.strip().isdigit():
+        return None
+    return int(out.strip()) - int(time.time())
+
+
+def dav_clock_offset(ent, timeout=6):
+    """WebDAV 服务器时钟比本机快多少秒。
+
+    服务端时间在 HTTP 响应的 Date 头里，连 401 也带 —— 所以不用密码就能问。
+    这是双向同步判「谁更新」的依据，差太多会把旧文件当新的来回传。
+    """
+    import email.utils
+    import ssl
+    url = (ent.get("url") or "").strip()
+    if not url.startswith(("http://", "https://")):
+        return None
+    req = urllib.request.Request(url, method="HEAD")
+    ctx = ssl._create_unverified_context() if ent.get("skip_verify") else None
+    hdr = ""
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+            hdr = r.headers.get("Date") or ""
+    except urllib.error.HTTPError as e:
+        hdr = (e.headers or {}).get("Date") or ""
+    except Exception:
+        return None
+    if not hdr:
+        return None
+    try:
+        remote = email.utils.parsedate_to_datetime(hdr).timestamp()
+    except Exception:
+        return None
+    return int(remote - time.time())
+
+
+CLOCK_SKEW_WARN = 120   # 秒。超过两分钟就值得说一句
+
+
 def preflight(task, peer=None):
     """开跑前的体检：目录在不在、能不能写、空间够不够、对端活没活。
 
@@ -1246,6 +1297,29 @@ def preflight(task, peer=None):
         exists = _peer_dir_exists(peer, sp)
         if exists is False:
             add("error", f"对端上的源目录不存在：{peer.get('name')}:{sp}", "no_remote_src")
+
+    # 5) 双向同步靠两端的文件时间判断谁更新，时钟差太多会来回重传。
+    #    单向不需要，所以只在 both 时查，省一次往返。
+    if d == "both":
+        if wants_peer and peer:
+            off = peer_clock_offset(peer)
+            if off is not None and abs(off) > CLOCK_SKEW_WARN:
+                add("warn",
+                    f"对端「{peer.get('name')}」的时间比本机{'快' if off > 0 else '慢'} {fmt_skew(off)}，"
+                    "双向同步可能把旧文件当成新的反复传；两端开一下 NTP 自动对时再跑",
+                    "clock_skew")
+        for which in ("src", "dst"):
+            if (task.get(which + "_kind") or "") != "webdav":
+                continue
+            ent = dav_find(task.get("dav_id") if which == "src" else task.get("dst_dav_id"))
+            if not ent:
+                continue
+            off = dav_clock_offset(ent)
+            if off is not None and abs(off) > CLOCK_SKEW_WARN:
+                add("warn",
+                    f"WebDAV「{ent.get('name')}」的服务器时间比本机{'快' if off > 0 else '慢'} {fmt_skew(off)}，"
+                    "双向同步可能把旧文件当成新的反复传；去那台 NAS 上把时间同步打开",
+                    "clock_skew")
 
     return issues
 
@@ -3481,8 +3555,10 @@ def run_task(task_id, manual=False):
             threshold = max(1, min(50, int(n.get("fail_threshold") or 3)))
         except Exception:
             threshold = 3
+        recovered_from = 0
         if ok:
             streak = 0
+            recovered_from = int(task_cfg.get("fail_streak") or 0)
             if task_cfg.get("fail_streak"):
                 with cfg_lock:
                     task_cfg["fail_streak"] = 0
@@ -3494,6 +3570,14 @@ def run_task(task_id, manual=False):
         fail_notify = (not ok) and (streak % threshold == 0)
         if not ok and not fail_notify:
             log_line(task_id, f"连续失败第 {streak} 次，按设置攒到 {threshold} 次再通知")
+        # 从「一直失败」转成「成功」时单独报一条：不然默认只在失败时通知，
+        # 用户只知道它坏了，永远等不到它好的那条。
+        if (ok and recovered_from > 0 and n.get("enabled") and n.get("recover", True)):
+            send_notify(f"✅ 已恢复\n设备：{cfg['node_name']}\n任务：{task.get('name')}\n"
+                        f"路径：{link_desc}\n"
+                        f"之前连续失败 {recovered_from} 次，这一轮成功了\n"
+                        f"时间：{time.strftime('%Y-%m-%d %H:%M')}")
+            log_line(task_id, f"从连续失败 {recovered_from} 次里恢复，已发恢复通知")
         if empty_round and n.get("skip_empty", True) and ok:
             log_line(task_id, "本轮没有文件变化，按设置不发通知"
                              + ("（开始通知也没发）" if n.get("on_start") else ""))
@@ -4602,6 +4686,10 @@ class Handler(BaseHTTPRequestHandler):
                                          "建任务时指定一个子目录（例如 test/backup）就能正常同步"})
             else:
                 t.update({"writable": w["writable"], "write_error": w["error"]})
+        try:
+            t["skew"] = dav_clock_offset(ent)
+        except Exception:
+            t["skew"] = None
         _CLOUD_TEST[ent["remote"]] = dict(t, at=int(time.time()))
         _save_probe()
         log_line("system", f"[WebDAV] 试连「{ent.get('name')}」："
@@ -4672,6 +4760,12 @@ class Handler(BaseHTTPRequestHandler):
                                    "node_name": cfg["node_name"], "version": APP_VERSION})
         if p in ("/", "/index.html"):
             return self.send_file(WEB_ROOT / "index.html")
+        if p == "/manifest.webmanifest":
+            return self.send_file(WEB_ROOT / "manifest.webmanifest", "application/manifest+json; charset=utf-8")
+        if p == "/sw.js":
+            return self.send_file(WEB_ROOT / "sw.js", "application/javascript; charset=utf-8")
+        if p in ("/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"):
+            return self.send_file(WEB_ROOT / p.lstrip("/"), "image/png")
         if p == "/api/info":
             return self.send_json({
                 "node_name": cfg["node_name"], "ssh_port": cfg["ssh_port"],
@@ -5474,6 +5568,8 @@ class Handler(BaseHTTPRequestHandler):
                         n["on_start"] = bool(nn["on_start"])
                     if "skip_empty" in nn:
                         n["skip_empty"] = bool(nn["skip_empty"])
+                    if "recover" in nn:
+                        n["recover"] = bool(nn["recover"])
                     if "fail_threshold" in nn:
                         try:
                             n["fail_threshold"] = max(1, min(50, int(nn["fail_threshold"] or 3)))
