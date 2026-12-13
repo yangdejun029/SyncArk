@@ -7,6 +7,9 @@
 #
 # 它做四件事：装到 /opt/syncark-agent、写一个 600 权限的配置、配开机自启、立刻跑起来。
 # 不装任何依赖（只要系统自带 python3），不碰你的盘、不写 NAS 系统配置之外的东西。
+#
+# 装上之后想确认「到底在不在跑、重启后还会不会自己起来」，跑这一条：
+#   curl -fsSL http://<NAS_IP>:18089/agent/install.sh | sudo sh -s -- --status
 
 set -e
 
@@ -14,19 +17,94 @@ URL="${SYNCARK_URL:-http://127.0.0.1:18089}"
 TOKEN="${SYNCARK_TOKEN:-}"
 DIR=/opt/syncark-agent
 LOG=/var/log/syncark-agent.log
+MODE=install
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --url) URL="$2"; shift 2 ;;
     --token) TOKEN="$2"; shift 2 ;;
     --dir) DIR="$2"; shift 2 ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    --status) MODE=status; shift ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) shift ;;
   esac
 done
 
 say() { printf '%s\n' "$*"; }
 die() { say "✗ $*"; exit 1; }
+
+PLAT=generic
+[ -f /etc/synoinfo.conf ] && PLAT=synology
+[ -d /run/systemd/system ] && [ "$PLAT" = "generic" ] && PLAT=systemd
+
+running() {
+  ps -ef 2>/dev/null | grep "[s]yncark-agent.py" >/dev/null 2>&1 && return 0
+  ps w 2>/dev/null | grep "[s]yncark-agent.py" >/dev/null 2>&1
+}
+
+agent_pid() {
+  ps -ef 2>/dev/null | grep "[s]yncark-agent.py" | awk '{print $2}' | head -n 1
+}
+
+# 自启装没装上：装完要能自己检查，别等用户重启 NAS 才发现探针不见了
+autostart_state() {
+  case "$PLAT" in
+    synology)
+      if [ -x /usr/local/etc/rc.d/syncark-agent.sh ]; then
+        say "✓ 开机自启：/usr/local/etc/rc.d/syncark-agent.sh（DSM 开机会执行它）"
+        return 0
+      fi
+      say "! 开机自启没装上：/usr/local/etc/rc.d/syncark-agent.sh 不存在，重启 NAS 后探针不会自己起来"
+      return 1
+      ;;
+    systemd)
+      st="$(systemctl is-enabled syncark-agent 2>/dev/null || true)"
+      if [ "$st" = "enabled" ]; then
+        say "✓ 开机自启：systemd 已设为 enabled"
+        return 0
+      fi
+      say "! 开机自启没生效（systemctl is-enabled 返回「${st:-空}」），重启后探针会掉。重跑一次安装命令即可"
+      return 1
+      ;;
+    *)
+      say "! 这个系统没认出自启方式，重启后需要手动再跑一次安装命令"
+      return 1
+      ;;
+  esac
+}
+
+if [ "$MODE" = "status" ]; then
+  say "· 同舟探针自检（装到 $DIR）"
+  if running; then
+    say "✓ 进程在跑（PID $(agent_pid)）"
+  else
+    say "✗ 进程没在跑"
+  fi
+  if [ -f "$DIR/agent.env" ]; then
+    set -a; . "$DIR/agent.env" 2>/dev/null || true; set +a
+    say "· 控制台：${SYNCARK_URL:-未配置}"
+    if [ -z "${SYNCARK_TOKEN:-}" ]; then
+      say "✗ 令牌是空的，重跑一次安装命令"
+    else
+      say "· 令牌：已配置"
+    fi
+  else
+    say "✗ 没找到配置 $DIR/agent.env，这个机器可能还没装过探针"
+  fi
+  autostart_state || true
+  say "· 日志最后 3 行（$LOG）："
+  tail -n 3 "$LOG" 2>/dev/null || say "  （没有日志）"
+  if ! running; then
+    say ""
+    say "想把探针重新拉起来："
+    case "$PLAT" in
+      synology) say "  sudo sh /usr/local/etc/rc.d/syncark-agent.sh" ;;
+      systemd) say "  sudo systemctl restart syncark-agent" ;;
+      *) say "  sudo sh -c 'set -a; . $DIR/agent.env; set +a; nohup python3 $DIR/syncark-agent.py >>$LOG 2>&1 &'" ;;
+    esac
+  fi
+  exit 0
+fi
 
 [ "$(id -u)" = "0" ] || die "需要 root 权限。请把命令前面的 sudo 保留，或用 root 再跑一次。"
 
@@ -67,16 +145,7 @@ SYNCARK_TOKEN=$TOKEN
 EOF
 chmod 600 "$DIR/agent.env"
 
-PLAT=generic
-[ -f /etc/synoinfo.conf ] && PLAT=synology
-[ -d /run/systemd/system ] && [ "$PLAT" = "generic" ] && PLAT=systemd
-
 say "· 配置开机自启（$PLAT）…"
-
-running() {
-  ps -ef 2>/dev/null | grep "[s]yncark-agent.py" >/dev/null 2>&1 && return 0
-  ps w 2>/dev/null | grep "[s]yncark-agent.py" >/dev/null 2>&1
-}
 
 stop_old() {
   ps -ef 2>/dev/null | grep "[s]yncark-agent.py" | awk '{print $2}' | while read p; do
@@ -144,12 +213,14 @@ sleep 3
 
 if running; then
   say "✓ 探针在跑。"
+  autostart_state || true
   say "  到控制台「连接与存储 → 主机代理」应能看到在线，插上 U 盘后这里会显示卷。"
   if [ "$PLAT" = "systemd" ]; then
     say "  看日志：journalctl -u syncark-agent -f"
   else
     say "  看日志：$LOG"
   fi
+  say "  以后想自查：curl -fsSL $URL/agent/install.sh | sudo sh -s -- --status"
 else
   say "✗ 没看到进程。把下面几行发给开发者："
   if [ "$PLAT" = "systemd" ]; then

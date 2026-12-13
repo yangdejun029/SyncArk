@@ -169,6 +169,7 @@
     <h2><span class="n">5</span>U 盘插上自动同步<span class="tag">NAS 可选</span></h2>
     <div class="sub">容器看不见宿主机新插进来的盘，所以要在 NAS 本机上再装一个小探针。装好会自己开机自启，之后插盘就能认出来。上面生成的命令已经按你的平台把 U 盘目录挂进容器了。</div>
     <div class="hint" style="margin-top:0">探针的安装命令带令牌，需要在你装好的同舟控制台里生成：<b>连接与存储 → 主机代理 → 复制安装命令</b>，或 <b>安装页第 3 步</b>。这一步不装也不影响基本同步。</div>
+    <div class="hint" style="margin-top:8px">装完想知道它在不在跑、重启后还会不会自己起来，跑这条自查就行（会打印进程、自启方式、日志最后几行）：<br><code>curl -fsSL http://这台NAS的IP:18089/agent/install.sh | sudo sh -s -- --status</code></div>
   </div>
 
   <div class="card">

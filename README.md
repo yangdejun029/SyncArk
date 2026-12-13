@@ -253,6 +253,14 @@ curl -fsSL https://raw.githubusercontent.com/yangdejun029/SyncArk/main/scripts/i
   | sudo SYNCARK_URL=http://192.168.1.10:18089 bash
 ```
 
+装完想确认「在不在跑、重启后还会不会自己起来」，跑这条自查（会打印进程、自启方式、日志最后几行）：
+
+```
+curl -fsSL http://192.168.1.10:18089/agent/install.sh | sudo sh -s -- --status
+```
+
+自启这一项是按平台认的：普通 Linux 看 systemd 是否 `enabled`；群晖 DSM 没有 systemd，看的是 `/usr/local/etc/rc.d/syncark-agent.sh` 在不在（所以群晖上 `systemctl restart syncark-agent` 会静默失败，要重启探针就用 `sudo sh /usr/local/etc/rc.d/syncark-agent.sh`）。
+
 参数也能写进同目录的 `agent.json`，省得每次都带环境变量：
 
 ```json

@@ -2490,6 +2490,9 @@ function renderAgent(){
         <button class="btn primary" onclick="copyAgentInstall()">复制安装命令</button>
       </div>
       <div class="hint">群晖 DSM、飞牛 fnOS、普通 Linux 都能跑；只要系统自带 python3。控制台地址用的是 127.0.0.1，所以要在本机执行。</div>
+      <div class="hint">装完想确认「在不在跑、重启后还会不会自己起来」，跑这条自查（会打印进程、自启方式、日志最后几行）：</div>
+      <div class="mono" id="agentStatusCmd" style="font-size:11.5px;word-break:break-all">curl -fsSL http://${S.ip || location.hostname}:${S.web_port || 18089}/agent/install.sh | sudo sh -s -- --status</div>
+      <div class="row" style="margin-top:6px;gap:8px"><button class="btn" onclick="copyText($('agentStatusCmd').textContent)">复制自查命令</button></div>
       <div class="hint">容器要能看到盘的挂载路径（compose 里把 /media 或 /mnt bind 进去），否则代理报得上来、容器搬不动。</div>
     </details>
     <div style="margin-top:14px;font-size:13px;font-weight:650">认到的卷</div>
