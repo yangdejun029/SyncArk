@@ -437,3 +437,4 @@ Windows 上跑 Docker Desktop 是反着的：要开 Hyper-V / WSL2、要 `--netw
 | 1.6.0-alpha117 | 总舵容器入口顺序修正：alpha116 是先跑 `setup-sshd.sh` 再判断角色，结果总舵容器里照样建了 lansync 账号、生了 sshd 主机密钥、还在 19722 上起了 sshd，和「总舵只做管理」相矛盾。现在 `SYNCARK_ROLE=hub` 放在入口第一段直接 exec，后续建账号/修权限/起 sshd 全部跳过 | 已发 |
 | 1.6.0-alpha118 | 总舵第一次能真的动手：新增 `POST /api/device/action`（run/pause/resume/cancel，写进动作队列 + 记审计），设备详情页每个任务后面加「运行 / 暂停 / 取消」三个按钮，点完 1 秒刷新看结果。LAB 真机（12 个任务）从总舵下发动作、船端执行并回报，已跑通 | 已发 |
 | 1.6.0-alpha119 | 总舵能「集中下发」了：船端上报里补 `modules / peers / davs / cloud_remotes / defs`（只报名字和 id，不报地址口令）；把 `/api/tasks/save` 的校验体抽成 `api_task_save()`，总舵下发和网页保存共用同一套规则；新增总舵 `GET /api/node/options`、`POST /api/task/push`、`POST /api/task/delete`（写 `task_defs` + `task_revs` 版本号，进动作队列）；设备页加任务编辑器（名称/来源/对端/方向/两边目录/间隔/启用），任务行加「改 / 删」。本地已验证「新建 → 同 id 修改 → 删除」全链路 | 已发 |
+| 1.6.0-alpha120 | 总舵船队页加「最近操作」：新增 `GET /api/actions`（动作 + 设备名 + 状态 + 结果，按时间倒序 60 条），船队页底部列最近 12 条（下发任务/运行/暂停/删除 + 完成/失败 + 原因 + 多久之前），10 秒自动刷新。出问题时不用再去翻日志才知道动作到底成没成 | 已发 |

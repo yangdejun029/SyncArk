@@ -43,6 +43,14 @@
   .fails{margin-top:8px;font-size:12px;color:var(--bad);line-height:1.5}
   .empty{padding:48px 20px;text-align:center;color:var(--sub);background:#fff;border:1px dashed var(--line);
          border-radius:14px;line-height:1.8}
+  .acts{margin-top:20px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:4px 16px 8px}
+  .acts-h{font-size:13px;font-weight:600;padding:12px 0 8px;display:flex;gap:8px;align-items:center}
+  .act{display:flex;gap:10px;align-items:baseline;padding:7px 0;border-top:1px solid #f1f4f8;font-size:13px}
+  .act .k{color:var(--sub);font-size:12px;min-width:104px}
+  .act .r{color:var(--sub);font-size:12px;margin-left:auto;white-space:nowrap}
+  .act .s{font-size:11px;padding:0 7px;border-radius:999px;background:#f3f6fa;color:var(--sub)}
+  .act .s.ok{background:#eaf7f0;color:var(--ok)}
+  .act .s.bad{background:#fdf1f0;color:var(--bad)}
   .tip{margin-top:16px;color:#93a1b5;font-size:12px;line-height:1.7}
   dialog{border:0;border-radius:16px;padding:26px 28px;box-shadow:0 24px 70px rgba(20,35,60,.22);max-width:360px}
   dialog h3{margin:0 0 6px;font-size:16px}
@@ -72,6 +80,10 @@
   <div class="grid" id="grid"></div>
   <div class="empty" id="empty" style="display:none">
     还没有设备加入。<br>点右上角「添加设备」拿一个 6 位入网码，到那台机器的控制台「设置 → 总舵」里填进来。
+  </div>
+  <div class="acts" id="actsWrap" style="display:none">
+    <div class="acts-h">最近操作 <span class="tag" id="actsHint">总舵下发的动作与结果</span></div>
+    <div id="acts"></div>
   </div>
   <div class="tip" id="tip">每 10 秒自动刷新。离线超过 90 秒会变灰，任务仍在那台机器上照常跑。</div>
 </main>
@@ -137,7 +149,28 @@ $('#add').onclick = async () => {
 };
 $('#close').onclick = () => { if ($('#dlg').close) $('#dlg').close(); else $('#dlg').removeAttribute('open'); };
 $('#out').onclick = async () => { await fetch('/api/logout', {method:'POST'}); location.href = '/'; };
-load(); setInterval(load, 10000);
+const KIND = {run:'运行', pause:'暂停', resume:'恢复', cancel:'取消',
+  task_save:'下发任务', task_delete:'删除任务'};
+async function loadActs(){
+  try {
+    const r = await fetch('/api/actions');
+    if (!r.ok) return;
+    const d = await r.json();
+    const items = d.items || [];
+    $('#actsWrap').style.display = items.length ? '' : 'none';
+    $('#acts').innerHTML = items.slice(0, 12).map(a => {
+      const st = a.state === 'done' ? (a.result && /失败|没有|不认|不支持/.test(a.result) ? 'bad' : 'ok') : '';
+      const label = a.state === 'done' ? '完成' : (a.state === 'failed' ? '失败' : '等待中');
+      return `<div class="act">
+        <span class="k">${esc(a.ship_name || a.node_id || '')}</span>
+        <span>${esc(KIND[a.kind] || a.kind)}</span>
+        <span class="s ${st}">${label}</span>
+        <span class="r">${esc(a.result || '')} · ${ago(a.created)}</span>
+      </div>`;
+    }).join('');
+  } catch (e) {}
+}
+load(); loadActs(); setInterval(load, 10000); setInterval(loadActs, 10000);
 </script>
 </body>
 </html>

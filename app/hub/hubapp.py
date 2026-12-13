@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import db
 
-HUB_VERSION = "1.6.0-alpha119"
+HUB_VERSION = "1.6.0-alpha120"
 WEB_DIR = Path(__file__).resolve().parent / "web"
 CONFIG_FILE = db.CONFIG_DIR / "hub.json"
 PORT = int(os.environ.get("HUB_PORT") or os.environ.get("WEB_PORT") or "18443")
@@ -371,6 +371,18 @@ class Handler(BaseHTTPRequestHandler):
             code = new_join_code()
             db.audit("admin", self.ip(), "join_code")
             return self.send_json({"ok": True, "code": code, "expires_in": 600})
+        if p == "/api/actions":
+            if not self.authed():
+                return self.need_login()
+            con = db.connect()
+            try:
+                rows = con.execute("""SELECT a.id,a.node_id,a.kind,a.state,a.result,a.created,
+                                             d.name AS ship_name
+                                      FROM actions a LEFT JOIN devices d ON d.node_id=a.node_id
+                                      ORDER BY a.id DESC LIMIT 60""").fetchall()
+            finally:
+                con.close()
+            return self.send_json({"ok": True, "items": [dict(r) for r in rows]})
         if p == "/api/audit":
             if not self.authed():
                 return self.need_login()
