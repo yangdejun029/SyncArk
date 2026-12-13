@@ -408,6 +408,13 @@
       <div class="row" style="gap:8px;margin:4px 0 10px">
         <input id="taskSearch" placeholder="搜索任务名或路径" oninput="onTaskSearch()" style="flex:1;min-width:160px">
         <select id="taskMedia" onchange="onTaskMedia()" style="width:auto;min-width:120px"></select>
+        <select id="taskSort" onchange="onTaskSort()" style="width:auto;min-width:120px" title="任务排序">
+          <option value="">默认顺序</option>
+          <option value="error">失败在前</option>
+          <option value="recent">最近跑过的在前</option>
+          <option value="size">传输量大的在前</option>
+          <option value="name">按名称</option>
+        </select>
       </div>
       <div id="taskFilter" class="row" style="gap:8px;margin:4px 0 12px;flex-wrap:wrap"></div>
       <div class="selwrap">
@@ -2175,6 +2182,20 @@ async function refresh(){
   const visible = withState.filter(x => (taskFilter==='all' || x.key===taskFilter) &&
     (!taskMedia || taskKind(x.t) === taskMedia) &&
     (!taskQuery || ((x.t.name||'') + ' ' + (x.t.src||'') + ' ' + (x.t.dst||'')).toLowerCase().includes(taskQuery)));
+  // 排序只影响眼前这一屏，不动配置里的顺序
+  const _bytes = v => {
+    const m = String(v||'').trim().match(/^([\d.]+)\s*([KMGT]?)B?$/i);
+    if (!m) return 0;
+    const n = parseFloat(m[1]) || 0;
+    const mul = {K:1024, M:1024*1024, G:1024*1024*1024, T:1024*1024*1024*1024}[m[2].toUpperCase()] || 1;
+    return n * mul;
+  };
+  const _rank = x => x.key==='error' ? 0 : (x.key==='running' ? 1 : (x.key==='never' ? 2 : 3));
+  if (taskSort === 'error') visible.sort((a,b)=> _rank(a)-_rank(b) || (b.t.last_run||0)-(a.t.last_run||0));
+  else if (taskSort === 'recent') visible.sort((a,b)=> (b.t.last_run||0)-(a.t.last_run||0));
+  else if (taskSort === 'size') visible.sort((a,b)=> _bytes(b.t.last_size)-_bytes(a.t.last_size));
+  else if (taskSort === 'name') visible.sort((a,b)=> String(a.t.name||'').localeCompare(String(b.t.name||''),'zh-Hans-CN'));
+  const so = $('taskSort'); if (so) so.value = taskSort;
   visibleTasks = visible.map(x => x.t);
   const emptyHtml = () => {
     if (!withState.length) return `<div class="empty">
@@ -2729,9 +2750,11 @@ async function diagFixHost(){
 
 let taskFilter = 'all';
 let taskMedia = '';
+let taskSort = localStorage.getItem('taskSort') || '';
 function setTaskFilter(k){ taskFilter = k; refresh(); }
 function onTaskMedia(){ taskMedia = $('taskMedia').value || ''; refresh(); }
-function clearTaskFilter(){ taskFilter = 'all'; taskMedia = ''; taskQuery = ''; $('taskSearch').value = ''; refresh(); }
+function onTaskSort(){ taskSort = $('taskSort').value || ''; try{ localStorage.setItem('taskSort', taskSort); }catch(e){} refresh(); }
+function clearTaskFilter(){ taskFilter = 'all'; taskMedia = ''; taskQuery = ''; taskSort = ''; try{ localStorage.removeItem('taskSort'); }catch(e){} $('taskSearch').value = ''; refresh(); }
 
 /* ---------- 目录选择器 ---------- */
 let pkField = null, pkCurrent = '/', pkPeer = '', pkRows = [], pkHiddenN = 0, pkState = {};
