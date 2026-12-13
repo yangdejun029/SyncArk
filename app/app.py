@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha68"
+APP_VERSION = "1.4.0-alpha69"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -1546,6 +1546,10 @@ def exclude_patterns(task):
 
 def _opts(task):
     o = [RSYNC_BIN, "-a", "--numeric-ids", "--human-readable", "--stats", "--modify-window=2"]
+    # 逐字节比对：FAT32/exFAT 这类盘时间戳只有 2 秒精度，常出现"大小一样、时间差两秒"
+    # 被当成变化反复重传，或者反过来该传的被判成没变。打开后改按内容校验，慢但准。
+    if task.get("checksum"):
+        o.append("--checksum")
     # 历史明细：让 rsync 报出每个变更项（>f 传输 / *deleting 删除），只影响输出不影响行为
     if task.get("hist_files"):
         o += ["--itemize-changes", "--out-format=%i|%n"]
@@ -4339,7 +4343,7 @@ class Handler(BaseHTTPRequestHandler):
                                                   "excludes", "delete", "enabled", "bwlimit", "extra",
                                                   "keep_versions", "keep_days", "skip_temp", "temp_patterns", "skip_sysjunk", "resume",
                                                   "dav_id", "dav_path",
-                                                  "compress", "progress", "hist_files")
+                                                  "compress", "progress", "hist_files", "checksum")
                                 if k in t})
                     old["src_kind"] = kind
                     old["trigger"] = trigger
@@ -4400,6 +4404,7 @@ class Handler(BaseHTTPRequestHandler):
                         "skip_temp": bool(t.get("skip_temp", DEFAULT_SKIP_TEMP)),
                         "skip_sysjunk": bool(t.get("skip_sysjunk", DEFAULT_SKIP_SYSJUNK)),
                         "resume": bool(t.get("resume")),
+                        "checksum": bool(t.get("checksum")),
                         "compress": t.get("compress") if t.get("compress") in ("on", "smart") else "",
                         "progress": t.get("progress") if t.get("progress") in ("on", "off") else "",
                         "temp_patterns": t.get("temp_patterns", ""),
