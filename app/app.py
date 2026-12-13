@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha76"
+APP_VERSION = "1.4.0-alpha77"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -215,6 +215,8 @@ def default_config():
         "auth": {"enabled": False, "user": "admin", "salt": "", "hash": "", "sessions": {}},
         "startup_sync": False,
         "startup_delay": 15,
+        # 新版本提示：只提示，不自动升级；关掉就完全不联网查
+        "update_check": True,
         "portable_mode": False,
         # 功能模块（1.1.0）：界面只显示打开的那几个，后端也只加载它们的逻辑
         "modules": {"base": True, "peer": True, "removable": False, "cloud": False,
@@ -278,6 +280,54 @@ def load_config():
         if t.get("trigger") not in TRIGGERS:
             t["trigger"] = "interval"
     save_config()
+
+
+UPDATE_INFO = {"latest": "", "newer": False, "at": 0, "error": "", "url": ""}
+UPDATE_REPO = "yangdejun029/SyncArk"
+UPDATE_PAGE = "https://github.com/yangdejun029/SyncArk/releases"
+
+
+def _ver_tuple(v):
+    """把 1.4.0-alpha76 拆成能比大小的元组。alpha < beta < rc < 正式版。"""
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)?\.?(\d+))?", str(v or ""))
+    if not m:
+        return (0, 0, 0, 3, 0)
+    stage = {"alpha": 0, "beta": 1, "rc": 2}.get(m.group(4) or "", 3)
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), stage, int(m.group(5) or 0))
+
+
+def check_update(force=False):
+    """问一下仓库最新的 tag 是什么。6 小时最多查一次，失败不打扰用户。"""
+    if not force and (time.time() - float(UPDATE_INFO.get("at") or 0) < 6 * 3600):
+        return UPDATE_INFO
+    try:
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{UPDATE_REPO}/tags?per_page=40",
+            headers={"User-Agent": "SyncArk/" + APP_VERSION, "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            tags = json.loads(r.read().decode("utf-8") or "[]")
+        names = [x.get("name", "") for x in tags if isinstance(x, dict)]
+        best = max(names, key=_ver_tuple) if names else ""
+        newer = bool(best) and _ver_tuple(best) > _ver_tuple(APP_VERSION)
+        UPDATE_INFO.update({"latest": best.lstrip("v"), "newer": newer, "at": time.time(),
+                            "error": "", "url": UPDATE_PAGE})
+    except Exception as e:
+        UPDATE_INFO.update({"at": time.time(), "error": str(e)[:120]})
+    return UPDATE_INFO
+
+
+def update_loop():
+    time.sleep(20)          # 别和开机体检抢启动那几秒
+    while True:
+        try:
+            if cfg.get("update_check", True):
+                info = check_update()
+                if info.get("newer"):
+                    log_line("system", f"发现新版本 {info.get('latest')}（当前 {APP_VERSION}），"
+                                       f"设置里可以关掉这个检查")
+        except Exception:
+            pass
+        time.sleep(6 * 3600)
 
 
 def module_on(key):
@@ -1055,6 +1105,54 @@ def preflight(task, peer=None):
             approx = "" if exact else "约 "
             if need > free * 0.98:
                 add("error", f"目标盘空间不够：剩 {fmt_bytes(free)}，这次要传 {approx}{fmt_bytes(need)}", "no_space")
+
+    # 3.5) 网盘 / WebDAV 这一侧：能不能连、目录在不在。以前这里是盲区，
+    #      密码过期或路径写错要等 rclone 报错才知道，预检也查不出来。
+    if not relay and cloud_mod is not None:
+        def _probe(which, parent=False):
+            try:
+                spec = _remote_spec_of(task, which)
+            except Exception as e:
+                add("error", f"远端地址取不出来：{e}", "no_remote_spec")
+                return
+            if not spec:
+                return
+            remote, _, path = spec.partition(":")
+            path = path.strip("/")
+            if parent and path:
+                # 推送时目标目录可能还没建，看它爹在不在就够（rclone 会自己建最后一级）
+                path = "/".join(path.split("/")[:-1])
+                spec = remote + ":" + path
+            try:
+                cloud_mod.ls(remote + ":", path)
+            except Exception as e:
+                msg = str(e).strip().replace("\n", " ")[:120]
+                low = msg.lower()
+                missing = any(x in low for x in ("not found", "doesn't exist", "directory not found",
+                                                 "no such file", "object not found"))
+                add("error" if missing else "warn",
+                    f"远端这一侧连不上或列不出来：{spec}（{msg}）",
+                    "no_remote_dir" if missing else "remote_unreachable")
+
+        if dst_kind in ("cloud", "webdav") and d in ("push", "both") and not (src_kind in ("cloud", "webdav")):
+            # 本机/U盘 → 远端：目标目录可能还没建，看它的上级在不在
+            _probe("dst", parent=True)
+        if src_kind in ("cloud", "webdav") and d in ("pull", "both") and dst_kind not in ("peer", "ssh"):
+            # 远端 → 本机：源目录得先列得出来
+            _probe("src")
+        if src_kind in ("cloud", "webdav") and dst_kind in ("cloud", "webdav"):
+            _probe("src")
+            _probe("dst")
+
+    # 3.6) 一对多：每一份副本的目标机也得连得上、上级目录得在
+    for _i, _et in enumerate(_clean_extra_targets(task.get("extra_targets")), 1):
+        _p2 = next((x for x in (cfg.get("peers") or []) if x["id"] == _et["peer_id"]), None)
+        if not _p2:
+            add("error", f"副本{_i} 指的那台设备已经不在列表里了", "no_extra_peer")
+            continue
+        _pd2 = os.path.dirname(_et["dst"].rstrip("/")) or "/"
+        if _peer_dir_exists(_p2, _pd2) is False:
+            add("error", f"副本{_i} 的目标上级不存在：{_p2.get('name')}:{_pd2}", "no_extra_parent")
 
     # 4) 拉取时对端的源目录在不在（不在就没得拉）
     if d == "pull" and wants_peer and peer and src_kind in ("ssh", "peer"):
@@ -2295,6 +2393,35 @@ def _history_entries(tid, limit=600):
     return out
 
 
+def _short_err(err, limit=90):
+    """把 rsync / rclone 的长报错收成一句人话：先说人话，原始报错另起一行。
+
+    以前是硬切 60 字，经常断在「rsync: [Re」这种地方，等于没说。
+    """
+    txt = str(err or "失败").replace("\r", "")
+    raw = ""
+    for sep in ("。原始报错：", "。原始报错:", "\n原始报错：", "\n原始报错:"):
+        if sep in txt:
+            txt, raw = txt.split(sep, 1)
+            break
+    txt = txt.strip()
+    # 括号里的 rsync 编号太占地方，摘出来当备注
+    m = re.search(r"^(.*?)（rsync[^）]*）\s*$", txt)
+    if m and m.group(1).strip():
+        txt = m.group(1).strip()
+    if len(txt) > limit:
+        cut = -1
+        for i, ch in enumerate(txt[:limit]):
+            if ch in "。；！？;!":
+                cut = i
+        txt = (txt[:cut + 1] if cut > limit * 0.4 else txt[:limit].rstrip() + "…")
+    out = txt
+    if raw:
+        raw = raw.strip().replace("\n", " ")[:120]
+        out += "\n    原始报错：" + raw
+    return out
+
+
 def build_digest(hours=24):
     """过去 N 小时的汇总，给「每天一条」用。只读历史，不碰任务。"""
     since = time.time() - hours * 3600
@@ -2316,7 +2443,7 @@ def build_digest(hours=24):
                 key = t.get("name") or t.get("id")
                 rec = fails.setdefault(key, {"n": 0, "err": ""})
                 rec["n"] += 1
-                rec["err"] = (e.get("error") or "失败").strip()[:60]
+                rec["err"] = _short_err(e.get("error") or "失败")
             try:
                 files += int(e.get("files") or 0)
             except Exception:
@@ -2337,7 +2464,9 @@ def build_digest(hours=24):
         body += f"\n冲突：{conflicts} 个文件两边都改过（旧的已留档）"
     if fails:
         top = sorted(fails.items(), key=lambda kv: -kv[1]["n"])[:5]
-        body += "\n失败：" + "；".join(f"{k}（{v['n']} 次）{v['err']}" for k, v in top)
+        body += "\n失败："
+        for k, v in top:
+            body += f"\n· {k}（{v['n']} 次）{v['err']}"
     return body
 
 
@@ -4072,6 +4201,7 @@ def snapshot():
         "autostart_available": (plat.autostart_get()[0] if plat and hasattr(plat, "autostart_get") else False),
         "preflight": (cfg.get("preflight") or "warn"),
         "selfcheck": SELFTEST,
+        "update": {**UPDATE_INFO, "enabled": bool(cfg.get("update_check", True))},
         "retry_enabled": bool(cfg.get("retry_enabled")),
         "retry_times": retry_cfg()[0],
         "retry_delay": retry_cfg()[1],
@@ -4795,6 +4925,9 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self.send_json({"ok": False, "error": str(e)})
 
+        if p == "/api/update/check":
+            return self.send_json({"ok": True, "update": check_update(True)})
+
         if p == "/api/selfcheck":
             try:
                 return self.send_json(selfcheck())
@@ -5279,6 +5412,8 @@ class Handler(BaseHTTPRequestHandler):
                     v = str(d.get("preflight") or "").strip().lower()
                     if v in ("off", "warn", "strict"):
                         cfg["preflight"] = v
+                if "update_check" in d:
+                    cfg["update_check"] = bool(d["update_check"])
                 if "retry_enabled" in d:
                     cfg["retry_enabled"] = bool(d["retry_enabled"])
                 if "retry_times" in d:
@@ -5378,7 +5513,8 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             return self.send_json({"ok": True})
 
-        if p == "/api/selfcheck":
+        if p in ("/api/selfcheck/run", "/api/tasks/selfcheck"):
+            # 名字容易和上面「环境自检」撞车：那个查挂载和权限，这个查任务路径
             try:
                 r = run_selfcheck()
             except Exception as e:
@@ -5510,6 +5646,7 @@ def main():
     threading.Thread(target=startup_kick, daemon=True).start()
     threading.Thread(target=lambda: (time.sleep(3), run_selfcheck()), daemon=True).start()
     threading.Thread(target=digest_loop, daemon=True).start()
+    threading.Thread(target=update_loop, daemon=True).start()
     threading.Thread(target=done_loop, daemon=True).start()
     print(f"同舟 SyncArk {APP_VERSION} 启动：http://{local_ip()}:{WEB_PORT}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", WEB_PORT), Handler).serve_forever()

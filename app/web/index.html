@@ -347,6 +347,11 @@
 <main>
   <!-- 概览 -->
   <section id="tab-overview">
+    <div class="card" id="updCard" style="display:none;border-left:3px solid var(--blue)">
+      <h3>有新版本 <span class="pill gray" id="updVer" style="margin-left:auto"></span>
+        <button class="btn" onclick="checkUpdate(true)">再查一次</button></h3>
+      <div class="hint" id="updBody"></div>
+    </div>
     <div class="stats">
       <div class="stat"><span>任务</span><b id="stTasks">0</b></div>
       <div class="stat"><span>正在跑</span><b id="stRun">0</b></div>
@@ -582,7 +587,11 @@
           <option value="strict">发现问题就不跑</option>
           <option value="off">关闭</option>
         </select></label>
-      <div class="hint" style="margin:-6px 0 0">每轮开跑前查四件事：源目录在不在、目标能不能写、盘还剩多少、对端活没活。只提醒时照样跑，只是把问题写进任务日志；选拦截会直接这一轮不跑，并在任务上写明原因。</div>
+      <div class="hint" style="margin:-6px 0 0">每轮开跑前查四件事：源目录在不在、目标能不能写、盘还剩多少、对端活没活；WebDAV / 网盘任务还会试列一次远端目录，一对多会查每份副本的目标机。只提醒时照样跑，只是把问题写进任务日志；选拦截会直接这一轮不跑，并在任务上写明原因。</div>
+      <div class="switch" style="margin:16px 0 6px">
+        <input type="checkbox" id="setUpdateCheck" onchange="saveSec()"><label for="setUpdateCheck">检查新版本（只提示，不自动升级）</label>
+      </div>
+      <div class="hint" style="margin:-4px 0 0">每 6 小时问一次 GitHub 上有没有新 tag，有就在概览顶部显示。关掉就完全不联网。</div>
       <div class="switch" style="margin:16px 0 6px" id="wrapAutostart">
         <input type="checkbox" id="setAutostart" onchange="saveSec()"><label for="setAutostart">开机自动启动（登录后直接进托盘，不弹浏览器）</label>
       </div>
@@ -730,13 +739,11 @@
     </label>
     <div class="hint" id="dirHint" style="margin:-6px 0 12px"></div>
     <div id="fExtraWrap" style="display:none">
-      <label class="field"><span>再备份一份到（选填）</span>
-        <select id="fExtraPeer" onchange="onExtraChange()"></select></label>
-      <div id="fExtraDstWrap" style="display:none">
-        <label class="field"><span>那份放在对方的哪个目录</span>
-          <input id="fExtraDst" placeholder="例如 /data/photo-backup"></label>
-        <div class="hint" style="margin:-6px 0 12px">同一次推送会多跑一趟，把这批文件再抄一份到另一台设备。只支持推送方向；副本失败不影响主目标，日志里会分开写。</div>
+      <div class="field"><span>再备份一份到（选填，最多 3 份）</span>
+        <div id="fExtraList"></div>
+        <button class="btn" id="fExtraAdd" onclick="addExtraRow()" style="align-self:flex-start">＋ 再加一份</button>
       </div>
+      <div class="hint" style="margin:-6px 0 12px">同一次推送会多跑几趟，把这批文件再抄一份到别的设备。只支持推送方向；副本失败不影响主目标，日志里会分开写。开跑前会顺手检查副本那台机器连不连得上、上级目录在不在。</div>
     </div>
     <div id="fBothWrap" style="display:none">
       <label class="field"><span>两边都改过同一个文件时，听谁的</span>
@@ -2010,6 +2017,11 @@ async function refresh(){
   $('ovCode').textContent = S.pair_code;
   $('ovRecv').textContent = S.allow_receive ? '已开启（端口 ' + S.ssh_port + '）' : '已关闭';
   $('setVer').textContent = 'v' + S.version;
+  renderUpdate(S.update || {});
+  if ($('setUpdateCheck')) {
+    const uc = S.update || {};
+    $('setUpdateCheck').checked = (uc.enabled !== false);
+  }
   $('setPub').textContent = S.pubkey || '—';
   if (document.activeElement !== $('setName')) $('setName').value = S.node_name;
   $('setRecv').checked = !!S.allow_receive;
@@ -2461,13 +2473,8 @@ function openTask(id, fromVolume){
   $('fExc').value = t?t.excludes:'.DS_Store @eaDir ._*';
   $('fBw').value = t?(t.bwlimit||''):'';
   $('fDir').value = t ? (t.direction || 'push') : 'push';
-  const _ep = $('fExtraPeer');
-  if (_ep){
-    const _peers = (S && S.peers) || [];
-    _ep.innerHTML = '<option value="">不额外备份</option>' + _peers.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
-    const _et = (t && (t.extra_targets || [])[0]) || null;
-    _ep.value = _et ? _et.peer_id : '';
-    $('fExtraDst').value = _et ? (_et.dst || '') : '';
+  if ($('fExtraList')){
+    renderExtraRows((t && (t.extra_targets || [])) || []);
     onExtraChange();
   }
   $('fBothPolicy').value = (t && t.both_policy) || 'newer';
@@ -3215,6 +3222,7 @@ async function saveSec(){
     retry_delay: parseInt($('setRetryDelay').value || '60', 10),
     max_parallel: parseInt($('setParallel').value || '1', 10),
     preflight: ($('setPreflight') ? $('setPreflight').value : 'warn'),
+    update_check: ($('setUpdateCheck') ? $('setUpdateCheck').checked : true),
     bw_profile: $('setBw').value
     ,autostart: !!($('setAutostart') && $('setAutostart').checked)
   });
@@ -3584,12 +3592,54 @@ function setDirOptionLabels(loc){
   [...sel.options].forEach(o => { if (texts[o.value]) o.textContent = texts[o.value]; });
 }
 
+function extraPeerOptions(cur){
+  return '<option value="">选一台设备</option>' + ((S && S.peers) || []).map(p=>
+    `<option value="${p.id}"${p.id===cur?' selected':''}>${esc(p.name)}</option>`).join('');
+}
+
+/* 一对多：最多 3 行，每行一台设备 + 一个目录 */
+function addExtraRow(peerId, dst){
+  const list = $('fExtraList');
+  if (!list || list.children.length >= 3) return;
+  const row = document.createElement('div');
+  row.className = 'row';
+  row.style.cssText = 'gap:8px;margin-bottom:8px;align-items:center';
+  row.innerHTML = `<select onchange="onExtraRowChange()" style="flex:0 0 34%">${extraPeerOptions(peerId||'')}</select>
+    <input placeholder="对方上的目录，例如 /data/photo-backup" value="${esc(dst||'')}" style="flex:1">
+    <button class="btn danger" onclick="this.parentElement.remove();onExtraRowChange()" style="white-space:nowrap">去掉</button>`;
+  list.appendChild(row);
+  onExtraRowChange();
+}
+
+function renderExtraRows(list){
+  const box = $('fExtraList');
+  if (!box) return;
+  box.innerHTML = '';
+  (list || []).slice(0,3).forEach(x=>addExtraRow(x.peer_id, x.dst));
+}
+
+function collectExtras(){
+  const box = $('fExtraList');
+  if (!box) return [];
+  const out = [];
+  box.querySelectorAll('.row').forEach(r=>{
+    const sel = r.querySelector('select'), inp = r.querySelector('input');
+    const pid = sel ? sel.value : '', dst = inp ? inp.value.trim() : '';
+    if (pid && dst) out.push({peer_id: pid, dst});
+  });
+  return out.slice(0,3);
+}
+
+function onExtraRowChange(){
+  const box = $('fExtraList');
+  if ($('fExtraAdd')) $('fExtraAdd').style.display = (box && box.children.length >= 3) ? 'none' : '';
+}
+
 function onExtraChange(){
-  const wrap = $('fExtraWrap'), dstWrap = $('fExtraDstWrap'), sel = $('fExtraPeer');
-  if (!wrap || !sel) return;
-  const push = ($('fDir').value === 'push');
-  wrap.style.display = push ? '' : 'none';
-  dstWrap.style.display = (push && sel.value) ? '' : 'none';
+  const wrap = $('fExtraWrap');
+  if (!wrap) return;
+  wrap.style.display = ($('fDir').value === 'push') ? '' : 'none';
+  onExtraRowChange();
 }
 
 function onBothPolicyChange(){
@@ -3834,8 +3884,7 @@ async function saveTask(){
     window_to: $('fWinTo').value.trim(),
     both_policy: $('fBothPolicy').value,
     conflict_check: $('fConflict').checked,
-    extra_targets: ($('fExtraPeer') && $('fExtraPeer').value && $('fExtraDst').value.trim())
-      ? [{peer_id: $('fExtraPeer').value, dst: $('fExtraDst').value.trim()}] : [],
+    extra_targets: collectExtras(),
   };
   const r = await api('/api/tasks/save', {task});
   if (!r.ok) return toast(r.error || '保存失败');
@@ -3865,9 +3914,30 @@ function renderSelfcheck(sc){
   ).join('') + (list.length>6 ? `<div style="margin-top:6px;color:var(--muted)">还有 ${list.length-6} 条，看系统日志</div>` : '');
 }
 
+/* 新版本提示：只提示，不自动升级 */
+function renderUpdate(u){
+  const card = $('updCard');
+  if (!card) return;
+  if (!u || u.enabled === false || !u.newer){ card.style.display = 'none'; return; }
+  card.style.display = '';
+  $('updVer').textContent = 'v' + (u.latest || '');
+  $('updBody').innerHTML = `当前 <b>v${esc(S.version)}</b>，仓库里已经有 <b>v${esc(u.latest||'')}</b>。
+    升级方式：NAS 上重新拉镜像（<code>docker pull ghcr.io/yangdejun029/syncark:${esc(u.latest||'')}</code>）后重建容器；
+    Windows 装新版安装包。` +
+    (u.url ? `<div style="margin-top:6px"><a href="${esc(u.url)}" target="_blank" rel="noopener">打开发版记录</a></div>` : '');
+}
+
+async function checkUpdate(manual){
+  const r = await api('/api/update/check', {});
+  if (!r.ok) return toast(r.error || '查不到，网络可能不通');
+  S.update = {...(S.update||{}), ...(r.update||{}), enabled:true};
+  renderUpdate(S.update);
+  if (manual) toast(S.update.newer ? ('有新版本 ' + S.update.latest) : '已经是最新的');
+}
+
 async function runSelfcheck(){
   const btn=$('scBtn'); if (btn) btn.disabled = true;
-  const r = await api('/api/selfcheck', {});
+  const r = await api('/api/selfcheck/run', {});
   if (btn) btn.disabled = false;
   if (!r.ok) return toast(r.error || '自检失败');
   toast('体检完成');
