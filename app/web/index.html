@@ -505,6 +505,7 @@
       <button onclick="jumpTo('s-env')">运行环境</button>
       <button onclick="jumpTo('s-key')">公钥</button>
     </div>
+    <div class="hint" style="margin:0 0 12px">这里除了「任务」和「通知渠道」（填表类的），其余设置都是<strong>改完立刻生效</strong>，不用再点保存。</div>
     <div class="card" id="s-basic">
       <h3>基本设置 <span class="saved" id="svBasic"></span></h3>
       <label class="field"><span>设备名（对方会看到这个名字，改完离开输入框即保存）</span>
@@ -585,12 +586,11 @@
     <div class="card" id="s-auth">
       <h3>登录保护 <span class="saved" id="svAuth"></span></h3>
       <div class="switch" style="margin-bottom:12px">
-        <input type="checkbox" id="setAuth" onchange="toggleAuthWarn()"><label for="setAuth">打开后访问控制台要先登录</label>
+        <input type="checkbox" id="setAuth" onchange="saveAuth()"><label for="setAuth">打开后访问控制台要先登录</label>
       </div>
-      <label class="field"><span>用户名</span><input id="setAuthUser" value="admin" autocomplete="off"></label>
-      <label class="field"><span>新密码（留空表示不修改，至少 4 位）</span><input id="setAuthPass" type="password" autocomplete="new-password" placeholder="不修改就留空"></label>
+      <label class="field"><span>用户名（改完离开输入框即保存）</span><input id="setAuthUser" value="admin" autocomplete="off" onchange="saveAuth()"></label>
+      <label class="field"><span>新密码（留空表示不修改，至少 4 位；填完按回车或点别处即保存）</span><input id="setAuthPass" type="password" autocomplete="new-password" placeholder="不修改就留空" onchange="saveAuth()"></label>
       <div class="row">
-        <button class="btn primary" onclick="saveAuth()">保存</button>
         <button class="btn" onclick="logout()">退出登录</button>
       </div>
       <div class="hint" id="authHint">忘了密码怎么办：在 compose 里给容器加环境变量 <code>DISABLE_AUTH: "1"</code> 重启，进控制台改完密码再把这个变量删掉。</div>
@@ -3148,7 +3148,7 @@ async function saveNotifySilent(){
 async function toggleAuthWarn(){
   if ($('setAuth').checked && !$('setAuthPass').value.trim()){
     const hint = $('authHint');
-    hint.textContent = '要打开登录保护，请在上面的「新密码」里填一个密码（至少 4 位），再点保存。';
+    hint.textContent = '要打开登录保护，请在上面的「新密码」里填一个密码（至少 4 位），填完按回车即生效。';
   }
   refresh();
 }
@@ -3157,7 +3157,7 @@ async function saveAuth(){
   const r = await api('/api/auth/save', {enabled: $('setAuth').checked,
                                          user: $('setAuthUser').value.trim() || 'admin',
                                          password: pw});
-  if (!r.ok) return toast(r.error || '保存失败', 'err');
+  if (!r.ok){ toast(r.error || '保存失败', 'err'); refresh(); return; }
   $('setAuthPass').value = '';
   markSaved('svAuth');
   toast($('setAuth').checked ? '已开启登录保护' : '已保存');
