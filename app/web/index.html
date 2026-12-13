@@ -605,6 +605,7 @@
         <button class="btn" onclick="insShowCompose()">给我 compose 写法</button>
       </div>
       <div class="hint" id="insNote"></div>
+      <div class="hint">群晖这类系统如果目录不存在会直接拒绝启动，所以命令第一行先补 <code>mkdir -p</code>；已经是 root 的可以把 <code>sudo</code> 去掉。</div>
       <div class="hint">最后那几条 <code>-v …:rslave</code> 是给 U 盘留的：宿主机上以后新插的盘会自动出现在容器里，不用重建容器。宿主机上暂时没有这个目录时 Docker 会自己建一个空的，不影响使用。</div>
     </div>
 
@@ -635,6 +636,7 @@
         <label class="field" style="margin:0"><span>文件属组 PGID</span><input id="insPgid" value="100" oninput="insRebuild(true)"></label>
       </div>
       <div class="mono" id="insYml" style="white-space:pre-wrap;margin-top:12px"></div>
+      <div class="hint">用 compose 的话 <code>mkdir -p</code> 不会自动执行：群晖第一次装先跑一次命令第一行，或者把 compose 里的 U 盘那条注释掉，之后要用再加回来。</div>
       <div class="row" style="margin-top:8px">
         <button class="btn" onclick="copyText($('insYml').textContent)">复制 compose</button>
         <button class="btn" onclick="insDownload()">下载 docker-compose.yml</button>
@@ -2317,10 +2319,16 @@ function insUsbPaths(){
   return (INS_PRESETS[insPreset] || INS_PRESETS.syno).usb || [];
 }
 
+function insRunDirs(){
+  const {dir} = insState();
+  return [...insUsbPaths(), `${dir}/data`, `${dir}/config`, `${dir}/ssh`].join(' ');
+}
+
 function insRunCmd(){
   const {port, dir, puid, pgid} = insState();
   const usb = insUsbPaths().map(p=>`  -v ${p}:${p}:rslave \\\n`).join('');
-  return `docker run -d --name syncark --restart unless-stopped \\
+  return `sudo mkdir -p ${insRunDirs()} && \\
+docker run -d --name syncark --restart unless-stopped \\
   -p ${port}:${port} -p 19722:19722 \\
   -e TZ=Asia/Shanghai -e WEB_PORT=${port} -e PUID=${puid} -e PGID=${pgid} \\
   -v ${dir}/data:/data \\

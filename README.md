@@ -10,13 +10,14 @@
 
 **不想看文档？** 打开安装向导 <https://yangdejun029.github.io/SyncArk/>，点一下你的设备，复制它给出的那条命令就行。
 
-上面三条命令里的 `-v …:rslave` 是给 U 盘留的：以后新插的盘会自动出现在容器里，不用重建容器。宿主机暂时没有这个目录时 Docker 会自己建一个空的，不影响使用。
+上面三条命令第一行先 `mkdir -p` 把要挂载的目录建好——群晖这类系统如果目录不存在会直接拒绝启动容器。命令里的 `-v …:rslave` 是给 U 盘留的：以后新插的盘会自动出现在容器里，不用重建容器。
 
 也可以直接复制下面属于你的那一行（先 SSH 登录到机器上）：
 
 群晖 DSM（数据在 `/volume1`，属主 `1000:100`）：
 
 ```bash
+sudo mkdir -p /volumeUSB1 /volume1/docker/syncark/data /volume1/docker/syncark/config /volume1/docker/syncark/ssh && \
 docker run -d --name syncark --restart unless-stopped \
   -p 18089:18089 -p 19722:19722 \
   -e TZ=Asia/Shanghai -e PUID=1000 -e PGID=100 \
@@ -30,6 +31,7 @@ docker run -d --name syncark --restart unless-stopped \
 飞牛 fnOS（数据在 `/vol1`，属主 `1000:1000`）：
 
 ```bash
+sudo mkdir -p /vol00 /vol1/syncark/data /vol1/syncark/config /vol1/syncark/ssh && \
 docker run -d --name syncark --restart unless-stopped \
   -p 18089:18089 -p 19722:19722 \
   -e TZ=Asia/Shanghai -e PUID=1000 -e PGID=1000 \
@@ -43,6 +45,7 @@ docker run -d --name syncark --restart unless-stopped \
 通用 Linux / 其它 NAS（数据在 `/opt/syncark`）：
 
 ```bash
+sudo mkdir -p /media /mnt /opt/syncark/data /opt/syncark/config /opt/syncark/ssh && \
 docker run -d --name syncark --restart unless-stopped \
   -p 18089:18089 -p 19722:19722 \
   -e TZ=Asia/Shanghai -e PUID=1000 -e PGID=1000 \
@@ -208,10 +211,18 @@ NAS 插上 U 盘会自动挂载到 `/volumeUSB1`、`/media/usb0` 这类位置。
 ```yaml
     volumes:
       - /volume1/docker/syncark/data:/data
-      - /volumeUSB1:/usb                 # 群晖：USB 口都在这
+      - /volumeUSB1:/volumeUSB1:rslave   # 群晖：USB 口都在这
+      - /vol00:/vol00:rslave             # 飞牛：实测 U 盘挂在 /vol00/<卷标>
       # - /media:/media:rslave           # 通用 Linux（要加 :rslave，见下）
-      # - /mnt:/mnt:rslave               # 飞牛 / 威联通常见
-      # - /share/external:/share/external:rslave # 群晖外接设备
+      # - /mnt:/mnt:rslave               # 通用 Linux
+```
+
+容器里的路径要和宿主机一模一样（左边右边写同一个路径）。别映射成 `/usb` 之类的新名字：探针上报的是宿主机路径，映射改名后容器里找不到，任务会一直报「挂载点看不到」。
+
+群晖第一次用要先把目录建出来，否则 Docker 会以 `Bind mount failed: '/volumeUSB1' does not exists` 拒绝启动：
+
+```bash
+sudo mkdir -p /volumeUSB1
 ```
 
 **冒号后面那个 `:rslave` 别省。** 默认的 bind 是「单向冻结」的：容器启动那一刻 `/media` 下有什么就一直是什么，之后你在宿主机上插的盘不会传进容器，结果就是插了盘、设置页却一直显示 0 个外接卷。加 `:rslave` 之后宿主机的新挂载才会同步进来（实测就是这么修的）。

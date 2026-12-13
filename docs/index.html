@@ -137,6 +137,7 @@
         <button class="btn ghost" id="showYml">看 compose 写法</button>
       </div>
       <div class="hint" id="note"></div>
+      <div class="hint">群晖这类系统目录不存在会直接拒绝启动，所以第一行先 <code>mkdir -p</code> 把要挂的目录建好；已经是 root 就把 sudo 去掉。</div>
       <div class="hint">最后几条 <code>-v …:rslave</code> 是给 U 盘留的：以后新插的盘会自动出现在容器里。宿主机上暂时没有这个目录时，Docker 会自己建一个空的，不影响使用。</div>
     </div>
   </div>
@@ -228,10 +229,16 @@ function usbPaths(){
   return (PRESETS[cur] || PRESETS.syno).usb || [];
 }
 
+function runDirs(){
+  const {dir} = state();
+  return [...usbPaths(), `${dir}/data`, `${dir}/config`, `${dir}/ssh`].join(' ');
+}
+
 function runCmd(){
   const {port,dir,puid,pgid} = state();
   const usb = usbPaths().map(p=>`  -v ${p}:${p}:rslave \\\n`).join('');
-  return `docker run -d --name syncark --restart unless-stopped \\
+  return `sudo mkdir -p ${runDirs()} && \\
+docker run -d --name syncark --restart unless-stopped \\
   -p ${port}:${port} -p 19722:19722 \\
   -e TZ=Asia/Shanghai -e WEB_PORT=${port} -e PUID=${puid} -e PGID=${pgid} \\
   -v ${dir}/data:/data \\
