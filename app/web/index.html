@@ -568,6 +568,15 @@
   <!-- 日志 -->
   <!-- 安装 -->
   <section id="tab-install" hidden>
+    <div class="card" style="border-left:3px solid var(--blue)">
+      <h3>从零开始装一台 <span class="pill gray" style="margin-left:auto">公开页 · 谁都能打开</span></h3>
+      <div class="hint" style="margin:-4px 0 10px">这个页面不用先装同舟：发给要装的人，他打开选一下设备类型，就能拿到一条可复制的命令。</div>
+      <div class="mono" id="insPub">https://yangdejun029.github.io/SyncArk/</div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn primary" onclick="copyText($('insPub').textContent)">复制这个网址</button>
+        <a class="btn" href="https://yangdejun029.github.io/SyncArk/" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center">打开看看</a>
+      </div>
+    </div>
     <div class="card">
       <h3>这台机器已经装好 <span class="pill gray" id="insVer">—</span></h3>
       <div class="hint" style="margin:-4px 0 12px">别人要访问它，或者你想在另一台机器上再装一套，从这里复制现成的地址和命令，不用自己拼 IP 和端口。</div>
