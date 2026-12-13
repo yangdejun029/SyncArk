@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha87"
+APP_VERSION = "1.4.0-alpha88"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -5129,6 +5129,12 @@ class Handler(BaseHTTPRequestHandler):
         #      （必须放在 guard 之前，手机端没有控制台的登录态）
         if p in ("/m", "/m/"):
             return self.send_file(WEB_ROOT / "m.html", "text/html; charset=utf-8")
+        # ---- 主机探针：一键安装脚本和两个小文件，公开可取（不含令牌，令牌由控制台命令带）
+        if p in ("/agent/install.sh", "/agent/syncark-agent.py", "/agent/volumes.py"):
+            name = p.rsplit("/", 1)[-1]
+            ctype = ("text/x-shellscript; charset=utf-8" if name.endswith(".sh")
+                     else "text/x-python; charset=utf-8")
+            return self.send_file(WEB_ROOT.parent / "agent" / name, ctype)
         if p == "/api/m/info":
             if not mobile_token_ok(d.get("t") or self.headers.get("X-M-Token")):
                 return self.send_json({"ok": False, "error": "链接里的令牌不对或已经换了，回电脑上重新扫码"}, 403)

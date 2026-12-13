@@ -2230,8 +2230,12 @@ function renderAgent(){
         <button class="btn" onclick="copyText($('agentTok').textContent)">复制</button>
         <button class="btn danger" onclick="regenAgentToken()">重新生成</button>
       </div>
-      <div class="hint">在宿主机上跑这一行就行（脚本在仓库的 <code>agent/</code> 目录）：</div>
-      <div class="mono" style="font-size:11.5px">SYNCARK_URL=http://${esc(S.ip)}:${S.web_port} SYNCARK_TOKEN=&lt;上面的 token&gt; ./syncark-agent.py</div>
+      <div class="hint">在 NAS 或 Linux 宿主机上，把下面这一整行复制过去执行。装完自动开机自启，不用再配别的东西：</div>
+      <div class="mono" id="agentCmd" style="font-size:11.5px;word-break:break-all">点「复制安装命令」，会自动带上令牌</div>
+      <div class="row" style="margin-top:8px;gap:8px">
+        <button class="btn primary" onclick="copyAgentInstall()">复制安装命令</button>
+      </div>
+      <div class="hint">群晖 DSM、飞牛 fnOS、普通 Linux 都能跑；只要系统自带 python3。控制台地址用的是 127.0.0.1，所以要在本机执行。</div>
       <div class="hint">容器要能看到盘的挂载路径（compose 里把 /media 或 /mnt bind 进去），否则代理报得上来、容器搬不动。</div>
     </details>
     <div style="margin-top:14px;font-size:13px;font-weight:650">认到的卷</div>
@@ -2249,6 +2253,21 @@ function humanSize(n){
   let i = 0;
   while (n >= 1024 && i < u.length-1){ n /= 1024; i++; }
   return (i ? n.toFixed(1) : Math.round(n)) + u[i];
+}
+
+function agentInstallCmd(){
+  const tok = S.agent_token || '<先点下面的按钮取令牌>';
+  const port = S.web_port || 18089;
+  return `curl -fsSL http://${S.ip || location.hostname}:${port}/agent/install.sh | sudo sh -s -- --url http://127.0.0.1:${port} --token ${tok}`;
+}
+
+async function copyAgentInstall(){
+  if (!S.agent_token){ await loadAgentToken(); }
+  if (!S.agent_token) return toast('取不到令牌，先确认已登录');
+  const el = $('agentCmd');
+  if (el) el.textContent = agentInstallCmd();
+  copyText(agentInstallCmd());
+  toast('命令复制好了，到宿主机上粘贴执行');
 }
 
 async function loadAgentToken(){
