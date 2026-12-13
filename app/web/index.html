@@ -1563,7 +1563,8 @@ function mobileUrl(){
   if (!m.on || !m.token) return '';
   const host = (S.ip || location.hostname || '').split(' ')[0];
   const port = S.web_port || location.port || 18089;
-  return `http://${host}:${port}/m?t=${encodeURIComponent(m.token)}`;
+  return `http://${host}:${port}/m?t=${encodeURIComponent(m.token)}`
+    + (m.inbox ? `&dir=${encodeURIComponent(m.inbox)}` : '');
 }
 
 function renderMobileShare(){

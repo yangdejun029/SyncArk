@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha85"
+APP_VERSION = "1.4.0-alpha86"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -5061,6 +5061,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(WEB_ROOT / "index.html")
         if p == "/manifest.webmanifest":
             return self.send_file(WEB_ROOT / "manifest.webmanifest", "application/manifest+json; charset=utf-8")
+        if p == "/m/manifest.webmanifest":
+            return self.send_file(WEB_ROOT / "m.webmanifest", "application/manifest+json; charset=utf-8")
         if p == "/sw.js":
             return self.send_file(WEB_ROOT / "sw.js", "application/javascript; charset=utf-8")
         if p in ("/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"):

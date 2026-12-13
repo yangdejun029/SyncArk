@@ -6,6 +6,9 @@
 <meta name="theme-color" content="#2563eb">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="同舟上传">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="/m/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>同舟 · 上传</title>
 <style>
   :root{--bg:#f5f7fa;--card:#fff;--line:#e6eaf0;--text:#1b2430;--muted:#6b7787;
@@ -64,6 +67,8 @@
   </div>
 </header>
 
+<div class="hint" id="pwaTip" style="margin:-6px 0 10px">想让下次更快？用浏览器菜单里的「添加到主屏幕」，点图标直接进。</div>
+
 <div class="card" id="deadCard" hidden>
   <div class="dead" id="deadMsg">链接无效。</div>
   <div class="hint">回电脑上打开「连接与存储 → 手机上传」，重新扫一次二维码。</div>
@@ -99,6 +104,8 @@
 <script>
 const $ = id => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
+if (matchMedia('(display-mode: standalone)').matches) $('pwaTip').hidden = true;
+
 let TOKEN = qs.get('t') || localStorage.getItem('syncark_m_token') || '';
 if (qs.get('t')) localStorage.setItem('syncark_m_token', qs.get('t'));
 let INFO = null;
@@ -131,6 +138,12 @@ async function boot(){
     $('subline').textContent = '同舟 ' + (j.version || '') + ' · 单文件上限 ' + j.max_mb + ' MB';
     const sel = $('dirSel');
     sel.innerHTML = j.dirs.map(d=>`<option value="${d.path.replace(/"/g,'&quot;')}">${d.label} · ${d.path}</option>`).join('');
+    // 扫码时带了目录就直接选好；没带就是第一个（收件箱）
+    const want = qs.get('dir') || '';
+    if (want){
+      const hit = [...sel.options].find(o=>o.value === want);
+      if (hit) sel.value = hit.value;
+    }
     sel.onchange = showDir;
     showDir();
   }catch(e){ die('连不上这台机器：' + e.message); }
