@@ -225,3 +225,4 @@ Windows 上跑 Docker Desktop 是反着的：要开 Hyper-V / WSL2、要 `--netw
 | 1.4.0-alpha90 | 安装页顶部加「从零开始装一台」：直接给出公开安装向导地址（GitHub Pages，无需先装同舟），一键复制或新窗口打开；同时 README 首屏改成「三分钟装好」，群晖 / 飞牛 / 通用 Linux 三条命令各自完整可粘贴 | 已发 |
 | 1.4.0-alpha91 | U 盘挂载进安装命令：三个安装入口（控制台安装页 / 公开向导 / README）按平台自动带 `-v …:rslave`（群晖 `/volumeUSB1`、飞牛 `/vol00`、通用 `/media` 与 `/mnt`），插盘后容器立即可见，不用重建；三处命令与参数保持一致。飞牛真机实测：认盘 → 复制 211 项 / 56 个文件 / 938MB / 83 秒 → state=ok | 已发 |
 | 1.4.0-alpha92 | 修 alpha91 在群晖上的坑：目录不存在时 DSM 的 docker 直接报 `Bind mount failed` 拒绝启动，安装命令改成先 `sudo mkdir -p` 再 run（三处入口同步）；README 的 compose 示例改成路径一致 + `rslave`，并说明映射改名会导致任务报「挂载点看不到」 | 已发 |
+| 1.4.0-alpha93 | 群晖真机实测暴露探针认不出 U 盘身份：DSM 既没有 `lsblk` 也没有 `/dev/disk/by-uuid`，旧逻辑退回 `/proc/mounts` 只能得到 `path:/volumeUSB1/usbshare` 这种脆弱 key，容量还是 0。改为用 `blkid -o export` 兜底取 UUID / 文件系统 / 卷标，容量用 `statvfs`。群晖实测 U 盘 key 变成 `uuid:B411-71AB`，与飞牛同一块盘完全一致，7.2G/剩 6.3G/已用 12% 显示正确 | 已发 |

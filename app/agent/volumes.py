@@ -108,6 +108,31 @@ def _lsblk_tree():
         return None
 
 
+def _blkid(dev):
+    """没有 lsblk 的系统（群晖 DSM 就是），用 blkid 补 UUID / 文件系统 / 卷标。
+
+    群晖既没有 lsblk，也没有 /dev/disk/by-uuid，唯一的身份来源就是 blkid。
+    拿不到就返回空字典，调用方继续退回 path: 前缀。
+    """
+    exe = shutil.which("blkid") or "/usr/sbin/blkid"
+    if not os.path.exists(exe):
+        return {}
+    try:
+        out = subprocess.run([exe, "-o", "export", dev],
+                             capture_output=True, text=True, timeout=6)
+        if out.returncode != 0:
+            return {}
+        info = {}
+        for line in (out.stdout or "").splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                info[k.strip()] = v.strip()
+        return {"uuid": info.get("UUID", ""), "fstype": info.get("TYPE", ""),
+                "label": info.get("LABEL", "")}
+    except Exception:
+        return {}
+
+
 def _walk(node, out):
     """把 lsblk 的树压平成一层，只留挂载着的分区。"""
     kids = node.get("children") or []
@@ -120,12 +145,21 @@ def _walk(node, out):
         return
     total = int(node.get("size") or 0) or 0
     free_total, free = _statvfs(mp)
+    dev = "/dev/" + (node.get("name") or "")
+    label = node.get("label") or ""
+    uuid = node.get("uuid") or ""
+    fstype = node.get("fstype") or ""
+    if not uuid:
+        info = _blkid(dev)
+        uuid = info.get("uuid", "")
+        fstype = fstype or info.get("fstype", "")
+        label = label or info.get("label", "")
     out.append({
         "name": node.get("name") or "",
-        "device": "/dev/" + (node.get("name") or ""),
-        "label": node.get("label") or "",
-        "uuid": node.get("uuid") or "",
-        "fstype": node.get("fstype") or "",
+        "device": dev,
+        "label": label,
+        "uuid": uuid,
+        "fstype": fstype,
         "mountpoint": mp,
         "size": total,
         "total": free_total or total,
@@ -160,7 +194,12 @@ def _proc_mounts_fallback():
                      "fstype": fstype, "mountpoint": mp, "size": 0, "rm": rm_flag,
                      "hotplug": rm_flag, "model": "", "tran": ""}
                 if _looks_removable(v):
+                    info = _blkid(dev)
+                    v["uuid"] = info.get("uuid", "")
+                    v["fstype"] = info.get("fstype") or fstype
+                    v["label"] = info.get("label", "")
                     free_total, free = _statvfs(mp)
+                    v["size"] = free_total
                     v["total"] = free_total
                     v["free"] = free
                     vols.append(v)
