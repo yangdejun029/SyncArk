@@ -137,8 +137,20 @@ def main(argv=None):
             fails += 1
             if fails in (10, 60):
                 log("还没连上，继续重试；控制台地址和容器是否在跑值得看一眼")
+            # 每 10 分钟说一句，别静默躺尸：真机踩过「进程还在、心跳早停了、日志也不写」
+            if fails % 200 == 0:
+                log(f"已经连续失败 {fails} 次（约 {int(fails * a.interval / 60)} 分钟），还在重试")
         if a.once:
             return 0
+        # 连续失败超过 10 分钟就换一个新进程（os.execv 保留 PID，自启脚本不用管）：
+        # 容器重建、端口短暂不可用之后，老进程有时候会一直连不上，只能靠重启恢复。
+        if fails and fails * max(1.0, a.interval) >= 600:
+            log("连续失败太久，自己重启一次接着上报")
+            try:
+                os.execv(sys.executable, [sys.executable] + sys.argv)
+            except Exception as e:
+                log(f"自重启没成功：{e}，继续原地重试")
+                fails = 0
         time.sleep(max(1.0, a.interval))
 
 
