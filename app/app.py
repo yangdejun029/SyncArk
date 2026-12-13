@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.5.0-alpha112"
+APP_VERSION = "1.5.0-alpha113"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -1065,6 +1065,60 @@ def local_ip():
     except Exception:
         pass
     return "127.0.0.1"
+
+
+FIREWALL_RULE = "SyncArk-Mobile-Upload"
+_FW_CACHE = {"at": 0.0, "ok": None}
+
+
+def firewall_rule_exists(refresh=False):
+    """Windows 上 18089 默认被防火墙挡着，手机才连不上。有规则就算放行。"""
+    if not IS_WIN:
+        return True
+    now = time.time()
+    if not refresh and _FW_CACHE["ok"] is not None and now - _FW_CACHE["at"] < 60:
+        return _FW_CACHE["ok"]
+    ok = False
+    try:
+        r = subprocess.run(["netsh", "advfirewall", "firewall", "show", "rule",
+                            f"name={FIREWALL_RULE}"],
+                           capture_output=True, text=True, timeout=15,
+                           creationflags=(0x08000000 if IS_WIN else 0))
+        ok = FIREWALL_RULE in ((r.stdout or "") + (r.stderr or "")) and r.returncode == 0
+    except Exception:
+        ok = False
+    _FW_CACHE["at"] = now
+    _FW_CACHE["ok"] = ok
+    return ok
+
+
+def firewall_open():
+    """加一条入站放行规则。普通权限加不上，就提权弹一次 UAC 让用户点是。"""
+    if not IS_WIN:
+        return True, "不是 Windows，不需要放行"
+    if firewall_rule_exists(refresh=True):
+        return True, "已经放行过了"
+    parts = ["advfirewall", "firewall", "add", "rule", f"name={FIREWALL_RULE}",
+             "dir=in", "action=allow", "protocol=TCP",
+             f"localport={WEB_PORT}", "profile=any"]
+    try:
+        subprocess.run(["netsh"] + parts, capture_output=True, text=True, timeout=20,
+                       creationflags=0x08000000)
+    except Exception:
+        pass
+    if firewall_rule_exists(refresh=True):
+        return True, "已放行"
+    arg = ",".join("'" + x.replace("'", "''") + "'" for x in parts)
+    ps = f"Start-Process -FilePath netsh -ArgumentList {arg} -Verb RunAs -Wait -WindowStyle Hidden"
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                       capture_output=True, text=True, timeout=180,
+                       creationflags=0x08000000)
+    except Exception as e:
+        return False, f"提权没成功：{e}"
+    if firewall_rule_exists(refresh=True):
+        return True, "已放行（刚才那个弹窗点是就对了）"
+    return False, "没放行成功。可以手动执行：netsh advfirewall firewall add rule name=SyncArk-Mobile-Upload dir=in action=allow protocol=TCP localport=" + str(WEB_PORT)
 
 
 def ssh_prefix(peer, key=KEY_FILE):
@@ -4749,6 +4803,8 @@ def snapshot():
         "role": effective_role(),
         "pair_code": cfg["pair_code"],
         "ip": local_ip(),
+        "platform": "windows" if IS_WIN else ("macos" if (plat and getattr(plat, "IS_MAC", False)) else "linux"),
+        "firewall": firewall_rule_exists(),
         "web_port": cfg["web_port"],
         "ssh_port": cfg["ssh_port"],
         "allow_receive": cfg["allow_receive"],
@@ -5270,6 +5326,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.h_m_info(d)
         if self.guard(p):
             return
+        if p == "/api/firewall":
+            if d.get("action") == "open":
+                o, msg = firewall_open()
+                return self.send_json({"ok": True, "opened": o, "msg": msg,
+                                       "rule": firewall_rule_exists(refresh=True)})
+            return self.send_json({"ok": True, "rule": firewall_rule_exists()})
         if p == "/api/login_info":
             return self.send_json({"auth": auth_on(), "user": (cfg.get("auth") or {}).get("user", "admin"),
                                    "node_name": cfg["node_name"], "version": APP_VERSION})

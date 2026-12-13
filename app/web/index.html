@@ -1713,6 +1713,7 @@ function renderMobileShare(){
         <button class="btn" onclick="copyMobileUrl()">复制链接</button>
         <a class="btn" href="${esc(url)}" target="_blank" rel="noopener">在这台设备上打开</a>
       </div>
+      ${firewallBlock()}
       <div class="hint" style="margin-top:8px">收件箱：<code>${esc(m.inbox || '')}</code></div>
       ${inboxAutoBlock(m)}
       ${mobExtraBlock(m)}
@@ -1720,6 +1721,28 @@ function renderMobileShare(){
       ${dirs ? `<div class="hint">还能传到的目录：</div><div style="margin-top:6px">${dirs}</div>` : ''}
     </div>
   </div>`;
+}
+
+function firewallBlock(){
+  if ((S.platform || '') !== 'windows' || S.firewall) return '';
+  return `<div style="margin-top:10px;padding:8px 10px;border:1px solid #fecaca;background:#fef2f2;border-radius:8px">
+    <div style="font-size:13px;font-weight:650;color:#b91c1c">手机扫了打不开？多半是 Windows 防火墙挡着</div>
+    <div class="hint" style="margin:4px 0 0">点下面这个按钮放行 ${esc(String(S.web_port || 18089))} 端口，会弹一次系统确认，点「是」就行。</div>
+    <div style="margin-top:8px"><button class="btn primary" onclick="openFirewall(this)">一键放行防火墙</button></div>
+  </div>`;
+}
+
+async function openFirewall(btn){
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = '正在放行…';
+  try{
+    const r = await fetch('/api/firewall?action=open', {cache:'no-store'});
+    const j = await r.json();
+    btn.textContent = j.opened ? '已放行，可以扫码了' : '没放行成功';
+    if (j.msg) toast(j.msg);
+    if (j.opened){ S.firewall = true; setTimeout(()=>renderMobileShare(), 1200); }
+  }catch(e){ btn.textContent = old; toast('放行失败：' + e.message); }
+  btn.disabled = false;
 }
 
 function inboxTasks(m){
