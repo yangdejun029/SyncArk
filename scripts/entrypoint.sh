@@ -9,8 +9,31 @@ log() { printf '[%s] [init] %s\n' "$(date '+%F %T')" "$*"; }
 
 # 总舵模式：只起管理面，不建同步账号、不开 sshd、不碰 /data，直接退出走管理台
 if [ "${SYNCARK_ROLE:-}" = "hub" ]; then
-    log "总舵模式：只起管理控制台（不启动接收端）"
     mkdir -p /config
+    if [ "${HUB_TLS:-}" = "1" ] && [ -n "${HUB_DOMAIN:-}" ]; then
+        log "总舵公网模式：为 ${HUB_DOMAIN} 用 Caddy 自动申请证书（需要 80/443 能进来）"
+        cat > /config/Caddyfile <<CADDY
+{
+    admin off
+    email ${HUB_ACME_EMAIL:-admin@${HUB_DOMAIN}}
+}
+${HUB_DOMAIN} {
+    encode gzip
+    reverse_proxy 127.0.0.1:${HUB_PORT:-18443} {
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Real-IP {remote_host}
+    }
+}
+CADDY
+        CADDY_DATA=/config/caddy
+        mkdir -p "$CADDY_DATA"
+        XDG_DATA_HOME="$CADDY_DATA" XDG_CONFIG_HOME="$CADDY_DATA" \
+            caddy run --config /config/Caddyfile --adapter caddyfile \
+            >/config/caddy.log 2>&1 &
+        log "Caddy 已启动，证书日志：/config/caddy.log"
+    else
+        log "总舵模式：只起管理控制台（不启动接收端）"
+    fi
     cd /app || exit 1
     exec python3 -m hub.hubapp
 fi

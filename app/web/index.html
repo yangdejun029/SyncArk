@@ -629,7 +629,11 @@
     <div class="card">
       <h3>（1.6.0 预览）用一个页面管所有设备 · 起一台总舵 <span class="pill gray">可选</span></h3>
       <div class="hint" style="margin:-4px 0 8px">总舵单独一台机器跑，只做集中管理：看谁在线、下发任务、远程暂停/运行，不存文件也不做同步，所以不要和同步节点装同一个容器。找一台常开的 NAS，把下面的密码换成自己的，整行复制过去执行。</div>
-      <label class="field" style="max-width:260px"><span>总舵登录密码</span><input id="insHubPw" value="改成你的密码" oninput="insHubRebuild()"></label>
+      <div class="grid" style="margin-bottom:8px">
+        <label class="field" style="margin:0"><span>总舵登录密码</span><input id="insHubPw" value="改成你的密码" oninput="insHubRebuild()"></label>
+        <label class="field" style="margin:0"><span>公网 HTTPS（可选，填域名才生效）</span><input id="insHubDomain" placeholder="home.example.com" oninput="insHubRebuild()"></label>
+        <label class="field" style="margin:0"><span>证书邮箱（可选）</span><input id="insHubEmail" placeholder="你@example.com" oninput="insHubRebuild()"></label>
+      </div>
       <div class="mono" id="insHubCmd" style="white-space:pre-wrap;word-break:break-all;margin-top:8px"></div>
       <div class="row" style="margin-top:8px">
         <button class="btn primary" onclick="copyText($('insHubCmd').textContent);toast('总舵命令复制好了')">复制这条命令</button>
@@ -2594,11 +2598,18 @@ function humanSize(n){
 
 function insHubCmdText(){
   const pw = ($('insHubPw') && $('insHubPw').value.trim()) || '改成你的密码';
-  return `sudo mkdir -p /opt/syncark-hub/config && \
-docker run -d --name syncark-hub --restart unless-stopped \
-  -p 18443:18443 -e TZ=Asia/Shanghai -e SYNCARK_ROLE=hub -e WEB_PORT=18443 \
-  -e HUB_ADMIN_PASSWORD=${pw} \
-  -v /opt/syncark-hub/config:/config \
+  const domain = ($('insHubDomain') && $('insHubDomain').value.trim()) || '';
+  const mail = ($('insHubEmail') && $('insHubEmail').value.trim()) || '';
+  const tls = !!domain;
+  const ports = tls ? '-p 80:80 -p 443:443 -p 18443:18443' : '-p 18443:18443';
+  const extra = tls
+    ? `  -e HUB_PUBLIC=1 -e HUB_TLS=1 -e HUB_DOMAIN=${domain}${mail ? ` \\\n  -e HUB_ACME_EMAIL=${mail}` : ''} \\\n`
+    : '';
+  return `sudo mkdir -p /opt/syncark-hub/config && \\
+docker run -d --name syncark-hub --restart unless-stopped \\
+  ${ports} -e TZ=Asia/Shanghai -e SYNCARK_ROLE=hub -e WEB_PORT=18443 \\
+${extra}  -e HUB_ADMIN_PASSWORD=${pw} \\
+  -v /opt/syncark-hub/config:/config \\
   ghcr.io/yangdejun029/syncark:latest`;
 }
 

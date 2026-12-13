@@ -74,7 +74,21 @@ docker run -d --name syncark-hub --restart unless-stopped \
 
 打开 `http://这台机器的IP:18443` 就是总舵登录页。进去点「添加设备」，会显示一个 6 位数字码；到每台要管的机器上打开同舟 → 设置 → 总舵，填总舵地址和这 6 位数就行。设备只要出站连接，总舵不用能访问到设备。
 
-要放到公网（自己有公网 IP 的情况），把路由器的 `18443` 端口映射到这台机器，再加一条动态域名解析，浏览器直接访问 `https://你的域名:18443`；证书用 DNS 方式签发即可，不用占 80/443。
+要放到公网，用这一条（多了 80/443 两个端口、`HUB_TLS=1` 和你的域名三条，证书由容器里的 Caddy 自动申请、自动续期）：
+
+```bash
+sudo mkdir -p /opt/syncark-hub/config && \
+docker run -d --name syncark-hub --restart unless-stopped \
+  -p 80:80 -p 443:443 -p 18443:18443 \
+  -e TZ=Asia/Shanghai -e SYNCARK_ROLE=hub -e WEB_PORT=18443 \
+  -e HUB_PUBLIC=1 -e HUB_TLS=1 -e HUB_DOMAIN=home.example.com \
+  -e HUB_ACME_EMAIL=你的邮箱 \
+  -e HUB_ADMIN_PASSWORD=改成你的密码 \
+  -v /opt/syncark-hub/config:/config \
+  ghcr.io/yangdejun029/syncark:latest
+```
+
+前提是路由器把 **80 和 443** 都映射到这台机器，并且域名的 A 记录指向你家公网 IP（动态 IP 用 DDNS 客户端自动更新）。证书签下来了就访问 `https://你的域名`，不用带端口。局域网里照旧用 `http://机器IP:18443`，两条路都能进。
 
 > 群晖、飞牛的 docker 命令通常要 `sudo`，先 `sudo -i` 再粘。
 

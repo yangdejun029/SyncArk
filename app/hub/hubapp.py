@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import db
 
-HUB_VERSION = "1.6.0-alpha120"
+HUB_VERSION = "1.6.0-alpha121"
 WEB_DIR = Path(__file__).resolve().parent / "web"
 CONFIG_FILE = db.CONFIG_DIR / "hub.json"
 PORT = int(os.environ.get("HUB_PORT") or os.environ.get("WEB_PORT") or "18443")
@@ -278,7 +278,18 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def ip(self):
-        return self.client_address[0]
+        """拿真实客户端 IP。反代（Caddy/nginx）转进来的请求要认 X-Forwarded-For，
+        否则审计和登录限流会全部记成 127.0.0.1。只在直连方是内网时采信，防伪造。"""
+        peer = self.client_address[0]
+        priv = (peer.startswith("127.") or peer.startswith("10.") or peer.startswith("192.168.")
+                or peer.startswith("172.16.") or peer.startswith("172.17.") or peer.startswith("172.18.")
+                or peer.startswith("172.19.") or peer.startswith("172.2") or peer.startswith("172.30.")
+                or peer.startswith("172.31.") or peer == "::1")
+        if priv:
+            xff = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+            if xff:
+                return xff
+        return peer
 
     def cookie(self):
         raw = self.headers.get("Cookie") or ""
@@ -418,7 +429,11 @@ class Handler(BaseHTTPRequestHandler):
             clear_fail(self.ip())
             tok = make_session(self.ip())
             db.audit("admin", self.ip(), "login")
-            secure = "; Secure" if (PUBLIC or self.headers.get("X-Forwarded-Proto") == "https") else ""
+            # 只在这一次请求确实是 https 时才加 Secure：家里用 http://局域网IP:18443
+            # 登录也要能用，公网走 Caddy 时 X-Forwarded-Proto 一定是 https。
+            _https = (self.headers.get("X-Forwarded-Proto") == "https"
+                      or str(os.environ.get("HUB_TLS") or "") == "1")
+            secure = "; Secure" if _https else ""
             self.send_response(200)
             body = json.dumps({"ok": True}).encode()
             self.send_header("Content-Type", "application/json; charset=utf-8")

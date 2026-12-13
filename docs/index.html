@@ -182,7 +182,7 @@ docker run -d --name syncark-hub --restart unless-stopped \
   -v /opt/syncark-hub/config:/config \
   ghcr.io/yangdejun029/syncark:latest</code></pre>
     <div class="hint" style="margin-top:8px">打开 <code>http://这台机器的IP:18443</code> 登录 → 「添加设备」拿到 6 位数字码 → 到每台设备上开同舟：设置 → 总舵，填地址和这 6 位数。设备只向外出站连接，总舵不需要连得上设备。</div>
-    <div class="hint">有公网 IP 的话，把路由器 18443 端口映射到这台机器，再加一条动态域名，就能在外面用 <code>https://你的域名:18443</code> 管理，证书走 DNS 方式签发，不占 80/443。</div>
+    <div class="hint">想在外面用 <code>https://你的域名</code>（不带端口）访问，把上面命令里的端口换成 <code>-p 80:80 -p 443:443 -p 18443:18443</code>，再加三行 <code>-e HUB_PUBLIC=1 -e HUB_TLS=1 -e HUB_DOMAIN=你的域名</code>，路由器把 80 和 443 都映射到这台机器。证书由容器里的 Caddy 自动签发和续期，不用自己弄证书。</div>
   </div>
 
   <div class="card">

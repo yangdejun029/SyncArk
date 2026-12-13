@@ -4,6 +4,7 @@ FROM alpine:3.20
 # openssh    sshd 当接收端，ssh 客户端当发送端
 # iproute2   算本机网段，做局域网自动发现
 # python3    Web 控制台（纯标准库，零第三方依赖）
+# caddy      总舵公网模式用的 HTTPS 反代（HUB_TLS=1 时才启动，自动申请证书）
 # rclone     网盘同步（一百多种后端：阿里云盘、百度网盘、OneDrive、S3、WebDAV…）
 # py3-paramiko 内置 SFTP 引擎（对端推拉、经本机中转全靠它，缺了整个「对端」都不工作）
 RUN apk add --no-cache \
@@ -13,6 +14,7 @@ RUN apk add --no-cache \
         py3-cryptography \
         rclone \
         rsync \
+        caddy \
         openssh-client \
         openssh-server \
         iproute2 \
@@ -37,7 +39,7 @@ ENV WEB_PORT=18089 \
 VOLUME ["/data", "/ssh", "/config"]
 # rclone 的配置默认放 /config/rclone/rclone.conf，和容器一起走，重启不丢
 ENV RCLONE_CONFIG=/config/rclone/rclone.conf
-EXPOSE 18089 19722 18443
+EXPOSE 18089 19722 18443 80 443
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD curl -fs "http://127.0.0.1:${WEB_PORT}/api/info" >/dev/null || exit 1
