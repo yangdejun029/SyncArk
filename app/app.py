@@ -44,7 +44,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha118"
+APP_VERSION = "1.6.0-alpha119"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -4657,6 +4657,19 @@ def federation_payload():
         "platform": "windows" if IS_WIN else ("macos" if (plat and getattr(plat, "IS_MAC", False)) else "linux"),
         "ts": time.time(),
         "uptime": int(time.time() - BOOT_TS),
+        # 总舵要能在这台船上新建/修改任务：把可选项和现有任务定义一并报上去，
+        # 只报名字和 id，网盘/WebDAV 的地址和口令一律不出去。
+        "modules": {k: bool((cfg.get("modules") or {}).get(k)) for k in
+                    ("cloud", "webdav", "removable", "mobile", "notify")},
+        "peers": [{"id": x.get("id"), "name": x.get("name"), "online": bool(x.get("online"))}
+                  for x in (cfg.get("peers") or [])],
+        "davs": [{"id": x.get("id"), "name": x.get("name")} for x in (cfg.get("davs") or [])],
+        "cloud_remotes": list((cfg.get("cloud") or {}).get("remotes") or [])[:40],
+        "defs": [{k: t.get(k) for k in
+                  ("id", "name", "src_kind", "direction", "src", "dst", "peer_id", "interval",
+                   "trigger", "enabled", "dst_kind", "dst_cloud_remote", "dst_cloud_path",
+                   "dst_dav_id", "dst_dav_path", "excludes", "delete")}
+                 for t in tasks][:200],
         "tasks": {
             "total": len(tasks),
             "running": len(run_ids),
@@ -4695,6 +4708,25 @@ def apply_hub_action(a):
     except Exception:
         pl = {}
     tid = pl.get("task_id") or pl.get("id") or ""
+    if kind == "task_save":
+        task = pl.get("task") or {}
+        if not task:
+            return False, "总舵没带任务内容"
+        res = api_task_save(task)
+        if not res.get("ok"):
+            return False, res.get("error") or "保存失败"
+        log_line("system", f"总舵下发任务「{res['task'].get('name')}」")
+        return True, "已保存"
+    if kind == "task_delete":
+        tids = pl.get("task_id") or ""
+        with cfg_lock:
+            gone = next((x for x in (cfg.get("tasks") or []) if x.get("id") == tids), None)
+            if not gone:
+                return False, "本机没有这个任务"
+            cfg["tasks"] = [x for x in cfg["tasks"] if x.get("id") != tids]
+            save_config()
+        log_line("system", f"总舵删除任务「{gone.get('name')}」")
+        return True, "已删除"
     if kind in ("pause", "resume", "run", "cancel"):
         t = next((x for x in (cfg.get("tasks") or []) if x.get("id") == tid), None)
         if not t:
@@ -5027,6 +5059,213 @@ def snapshot():
         "webdav": ({"items": dav_public()} if module_on("webdav") else {"items": []}),
         "mobile": ({"on": True, **mobile_conf()} if module_on("mobile") else {"on": False}),
     }
+
+
+class _TaskSaver:
+    """把 /api/tasks/save 的老逻辑原样搬出来复用，send_json 直接返回结果。"""
+    @staticmethod
+    def send_json(data, code=200):
+        return data
+
+
+def api_task_save(task):
+    """保存/修改一个同步任务（总舵下发也走这里，保证校验只有一套）。"""
+    self = _TaskSaver()
+    t = task or {}
+    kind = t.get("src_kind") or ("ssh" if t.get("peer_id") else "local")
+    if kind == "webdav" and t.get("direction") == "pull":
+        # 只有「拉回来」时源才是 WebDAV 上的路径；传上去的源是本机目录，别覆盖
+        _ent0 = dav_find(t.get("dav_id"))
+        if _ent0:
+            t["src"] = _ent0.get("remote", "") + ":" + str(t.get("dav_path") or "").lstrip("/")
+    # 拉取（网盘 / WebDAV）时本机这一侧是"目标"，界面上源目录框是藏起来的，
+    # 这里再要求 src 必填就自相矛盾了：报错还让用户写「网盘名:目录」，可那个输入框根本不存在。
+    _pull_style = (t.get("direction") == "pull" and kind in ("cloud", "webdav"))
+    if kind not in ("removable", "webdav") and not _pull_style and not t.get("src"):
+        if kind == "cloud":
+            return self.send_json({"ok": False,
+                                   "error": "传到网盘要填本机源目录；如果是从网盘拉回来，选好网盘和网盘上的目录就行"})
+        return self.send_json({"ok": False, "error": "同步目录必须填"})
+    if kind == "removable" and not t.get("volume_key"):
+        return self.send_json({"ok": False, "error": "要选一个卷（插着的盘）"})
+    if kind not in SRC_KINDS:
+        return self.send_json({"ok": False, "error": "未知的来源类型"})
+    if not SRC_KINDS[kind]["ready"]:
+        return self.send_json({"ok": False,
+                               "error": f"「{SRC_KINDS[kind]['label']}」这类来源还没上线，等下一个版本"})
+    if kind == "cloud":
+        if not module_on("cloud"):
+            return self.send_json({"ok": False, "error": "先到设置里把「网盘」模块打开"})
+        if not (t.get("cloud_remote") or "").strip():
+            return self.send_json({"ok": False, "error": "要选一个网盘（远端）"})
+        if t.get("direction") not in ("push", "pull"):
+            return self.send_json({"ok": False, "error": "网盘只支持「传到网盘」或「从网盘拉回来」"})
+        if (t.get("direction") == "pull") and not (t.get("dst") or "").strip():
+            return self.send_json({"ok": False, "error": "从网盘拉取要填本机目标目录"})
+        if (t.get("direction") == "push") and not (t.get("src") or "").strip() \
+                and (t.get("dst_kind") or "") not in ("cloud", "webdav"):
+            return self.send_json({"ok": False, "error": "传到网盘要填本机源目录"})
+    if kind == "webdav":
+        if not module_on("webdav"):
+            return self.send_json({"ok": False, "error": "先到设置里把「WebDAV」模块打开"})
+        if not (t.get("dav_id") or "").strip():
+            return self.send_json({"ok": False, "error": "要选一台 WebDAV 服务器"})
+        if not dav_find((t.get("dav_id") or "").strip()):
+            return self.send_json({"ok": False, "error": "选的那台 WebDAV 不在了，去设置里看一眼"})
+        if t.get("direction") not in ("push", "pull", "both"):
+            return self.send_json({"ok": False, "error": "WebDAV 只支持「传上去」「拉回来」或「双向」"})
+        if t.get("direction") == "pull" and not (t.get("dst") or "").strip():
+            return self.send_json({"ok": False, "error": "从 WebDAV 拉取要填本机目标目录"})
+        if t.get("direction") == "both" and not (t.get("src") or "").strip():
+            return self.send_json({"ok": False, "error": "WebDAV 双向要填本机这一侧的目录"})
+        if t.get("direction") == "push" and not (t.get("src") or "").strip() \
+                and (t.get("dst_kind") or "") not in ("cloud", "webdav"):
+            return self.send_json({"ok": False, "error": "传到 WebDAV 要填本机源目录"})
+    if kind == "removable" and not module_on("removable"):
+        return self.send_json({"ok": False, "error": "先到设置里把「可移动介质」模块打开"})
+    if kind == "ssh" and not t.get("peer_id"):
+        return self.send_json({"ok": False, "error": "选了「另一台设备」就必须指定目标设备"})
+    if kind == "ssh" and t.get("direction") == "pull" and not (t.get("dst") or "").strip():
+        return self.send_json({"ok": False,
+                               "error": "从对端拉取要填本机目标目录：源目录填对端路径，目标目录填拉回本机放在哪"})
+    _dk = (t.get("dst_kind") or "").strip()
+    if _dk in ("cloud", "webdav"):
+        if not module_on(_dk):
+            return self.send_json({"ok": False, "error": "先去设置里把「%s」模块打开" % ("网盘" if _dk == "cloud" else "WebDAV")})
+        if _dk == "cloud" and not (t.get("dst_cloud_remote") or "").strip():
+            return self.send_json({"ok": False, "error": "要选一个目标网盘"})
+        if _dk == "webdav" and not dav_find((t.get("dst_dav_id") or "").strip()):
+            return self.send_json({"ok": False, "error": "目标 WebDAV 不在了，去设置里看一眼"})
+        if kind == "ssh":
+            # alpha53：对端 → 网盘/WebDAV 走本机中转，不再拦着了
+            if not t.get("peer_id"):
+                return self.send_json({"ok": False, "error": "要先选一台对端设备"})
+            if not (t.get("src") or "").strip():
+                return self.send_json({"ok": False, "error": "要填对端上的源目录"})
+    if _dk == "peer" and kind in ("cloud", "webdav"):
+        # alpha53：网盘/WebDAV → 对端 走本机中转
+        if not t.get("peer_id"):
+            return self.send_json({"ok": False, "error": "要先选一台对端设备"})
+        if not (t.get("dst") or "").strip():
+            return self.send_json({"ok": False, "error": "要填对端上的目标目录"})
+        t["direction"] = "pull"
+    if kind == "local" and _dk not in ("cloud", "webdav"):
+        if not (t.get("dst") or "").strip():
+            return self.send_json({"ok": False, "error": "本机内部同步要填目标目录"})
+        if (t.get("dst") or "").rstrip("/") == t["src"].rstrip("/"):
+            return self.send_json({"ok": False, "error": "源目录和目标目录不能是同一个"})
+    trigger = t.get("trigger") if t.get("trigger") in TRIGGERS else "interval"
+    if trigger == "attach" and kind != "removable":
+        trigger = "interval"
+    with cfg_lock:
+        _exist_ids = {x.get("id") for x in (cfg.get("tasks") or [])}
+        if t.get("id") and t["id"] in _exist_ids:
+            old = next((x for x in cfg["tasks"] if x["id"] == t["id"]), None)
+            if not old:
+                return self.send_json({"ok": False, "error": "任务不存在"})
+            old.update({k: t[k] for k in ("name", "src", "dst", "peer_id", "direction", "interval",
+                                          "dst_kind", "dst_cloud_remote", "dst_cloud_path",
+                                          "dst_dav_id", "dst_dav_path",
+                                          "excludes", "delete", "enabled", "bwlimit", "extra",
+                                          "keep_versions", "keep_days", "skip_temp", "temp_patterns", "skip_sysjunk", "resume",
+                                          "dav_id", "dav_path",
+                                          "compress", "progress", "hist_files", "checksum")
+                        if k in t})
+            if "window_from" in t or "window_to" in t:
+                old["window_from"] = _hhmm(t.get("window_from"))
+                old["window_to"] = _hhmm(t.get("window_to"))
+            if "both_policy" in t:
+                _bp = t.get("both_policy")
+                old["both_policy"] = _bp if _bp in ("newer", "local", "remote") else "newer"
+            if "conflict_check" in t:
+                old["conflict_check"] = bool(t.get("conflict_check"))
+            if "extra_targets" in t:
+                old["extra_targets"] = _clean_extra_targets(t.get("extra_targets"))
+            old["src_kind"] = kind
+            old["trigger"] = trigger
+            old["desired"] = "running" if old.get("enabled") else "paused"
+            if kind == "cloud":
+                old["cloud_remote"] = (t.get("cloud_remote") or "").strip()
+                old["cloud_path"] = (t.get("cloud_path") or "").strip().strip("/")
+                old["peer_id"] = t.get("peer_id", "") if _dk == "peer" else ""
+                old["volume_key"] = ""
+                old["src_sub"] = ""
+            if kind == "webdav":
+                old["dav_id"] = (t.get("dav_id") or "").strip()
+                old["dav_path"] = (t.get("dav_path") or "").strip().strip("/")
+                old["peer_id"] = t.get("peer_id", "") if _dk == "peer" else ""
+                old["volume_key"] = ""
+                old["src_sub"] = ""
+                if old.get("direction") not in DIRECTIONS:
+                    old["direction"] = "push"
+                if old["direction"] == "pull":
+                    # 拉取时「源」就是那台 WebDAV 上的路径，后端自己拼，别让前端拼错
+                    _e = dav_find(old["dav_id"]) or {}
+                    old["src"] = (_e.get("remote", "") + ":" + old["dav_path"]) if _e else ""
+            if kind == "removable":
+                old["volume_key"] = t.get("volume_key") or ""
+                old["src_sub"] = (t.get("src_sub") or "").strip("/")
+                old["direction"] = "push"
+                # U 盘也可以搬到对端：只有目标不是对端时才清 peer_id
+                if (t.get("dst_kind") or "") != "peer":
+                    old["peer_id"] = ""
+                old["src"] = ""
+            if old.get("direction") not in DIRECTIONS:
+                old["direction"] = "push"
+            if old["direction"] == "both":
+                old["delete"] = False
+            task = old
+        else:
+            _src = t.get("src") or "/" if kind == "removable" else t.get("src") or ""
+            task = {
+                "id": (t["id"] if (t.get("id") and t["id"] not in _exist_ids) else new_id("t")),
+                "name": t.get("name") or "未命名任务",
+                "src": _src, "dst": (t.get("dst") or ("" if kind in ("cloud", "webdav") else _src)),
+                "peer_id": (t.get("peer_id", "") if (_dk == "peer" or kind not in
+                                                           ("removable", "cloud", "webdav")) else ""),
+                "src_kind": kind, "trigger": trigger,
+                "volume_key": t.get("volume_key") if kind == "removable" else "",
+                "src_sub": (t.get("src_sub") or "").strip("/") if kind == "removable" else "",
+                "cloud_remote": (t.get("cloud_remote") or "").strip() if kind == "cloud" else "",
+                "cloud_path": (t.get("cloud_path") or "").strip().strip("/") if kind == "cloud" else "",
+                "dav_id": (t.get("dav_id") or "").strip() if kind == "webdav" else "",
+                "dav_path": (t.get("dav_path") or "").strip().strip("/") if kind == "webdav" else "",
+                "dst_kind": (t.get("dst_kind") or "").strip() if (t.get("dst_kind") or "").strip() in ("local", "peer", "cloud", "webdav") else "",
+                "dst_cloud_remote": (t.get("dst_cloud_remote") or "").strip(),
+                "dst_cloud_path": (t.get("dst_cloud_path") or "").strip().strip("/"),
+                "dst_dav_id": (t.get("dst_dav_id") or "").strip(),
+                "dst_dav_path": (t.get("dst_dav_path") or "").strip().strip("/"),
+                "direction": t.get("direction") if t.get("direction") in DIRECTIONS else "push",
+                "interval": int(t.get("interval") or 300), "excludes": t.get("excludes", ""),
+                "delete": bool(t.get("delete")), "enabled": bool(t.get("enabled", True)),
+                "keep_versions": bool(t.get("keep_versions")),
+                "skip_temp": bool(t.get("skip_temp", DEFAULT_SKIP_TEMP)),
+                "skip_sysjunk": bool(t.get("skip_sysjunk", DEFAULT_SKIP_SYSJUNK)),
+                "resume": bool(t.get("resume")),
+                "checksum": bool(t.get("checksum")),
+                "compress": t.get("compress") if t.get("compress") in ("on", "smart") else "",
+                "progress": t.get("progress") if t.get("progress") in ("on", "off") else "",
+                "temp_patterns": t.get("temp_patterns", ""),
+                "keep_days": int(t.get("keep_days") or ARCHIVE_KEEP_DAYS),
+                "bwlimit": t.get("bwlimit", ""), "extra": t.get("extra", ""),
+                "hist_files": bool(t.get("hist_files")),
+                "window_from": _hhmm(t.get("window_from")),
+                "window_to": _hhmm(t.get("window_to")),
+                "both_policy": (t.get("both_policy") if t.get("both_policy") in ("newer", "local", "remote") else "newer"),
+                "conflict_check": bool(t.get("conflict_check", True)),
+                "extra_targets": _clean_extra_targets(t.get("extra_targets")),
+                "desired": "running" if bool(t.get("enabled", True)) else "paused",
+                "last_run": 0, "last_result": "", "last_files": 0, "last_size": "0",
+            }
+            if task["direction"] == "both":
+                task["delete"] = False
+            if kind == "webdav" and task["direction"] == "pull":
+                _e = dav_find(task["dav_id"]) or {}
+                if _e:
+                    task["src"] = _e.get("remote", "") + ":" + task["dav_path"]
+            cfg["tasks"].append(task)
+        save_config()
+    return self.send_json({"ok": True, "task": task})
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -6022,199 +6261,7 @@ class Handler(BaseHTTPRequestHandler):
                                    "error": "" if ent else "没有这台设备"})
 
         if p == "/api/tasks/save":
-            t = d.get("task") or {}
-            kind = t.get("src_kind") or ("ssh" if t.get("peer_id") else "local")
-            if kind == "webdav" and t.get("direction") == "pull":
-                # 只有「拉回来」时源才是 WebDAV 上的路径；传上去的源是本机目录，别覆盖
-                _ent0 = dav_find(t.get("dav_id"))
-                if _ent0:
-                    t["src"] = _ent0.get("remote", "") + ":" + str(t.get("dav_path") or "").lstrip("/")
-            # 拉取（网盘 / WebDAV）时本机这一侧是"目标"，界面上源目录框是藏起来的，
-            # 这里再要求 src 必填就自相矛盾了：报错还让用户写「网盘名:目录」，可那个输入框根本不存在。
-            _pull_style = (t.get("direction") == "pull" and kind in ("cloud", "webdav"))
-            if kind not in ("removable", "webdav") and not _pull_style and not t.get("src"):
-                if kind == "cloud":
-                    return self.send_json({"ok": False,
-                                           "error": "传到网盘要填本机源目录；如果是从网盘拉回来，选好网盘和网盘上的目录就行"})
-                return self.send_json({"ok": False, "error": "同步目录必须填"})
-            if kind == "removable" and not t.get("volume_key"):
-                return self.send_json({"ok": False, "error": "要选一个卷（插着的盘）"})
-            if kind not in SRC_KINDS:
-                return self.send_json({"ok": False, "error": "未知的来源类型"})
-            if not SRC_KINDS[kind]["ready"]:
-                return self.send_json({"ok": False,
-                                       "error": f"「{SRC_KINDS[kind]['label']}」这类来源还没上线，等下一个版本"})
-            if kind == "cloud":
-                if not module_on("cloud"):
-                    return self.send_json({"ok": False, "error": "先到设置里把「网盘」模块打开"})
-                if not (t.get("cloud_remote") or "").strip():
-                    return self.send_json({"ok": False, "error": "要选一个网盘（远端）"})
-                if t.get("direction") not in ("push", "pull"):
-                    return self.send_json({"ok": False, "error": "网盘只支持「传到网盘」或「从网盘拉回来」"})
-                if (t.get("direction") == "pull") and not (t.get("dst") or "").strip():
-                    return self.send_json({"ok": False, "error": "从网盘拉取要填本机目标目录"})
-                if (t.get("direction") == "push") and not (t.get("src") or "").strip() \
-                        and (t.get("dst_kind") or "") not in ("cloud", "webdav"):
-                    return self.send_json({"ok": False, "error": "传到网盘要填本机源目录"})
-            if kind == "webdav":
-                if not module_on("webdav"):
-                    return self.send_json({"ok": False, "error": "先到设置里把「WebDAV」模块打开"})
-                if not (t.get("dav_id") or "").strip():
-                    return self.send_json({"ok": False, "error": "要选一台 WebDAV 服务器"})
-                if not dav_find((t.get("dav_id") or "").strip()):
-                    return self.send_json({"ok": False, "error": "选的那台 WebDAV 不在了，去设置里看一眼"})
-                if t.get("direction") not in ("push", "pull", "both"):
-                    return self.send_json({"ok": False, "error": "WebDAV 只支持「传上去」「拉回来」或「双向」"})
-                if t.get("direction") == "pull" and not (t.get("dst") or "").strip():
-                    return self.send_json({"ok": False, "error": "从 WebDAV 拉取要填本机目标目录"})
-                if t.get("direction") == "both" and not (t.get("src") or "").strip():
-                    return self.send_json({"ok": False, "error": "WebDAV 双向要填本机这一侧的目录"})
-                if t.get("direction") == "push" and not (t.get("src") or "").strip() \
-                        and (t.get("dst_kind") or "") not in ("cloud", "webdav"):
-                    return self.send_json({"ok": False, "error": "传到 WebDAV 要填本机源目录"})
-            if kind == "removable" and not module_on("removable"):
-                return self.send_json({"ok": False, "error": "先到设置里把「可移动介质」模块打开"})
-            if kind == "ssh" and not t.get("peer_id"):
-                return self.send_json({"ok": False, "error": "选了「另一台设备」就必须指定目标设备"})
-            if kind == "ssh" and t.get("direction") == "pull" and not (t.get("dst") or "").strip():
-                return self.send_json({"ok": False,
-                                       "error": "从对端拉取要填本机目标目录：源目录填对端路径，目标目录填拉回本机放在哪"})
-            _dk = (t.get("dst_kind") or "").strip()
-            if _dk in ("cloud", "webdav"):
-                if not module_on(_dk):
-                    return self.send_json({"ok": False, "error": "先去设置里把「%s」模块打开" % ("网盘" if _dk == "cloud" else "WebDAV")})
-                if _dk == "cloud" and not (t.get("dst_cloud_remote") or "").strip():
-                    return self.send_json({"ok": False, "error": "要选一个目标网盘"})
-                if _dk == "webdav" and not dav_find((t.get("dst_dav_id") or "").strip()):
-                    return self.send_json({"ok": False, "error": "目标 WebDAV 不在了，去设置里看一眼"})
-                if kind == "ssh":
-                    # alpha53：对端 → 网盘/WebDAV 走本机中转，不再拦着了
-                    if not t.get("peer_id"):
-                        return self.send_json({"ok": False, "error": "要先选一台对端设备"})
-                    if not (t.get("src") or "").strip():
-                        return self.send_json({"ok": False, "error": "要填对端上的源目录"})
-            if _dk == "peer" and kind in ("cloud", "webdav"):
-                # alpha53：网盘/WebDAV → 对端 走本机中转
-                if not t.get("peer_id"):
-                    return self.send_json({"ok": False, "error": "要先选一台对端设备"})
-                if not (t.get("dst") or "").strip():
-                    return self.send_json({"ok": False, "error": "要填对端上的目标目录"})
-                t["direction"] = "pull"
-            if kind == "local" and _dk not in ("cloud", "webdav"):
-                if not (t.get("dst") or "").strip():
-                    return self.send_json({"ok": False, "error": "本机内部同步要填目标目录"})
-                if (t.get("dst") or "").rstrip("/") == t["src"].rstrip("/"):
-                    return self.send_json({"ok": False, "error": "源目录和目标目录不能是同一个"})
-            trigger = t.get("trigger") if t.get("trigger") in TRIGGERS else "interval"
-            if trigger == "attach" and kind != "removable":
-                trigger = "interval"
-            with cfg_lock:
-                if t.get("id"):
-                    old = next((x for x in cfg["tasks"] if x["id"] == t["id"]), None)
-                    if not old:
-                        return self.send_json({"ok": False, "error": "任务不存在"})
-                    old.update({k: t[k] for k in ("name", "src", "dst", "peer_id", "direction", "interval",
-                                                  "dst_kind", "dst_cloud_remote", "dst_cloud_path",
-                                                  "dst_dav_id", "dst_dav_path",
-                                                  "excludes", "delete", "enabled", "bwlimit", "extra",
-                                                  "keep_versions", "keep_days", "skip_temp", "temp_patterns", "skip_sysjunk", "resume",
-                                                  "dav_id", "dav_path",
-                                                  "compress", "progress", "hist_files", "checksum")
-                                if k in t})
-                    if "window_from" in t or "window_to" in t:
-                        old["window_from"] = _hhmm(t.get("window_from"))
-                        old["window_to"] = _hhmm(t.get("window_to"))
-                    if "both_policy" in t:
-                        _bp = t.get("both_policy")
-                        old["both_policy"] = _bp if _bp in ("newer", "local", "remote") else "newer"
-                    if "conflict_check" in t:
-                        old["conflict_check"] = bool(t.get("conflict_check"))
-                    if "extra_targets" in t:
-                        old["extra_targets"] = _clean_extra_targets(t.get("extra_targets"))
-                    old["src_kind"] = kind
-                    old["trigger"] = trigger
-                    old["desired"] = "running" if old.get("enabled") else "paused"
-                    if kind == "cloud":
-                        old["cloud_remote"] = (t.get("cloud_remote") or "").strip()
-                        old["cloud_path"] = (t.get("cloud_path") or "").strip().strip("/")
-                        old["peer_id"] = t.get("peer_id", "") if _dk == "peer" else ""
-                        old["volume_key"] = ""
-                        old["src_sub"] = ""
-                    if kind == "webdav":
-                        old["dav_id"] = (t.get("dav_id") or "").strip()
-                        old["dav_path"] = (t.get("dav_path") or "").strip().strip("/")
-                        old["peer_id"] = t.get("peer_id", "") if _dk == "peer" else ""
-                        old["volume_key"] = ""
-                        old["src_sub"] = ""
-                        if old.get("direction") not in DIRECTIONS:
-                            old["direction"] = "push"
-                        if old["direction"] == "pull":
-                            # 拉取时「源」就是那台 WebDAV 上的路径，后端自己拼，别让前端拼错
-                            _e = dav_find(old["dav_id"]) or {}
-                            old["src"] = (_e.get("remote", "") + ":" + old["dav_path"]) if _e else ""
-                    if kind == "removable":
-                        old["volume_key"] = t.get("volume_key") or ""
-                        old["src_sub"] = (t.get("src_sub") or "").strip("/")
-                        old["direction"] = "push"
-                        # U 盘也可以搬到对端：只有目标不是对端时才清 peer_id
-                        if (t.get("dst_kind") or "") != "peer":
-                            old["peer_id"] = ""
-                        old["src"] = ""
-                    if old.get("direction") not in DIRECTIONS:
-                        old["direction"] = "push"
-                    if old["direction"] == "both":
-                        old["delete"] = False
-                    task = old
-                else:
-                    _src = t.get("src") or "/" if kind == "removable" else t.get("src") or ""
-                    task = {
-                        "id": new_id("t"), "name": t.get("name") or "未命名任务",
-                        "src": _src, "dst": (t.get("dst") or ("" if kind in ("cloud", "webdav") else _src)),
-                        "peer_id": (t.get("peer_id", "") if (_dk == "peer" or kind not in
-                                                                   ("removable", "cloud", "webdav")) else ""),
-                        "src_kind": kind, "trigger": trigger,
-                        "volume_key": t.get("volume_key") if kind == "removable" else "",
-                        "src_sub": (t.get("src_sub") or "").strip("/") if kind == "removable" else "",
-                        "cloud_remote": (t.get("cloud_remote") or "").strip() if kind == "cloud" else "",
-                        "cloud_path": (t.get("cloud_path") or "").strip().strip("/") if kind == "cloud" else "",
-                        "dav_id": (t.get("dav_id") or "").strip() if kind == "webdav" else "",
-                        "dav_path": (t.get("dav_path") or "").strip().strip("/") if kind == "webdav" else "",
-                        "dst_kind": (t.get("dst_kind") or "").strip() if (t.get("dst_kind") or "").strip() in ("local", "peer", "cloud", "webdav") else "",
-                        "dst_cloud_remote": (t.get("dst_cloud_remote") or "").strip(),
-                        "dst_cloud_path": (t.get("dst_cloud_path") or "").strip().strip("/"),
-                        "dst_dav_id": (t.get("dst_dav_id") or "").strip(),
-                        "dst_dav_path": (t.get("dst_dav_path") or "").strip().strip("/"),
-                        "direction": t.get("direction") if t.get("direction") in DIRECTIONS else "push",
-                        "interval": int(t.get("interval") or 300), "excludes": t.get("excludes", ""),
-                        "delete": bool(t.get("delete")), "enabled": bool(t.get("enabled", True)),
-                        "keep_versions": bool(t.get("keep_versions")),
-                        "skip_temp": bool(t.get("skip_temp", DEFAULT_SKIP_TEMP)),
-                        "skip_sysjunk": bool(t.get("skip_sysjunk", DEFAULT_SKIP_SYSJUNK)),
-                        "resume": bool(t.get("resume")),
-                        "checksum": bool(t.get("checksum")),
-                        "compress": t.get("compress") if t.get("compress") in ("on", "smart") else "",
-                        "progress": t.get("progress") if t.get("progress") in ("on", "off") else "",
-                        "temp_patterns": t.get("temp_patterns", ""),
-                        "keep_days": int(t.get("keep_days") or ARCHIVE_KEEP_DAYS),
-                        "bwlimit": t.get("bwlimit", ""), "extra": t.get("extra", ""),
-                        "hist_files": bool(t.get("hist_files")),
-                        "window_from": _hhmm(t.get("window_from")),
-                        "window_to": _hhmm(t.get("window_to")),
-                        "both_policy": (t.get("both_policy") if t.get("both_policy") in ("newer", "local", "remote") else "newer"),
-                        "conflict_check": bool(t.get("conflict_check", True)),
-                        "extra_targets": _clean_extra_targets(t.get("extra_targets")),
-                        "desired": "running" if bool(t.get("enabled", True)) else "paused",
-                        "last_run": 0, "last_result": "", "last_files": 0, "last_size": "0",
-                    }
-                    if task["direction"] == "both":
-                        task["delete"] = False
-                    if kind == "webdav" and task["direction"] == "pull":
-                        _e = dav_find(task["dav_id"]) or {}
-                        if _e:
-                            task["src"] = _e.get("remote", "") + ":" + task["dav_path"]
-                    cfg["tasks"].append(task)
-                save_config()
-            return self.send_json({"ok": True, "task": task})
+            return self.send_json(api_task_save(d.get("task") or {}))
 
         if p == "/api/m/token/reset":
             with cfg_lock:

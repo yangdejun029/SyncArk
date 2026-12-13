@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import db
 
-HUB_VERSION = "1.6.0-alpha118"
+HUB_VERSION = "1.6.0-alpha119"
 WEB_DIR = Path(__file__).resolve().parent / "web"
 CONFIG_FILE = db.CONFIG_DIR / "hub.json"
 PORT = int(os.environ.get("HUB_PORT") or os.environ.get("WEB_PORT") or "18443")
@@ -343,6 +343,28 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 view["state"] = {}
             return self.send_json({"ok": True, "ship": view})
+        if p == "/api/node/options":
+            if not self.authed():
+                return self.need_login()
+            d = {k: v[0] for k, v in __import__("urllib.parse").parse.parse_qs(qs).items() if v}
+            nid = d.get("node_id") or ""
+            con = db.connect()
+            try:
+                row = con.execute("SELECT state_json FROM devices WHERE node_id=?", (nid,)).fetchone()
+            finally:
+                con.close()
+            if not row:
+                return self.send_json({"ok": False, "error": "没有这台设备"}, 404)
+            try:
+                st = json.loads(row["state_json"] or "{}")
+            except Exception:
+                st = {}
+            return self.send_json({"ok": True, "options": {
+                "peers": st.get("peers") or [],
+                "davs": st.get("davs") or [],
+                "cloud_remotes": st.get("cloud_remotes") or [],
+                "modules": st.get("modules") or {},
+            }})
         if p == "/api/join-code":
             if not self.authed():
                 return self.need_login()
@@ -425,6 +447,61 @@ class Handler(BaseHTTPRequestHandler):
             db.audit("admin", self.ip(), "device_group", str(d.get("node_id") or ""),
                      str(d.get("group") or ""))
             return self.send_json({"ok": True})
+        if p in ("/api/task/push", "/api/task/delete"):
+            try:
+                d = json.loads(raw or b"{}")
+            except Exception:
+                d = {}
+            nid = str(d.get("node_id") or "")
+            if not nid:
+                return self.send_json({"ok": False, "error": "没选中设备"})
+            con = db.connect()
+            try:
+                if not con.execute("SELECT 1 FROM devices WHERE node_id=?", (nid,)).fetchone():
+                    return self.send_json({"ok": False, "error": "这台设备已经不在船队里了"})
+                if p == "/api/task/delete":
+                    tid = str(d.get("task_id") or "")
+                    if not tid:
+                        return self.send_json({"ok": False, "error": "没指定任务"})
+                    con.execute("UPDATE task_defs SET deleted=1, rev=rev+1, updated=? WHERE node_id=? AND task_id=?",
+                                (db.now(), nid, tid))
+                    con.execute("INSERT INTO actions(node_id,kind,payload,state,created) VALUES(?,?,?,?,?)",
+                                (nid, "task_delete", json.dumps({"task_id": tid}), "pending", db.now()))
+                    con.commit()
+                else:
+                    task = d.get("task") or {}
+                    name = str(task.get("name") or "").strip()
+                    if not name:
+                        return self.send_json({"ok": False, "error": "任务名不能空"})
+                    src_kind = str(task.get("src_kind") or "local")
+                    if src_kind not in ("local", "ssh", "cloud", "webdav", "removable"):
+                        return self.send_json({"ok": False, "error": "不认识的来源类型"})
+                    if src_kind != "removable" and not str(task.get("src") or "").strip():
+                        return self.send_json({"ok": False, "error": "本机目录要填"})
+                    if src_kind == "ssh" and not str(task.get("peer_id") or "").strip():
+                        return self.send_json({"ok": False, "error": "选了「另一台设备」就要指定哪一台"})
+                    tid = str(task.get("id") or ("h" + secrets.token_hex(5)))
+                    task["id"] = tid
+                    old = con.execute("SELECT rev FROM task_defs WHERE node_id=? AND task_id=?",
+                                      (nid, tid)).fetchone()
+                    rev = (int(old["rev"]) + 1) if old else 1
+                    con.execute("""INSERT INTO task_defs(node_id,task_id,rev,body_json,deleted,updated)
+                                   VALUES(?,?,?,?,0,?)
+                                   ON CONFLICT(node_id,task_id) DO UPDATE SET
+                                     rev=excluded.rev, body_json=excluded.body_json,
+                                     deleted=0, updated=excluded.updated""",
+                                (nid, tid, rev, json.dumps(task, ensure_ascii=False), db.now()))
+                    con.execute("INSERT INTO task_revs(node_id,task_id,rev,body_json,ts) VALUES(?,?,?,?,?)",
+                                (nid, tid, rev, json.dumps(task, ensure_ascii=False), db.now()))
+                    con.execute("INSERT INTO actions(node_id,kind,payload,state,created) VALUES(?,?,?,?,?)",
+                                (nid, "task_save", json.dumps({"task": task}), "pending", db.now()))
+                    con.commit()
+            finally:
+                con.close()
+            db.audit("admin", self.ip(), "task_push" if p == "/api/task/push" else "task_delete", nid,
+                     str(d.get("task_id") or (d.get("task") or {}).get("id") or ""))
+            return self.send_json({"ok": True, "queued": True})
+
         if p == "/api/device/action":
             try:
                 d = json.loads(raw or b"{}")

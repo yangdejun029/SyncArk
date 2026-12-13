@@ -30,7 +30,9 @@
   button.danger{color:var(--bad);border-color:#f3c2be}
   .acts{display:flex;gap:4px}
   .acts button{height:26px;padding:0 8px;font-size:12px;border-radius:7px}
-  input{height:34px;border:1px solid var(--line);border-radius:8px;padding:0 10px;font-size:13px;width:160px}
+  input,select{height:34px;border:1px solid var(--line);border-radius:8px;padding:0 10px;font-size:13px;width:100%;background:#fff}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+  .grid label{font-size:12px;color:var(--sub);display:flex;flex-direction:column;gap:4px}
 </style>
 </head>
 <body>
@@ -46,6 +48,38 @@
     <tbody id="tasks"></tbody></table>
     <div class="empty" id="noTasks" style="display:none">这台设备还没配任务。</div>
   </div>
+  <div class="card">
+    <h2 id="editorTitle">新建任务（下发到这台设备）</h2>
+    <div class="grid">
+      <label>任务名<input id="tName" placeholder="比如 照片备份"></label>
+      <label>来源
+        <select id="tKind">
+          <option value="local">本机目录</option>
+          <option value="ssh">另一台设备</option>
+          <option value="cloud">网盘</option>
+          <option value="webdav">WebDAV</option>
+        </select>
+      </label>
+      <label id="peerWrap" style="display:none">哪台设备<select id="tPeer"></select></label>
+      <label>方向
+        <select id="tDir">
+          <option value="push">推过去（本机 → 目标）</option>
+          <option value="pull">拉回来（目标 → 本机）</option>
+        </select>
+      </label>
+      <label>本机目录<input id="tSrc" placeholder="/data/photo"></label>
+      <label>目标目录<input id="tDst" placeholder="/data/backup"></label>
+      <label>间隔（秒）<input id="tInt" value="300"></label>
+      <label>启用<select id="tOn"><option value="1">开</option><option value="0">关</option></select></label>
+    </div>
+    <div class="ops">
+      <button id="saveTask" style="background:#2f6fed;color:#fff;border-color:#2f6fed">保存并下发</button>
+      <button id="resetTask">清空重填</button>
+      <span class="empty" id="editHint" style="align-self:center"></span>
+    </div>
+    <div class="empty" style="margin-top:10px">保存后总舵把任务放进动作队列，设备下一次长轮询（最多 20 秒）就会收到并落盘，刷新设备页能看到。</div>
+  </div>
+
   <div class="card">
     <h2>管理</h2>
     <div class="ops">
@@ -84,6 +118,7 @@ async function load() {
     ['失败', (s.tasks||{}).failed || 0],
   ].map(([k,v]) => `<div>${k}<br>${v}</div>`).join('');
   const last = st.last || [];
+  window.TASKS = last;
   $('#noTasks').style.display = last.length ? 'none' : 'block';
   $('#tasks').innerHTML = last.map(t => `<tr>
     <td>${esc(t.name)}</td>
@@ -96,9 +131,97 @@ async function load() {
       <button onclick="act('run','${esc(t.id)}')">运行</button>
       <button onclick="act('pause','${esc(t.id)}')">暂停</button>
       <button class="danger" onclick="act('cancel','${esc(t.id)}')">取消</button>
+      <button onclick="editById('${esc(t.id)}')">改</button>
+      <button class="danger" onclick="delTask('${esc(t.id)}','${esc(t.name)}')">删</button>
     </div></td></tr>`).join('');
   $('#grp').value = s.group || '';
+  if (!OPT.peers.length) {
+    const o = await fetch('/api/node/options?node_id=' + encodeURIComponent(id)).then(x => x.json()).catch(() => null);
+    if (o && o.ok) { OPT = o.options || OPT; fillPeers(); }
+  }
 }
+resetEditor();
+$('#tPeer') && fillPeers();
+let OPT = {peers: [], modules: {}};
+let EDIT_ID = '';
+
+function fillPeers(){
+  const sel = $('#tPeer');
+  sel.innerHTML = (OPT.peers || []).map(p =>
+    `<option value="${esc(p.id)}">${esc(p.name || p.id)}${p.online ? '' : '（离线）'}</option>`).join('')
+    || '<option value="">这台设备还没配过对端</option>';
+}
+
+function syncKind(){
+  const k = $('#tKind').value;
+  $('#peerWrap').style.display = k === 'ssh' ? '' : 'none';
+  $('#tSrc').placeholder = k === 'local' ? '/data/photo' : (k === 'ssh' ? '对端上的路径，如 /volume1/photo' : '网盘/WebDAV 上的路径');
+}
+
+function resetEditor(){
+  EDIT_ID = '';
+  $('#editorTitle').textContent = '新建任务（下发到这台设备）';
+  $('#editHint').textContent = '';
+  ['tName','tSrc','tDst'].forEach(i => $('#'+i).value = '');
+  $('#tKind').value = 'local'; $('#tDir').value = 'push';
+  $('#tInt').value = '300'; $('#tOn').value = '1';
+  syncKind();
+}
+
+function editById(tid){
+  const t = (window.TASKS || []).find(x => x.id === tid);
+  if (t) editTask(t);
+}
+
+function editTask(t){
+  EDIT_ID = t.id || '';
+  $('#editorTitle').textContent = '修改任务：' + (t.name || '');
+  $('#editHint').textContent = '改完保存会覆盖这台设备上的同名任务';
+  $('#tName').value = t.name || '';
+  $('#tKind').value = t.src_kind || 'local';
+  $('#tDir').value = t.direction || 'push';
+  $('#tSrc').value = t.src || '';
+  $('#tDst').value = t.dst || '';
+  $('#tInt').value = t.interval || 300;
+  $('#tOn').value = t.enabled === false ? '0' : '1';
+  if (t.peer_id) $('#tPeer').value = t.peer_id;
+  syncKind();
+  $('#editorTitle').scrollIntoView({behavior:'smooth', block:'center'});
+}
+
+$('#tKind').onchange = syncKind;
+$('#resetTask').onclick = resetEditor;
+
+$('#saveTask').onclick = async () => {
+  const task = {
+    id: EDIT_ID || undefined,
+    name: $('#tName').value.trim(),
+    src_kind: $('#tKind').value,
+    direction: $('#tDir').value,
+    src: $('#tSrc').value.trim(),
+    dst: $('#tDst').value.trim(),
+    interval: Number($('#tInt').value) || 300,
+    enabled: $('#tOn').value === '1',
+  };
+  if (task.src_kind === 'ssh') task.peer_id = $('#tPeer').value;
+  if (!task.name) return alert('先给任务起个名字');
+  const r = await fetch('/api/task/push', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({node_id: id, task})});
+  const d = await r.json();
+  if (!d.ok) return alert(d.error || '没发出去');
+  $('#editHint').textContent = '已下发，等设备下一次心跳生效';
+  setTimeout(() => { load(); resetEditor(); }, 1500);
+};
+
+async function delTask(tid, name){
+  if (!confirm('删除任务「' + (name || '') + '」？会从这台设备上删掉，不可撤销。')) return;
+  const r = await fetch('/api/task/delete', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({node_id: id, task_id: tid})});
+  const d = await r.json();
+  if (!d.ok) return alert(d.error || '没发出去');
+  setTimeout(load, 1500);
+}
+
 async function act(kind, tid){
   if (kind === 'cancel' && !confirm('取消这个任务正在跑的这一轮？任务本身不会删。')) return;
   const r = await fetch('/api/device/action', {method:'POST', headers:{'Content-Type':'application/json'},
