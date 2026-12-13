@@ -1666,18 +1666,26 @@ function renderConnStorage(){
   }
 }
 
+function shareHost(){
+  // 浏览器从哪进来就用哪个地址：群晖在 bridge 网络里，服务端只看得见 172.17.x，
+  // 但这个 172.17.x 手机连不上；而管理页本来就是用 NAS 的局域网 IP 打开的。
+  const h = String(location.hostname || '');
+  if (h && !/^(localhost|127\.|0\.0\.0\.0$|169\.254\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(h)) return h;
+  return (S.ip || h || '').split(' ')[0];
+}
+
 function mobileUrl(){
   const m = S.mobile || {};
   if (!m.on || !m.token) return '';
-  const host = (S.ip || location.hostname || '').split(' ')[0];
+  const host = shareHost();
   const port = S.web_port || location.port || 18089;
   return `http://${host}:${port}/m?t=${encodeURIComponent(m.token)}`
     + (m.inbox ? `&dir=${encodeURIComponent(m.inbox)}` : '');
 }
 
 function loopHost(){
-  const h = String(S.ip || '').split(' ')[0];
-  return !h || /^(127\.|localhost$|0\.0\.0\.0$|169\.254\.)/.test(h);
+  const h = String(shareHost() || '');
+  return !h || /^(127\.|localhost$|0\.0\.0\.0$|169\.254\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(h);
 }
 
 function renderMobileShare(){
