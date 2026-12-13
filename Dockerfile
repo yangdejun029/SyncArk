@@ -10,6 +10,7 @@ RUN apk add --no-cache \
         bash \
         python3 \
         py3-paramiko \
+        py3-cryptography \
         rclone \
         rsync \
         openssh-client \

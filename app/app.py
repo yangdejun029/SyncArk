@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha75"
+APP_VERSION = "1.4.0-alpha76"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -94,6 +94,76 @@ SSHD_CTL = os.environ.get("SSHD_CTL", "/opt/lansync/sshd-ctl.sh")
 SSH_PORT = int(os.environ.get("SSH_PORT", "19722"))
 SYNC_USER = os.environ.get("SYNC_USER", "lansync")
 CONFIG_FILE = CONFIG_DIR / "config.json"
+SECRET_FILE = CONFIG_DIR / ".secret.key"     # 配置里敏感字段的加密钥匙，权限 600，跟配置分开
+ENS_PREFIX = "enc:v1:"
+# 通知渠道里这些键算敏感：webhook 地址本身带密钥，别明文躺着
+SECRET_KEYS = {"key", "token", "secret", "webhook", "url", "password", "bot_token", "apikey", "api_key"}
+_fernet_cache = {}
+
+
+def _fernet():
+    """拿配置文件加密用的 Fernet。第一次启动生成钥匙并存到 /config/.secret.key。"""
+    if "f" in _fernet_cache:
+        return _fernet_cache["f"]
+    from cryptography.fernet import Fernet
+    key = b""
+    try:
+        key = SECRET_FILE.read_bytes().strip()
+    except Exception:
+        key = b""
+    if not key:
+        key = Fernet.generate_key()
+        try:
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            SECRET_FILE.write_bytes(key)
+            os.chmod(str(SECRET_FILE), 0o600)
+        except Exception:
+            pass
+    f = Fernet(key)
+    _fernet_cache["f"] = f
+    return f
+
+
+def enc_value(v):
+    if not isinstance(v, str) or not v or v.startswith(ENS_PREFIX):
+        return v
+    try:
+        return ENS_PREFIX + _fernet().encrypt(v.encode("utf-8")).decode("ascii")
+    except Exception:
+        return v
+
+
+def dec_value(v):
+    if not isinstance(v, str) or not v.startswith(ENS_PREFIX):
+        return v
+    try:
+        return _fernet().decrypt(v[len(ENS_PREFIX):].encode("ascii")).decode("utf-8")
+    except Exception as e:
+        log_line("system", f"配置里有一条加密字段解不开（钥匙换了？）：{e}")
+        return ""
+
+
+def _walk_channels(obj, fn):
+    """只处理通知渠道的 params——配置里其它地方不存明文密码（WebDAV 密码在 rclone.conf 里是 obscure 过的）。"""
+    n = (obj or {}).get("notify") or {}
+    for ch in (n.get("channels") or []):
+        params = ch.get("params")
+        if isinstance(params, dict):
+            for k in list(params.keys()):
+                if k in SECRET_KEYS and isinstance(params[k], str):
+                    params[k] = fn(params[k])
+    if isinstance(n.get("webhook"), str) and n["webhook"]:
+        n["webhook"] = fn(n["webhook"])
+
+
+def seal_secrets(obj):
+    """写盘前：把敏感字段加密。obj 是内存配置的深拷贝，别动它本身。"""
+    _walk_channels(obj, enc_value)
+
+
+def unseal_secrets(obj):
+    """读盘后：把敏感字段解成明文放进内存。"""
+    _walk_channels(obj, dec_value)
 KEYS_DIR = SSH_DIR / "keys"
 KEY_FILE = KEYS_DIR / "id_ed25519"
 AUTH_KEYS = SSH_DIR / "authorized_keys"
@@ -179,6 +249,7 @@ def load_config():
     if not first_time:
         try:
             cfg = json.loads(CONFIG_FILE.read_text("utf-8"))
+            unseal_secrets(cfg)
         except Exception:
             cfg = default_config()
     else:
@@ -360,6 +431,16 @@ def path_desc(task, peer=None):
     """
     d = (task.get("direction") or "push").strip() or "push"
     if d == "both":
+        # WebDAV / 网盘双向：远端就是 dav_path，别去读 dst（那儿放的是本机目录）
+        _sk = (task.get("src_kind") or "").strip()
+        if _sk in ("webdav", "cloud") and not (task.get("dst_kind") or "").strip():
+            if _sk == "webdav":
+                ent = dav_find(task.get("dav_id")) or {}
+                name = ent.get("name") or "WebDAV"
+                remote = f"{name}:{task.get('dav_path') or ''}"
+            else:
+                remote = f"{task.get('cloud_remote') or '网盘:'}{task.get('cloud_path') or ''}"
+            return f"本机:{task.get('src') or ''} ↔ {remote}"
         return f"{_endpoint_label(task, 'local', peer)} ↔ {_endpoint_label(task, 'remote', peer)}"
     if d == "pull":
         return f"{_endpoint_label(task, 'local', peer)} ← {_endpoint_label(task, 'remote', peer)}"
@@ -541,12 +622,14 @@ def build_cloud_cmds(task, direction):
             raise RuntimeError("拉取要填本机目标目录")
         if not Path(dst).exists():
             os.makedirs(dst, exist_ok=True)
-        args = cloud_mod.build_transfer(spec, dst, mode=mode, excludes=excludes, bwlimit=bw)
+        args = cloud_mod.build_transfer(spec, dst, mode=mode, excludes=excludes, bwlimit=bw,
+                                        update=bool(task.get("_dav_update")))
         return [(f"{spec} → 本机 {dst}", args)]
     src = (task.get("src") or "").rstrip("/")
     if not src or not Path(src).is_dir():
         raise RuntimeError(f"本机目录不存在：{src}")
-    args = cloud_mod.build_transfer(src, spec, mode=mode, excludes=excludes, bwlimit=bw)
+    args = cloud_mod.build_transfer(src, spec, mode=mode, excludes=excludes, bwlimit=bw,
+                                    update=bool(task.get("_dav_update")))
     return [(f"本机 {src} → {spec}", args)]
 
 
@@ -646,7 +729,11 @@ def dav_public():
 
 
 def build_dav_cmds(task, direction):
-    """WebDAV 任务复用 rclone 引擎，只是"哪台"换成 dav_id。"""
+    """WebDAV 任务复用 rclone 引擎，只是"哪台"换成 dav_id。
+
+    1.4.0-alpha76：支持双向。两个方向各跑一趟（先拉后推），全程 copy 不删；
+    「一律以本机为准 / 一律以远端为准」就只跑对应那一趟。
+    """
     ent = dav_find(task.get("dav_id"))
     if not ent:
         raise RuntimeError("这台 WebDAV 已经不在列表里了，重新选一台")
@@ -654,13 +741,35 @@ def build_dav_cmds(task, direction):
     fake["src_kind"] = "cloud"
     fake["cloud_remote"] = (ent.get("remote") or "") + ":"
     fake["cloud_path"] = task.get("dav_path") or ""
+    if direction == "both":
+        policy = (task.get("both_policy") or "newer")
+        fake["delete"] = False
+        # 双向时本机目录记在 src 里，拉取那趟要把它当目标用
+        fake["dst"] = task.get("src") or ""
+        if policy == "local":
+            return build_cloud_cmds(fake, "push")
+        if policy == "remote":
+            return build_cloud_cmds(fake, "pull")
+        # 先拉回来再推上去：本地没有的补下来，本地新的传上去，两边都不删
+        fake["_dav_update"] = True      # 谁新听谁的：目标更新就不覆盖，别来回翻烧饼
+        return build_cloud_cmds(fake, "pull") + build_cloud_cmds(fake, "push")
     return build_cloud_cmds(fake, direction)
 
 
 def save_config():
     with cfg_lock:
+        import copy as _copy
+        snap = _copy.deepcopy(cfg)
+        try:
+            seal_secrets(snap)      # 落盘这一份加密，内存里保持明文好直接用
+        except Exception as e:
+            log_line("system", f"配置加密没做成，这次按原样写：{e}")
         tmp = CONFIG_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), "utf-8")
+        tmp.write_text(json.dumps(snap, ensure_ascii=False, indent=2), "utf-8")
+        try:
+            os.chmod(str(tmp), 0o600)
+        except Exception:
+            pass
         tmp.replace(CONFIG_FILE)
 
 
@@ -4812,10 +4921,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"ok": False, "error": "要选一台 WebDAV 服务器"})
                 if not dav_find((t.get("dav_id") or "").strip()):
                     return self.send_json({"ok": False, "error": "选的那台 WebDAV 不在了，去设置里看一眼"})
-                if t.get("direction") not in ("push", "pull"):
-                    return self.send_json({"ok": False, "error": "WebDAV 只支持「传上去」或「拉回来」"})
+                if t.get("direction") not in ("push", "pull", "both"):
+                    return self.send_json({"ok": False, "error": "WebDAV 只支持「传上去」「拉回来」或「双向」"})
                 if t.get("direction") == "pull" and not (t.get("dst") or "").strip():
                     return self.send_json({"ok": False, "error": "从 WebDAV 拉取要填本机目标目录"})
+                if t.get("direction") == "both" and not (t.get("src") or "").strip():
+                    return self.send_json({"ok": False, "error": "WebDAV 双向要填本机这一侧的目录"})
                 if t.get("direction") == "push" and not (t.get("src") or "").strip() \
                         and (t.get("dst_kind") or "") not in ("cloud", "webdav"):
                     return self.send_json({"ok": False, "error": "传到 WebDAV 要填本机源目录"})

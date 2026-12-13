@@ -786,6 +786,7 @@
         <select id="fDavDir" onchange="onDavDirChange()">
           <option value="pull">从 WebDAV 拉回来（服务器 → 本机）</option>
           <option value="push">传到 WebDAV（本机 → 服务器）</option>
+          <option value="both">双向：两边互相合并（不删除）</option>
         </select></label>
       <div class="hint" style="margin:-6px 0 12px">WebDAV 是一台给了地址和账号的存储（群晖、飞牛、Alist、Nextcloud 都行）。只增不删；想镜像删除，勾下面的「删除目标多余文件」。</div>
     </div>
@@ -2519,7 +2520,7 @@ function openTask(id, fromVolume){
     const curEnt = items.find(x=>x.id===curR) || items[0];
     if (curEnt) $('fDavServer').value = curEnt.remote;
     $('fDavPath').value = t ? (t.dav_path||'') : '';
-    $('fDavDir').value = t ? (t.direction === 'push' ? 'push' : 'pull') : 'pull';
+    $('fDavDir').value = t ? (t.direction === 'both' ? 'both' : (t.direction === 'push' ? 'push' : 'pull')) : 'pull';
     setRemoteTargets(t);
     $('fDir').closest('label').style.display = 'none';
     onDavDirChange();
@@ -2606,7 +2607,16 @@ function routeHtml(t, peer){
     // WebDAV 和网盘长得一样，只是标签换掉，别让用户以为又配了一个网盘
     const ent = (((S.webdav||{}).items)||[]).find(x=>x.id === t.dav_id) || {};
     const spec = (ent.name || 'WebDAV') + ':' + (t.dav_path || '');
+    const both = (t.direction || 'pull') === 'both';
     const pull = (t.direction || 'pull') === 'pull';
+    if (both) return `<div class="route">
+      <div class="node local"><div class="who"><em>本机</em>
+        <b>${esc(t.src || '')}</b></div>
+        <div class="pth">这个目录</div></div>
+      <div class="arrow"><i>↔</i><span>双向合并</span></div>
+      <div class="node"><div class="who"><em>WebDAV</em>
+        <b>${esc(spec)}</b></div>
+        <div class="pth">只传新的，不删文件</div></div></div>`;
     if (pull) return `<div class="route">
       <div class="node local"><div class="who"><em>目标 · 本机</em>
         <b>${esc(t.dst || '')}</b></div>
@@ -3518,23 +3528,37 @@ function onCloudDirChange(){
 
 function onDavDirChange(){
   if (!window.davMode) return;
-  const pull = $('fDavDir').value === 'pull';
+  const dv = $('fDavDir').value;
+  const pull = dv === 'pull';
+  const both = dv === 'both';
   $('fSrc').closest('label').style.display = pull ? 'none' : '';
   $('fDst').closest('label').style.display = pull ? '' : 'none';
-  if ($('fSrcLabel')) $('fSrcLabel').textContent = isWinHost() ? '本机源目录（如 D:\\照片）' : '本机源目录（容器内路径）';
+  if ($('fSrcLabel')) $('fSrcLabel').textContent = both
+    ? (isWinHost() ? '本机这个目录（如 D:\\照片）' : '本机这个目录（容器内路径）')
+    : (isWinHost() ? '本机源目录（如 D:\\照片）' : '本机源目录（容器内路径）');
   if ($('fDstLabel')) $('fDstLabel').textContent = isWinHost() ? '拉到本机哪个目录（如 D:\\备份）' : '拉到本机哪个目录（容器内路径）';
   if ($('dstHint')){
-    $('dstHint').style.display = '';
+    $('dstHint').style.display = both ? 'none' : '';
     $('dstHint').textContent = pull
       ? 'WebDAV 上的文件会拉到这个目录；目录不存在会先建好。'
       : '本机这个目录会传到上面选的 WebDAV 目录里。';
+  }
+  if ($('dirHint')){
+    $('dirHint').style.display = both ? '' : 'none';
+    $('dirHint').textContent = both
+      ? '两边互相同步：只传更新的版本，从不删除；WebDAV 上没有的传上去，本机没有的拉下来。'
+      : '';
+  }
+  if ($('fBothWrap')) $('fBothWrap').style.display = both ? '' : 'none';
+  if ($('fConflict')){
+    $('fConflict').parentElement.style.display = both ? 'none' : '';
+    if (both) $('fConflict').checked = false;
   }
   $('mkTwinBtn').style.display = 'none';
   if (pull && !$('fDst').value) $('fDst').value = '/data/来自WebDAV';
   if (!pull && !$('fSrc').value) $('fSrc').value = '/data';
   validateTask();
 }
-
 function onTriggerChange(){
   const v = $('fTrigger').value;
   if ($('fIntWrap')) $('fIntWrap').style.display = (v === 'manual' || v === 'attach') ? 'none' : '';
@@ -3674,7 +3698,7 @@ function validateTask(){
     else if (!remote) errs.push('要选一个网盘');
     if (dstKind() === 'peer' && !$('fPeer').value) errs.push('要选一台对端设备');
     if (pull && !$('fDst').value.trim()) errs.push(dstKind() === 'peer' ? '要填对端上的目标目录' : '要填拉到本机哪个目录');
-    if (!pull && !$('fSrc').value.trim()) errs.push('要填本机哪个目录传上去');
+    if (!pull && !$('fSrc').value.trim()) errs.push(davBoth ? '双向要填本机这一侧的目录' : '要填本机哪个目录传上去');
     const box1 = $('fErr');
     box1.classList.toggle('on', errs.length > 0);
     box1.innerHTML = errs.length ? ('⚠ ' + errs.join('<br>⚠ ')) : '';
@@ -3684,6 +3708,7 @@ function validateTask(){
   if (davMode){
     const items = ((S.webdav||{}).items)||[];
     const cur = $('fDavServer').value;
+    const davBoth = $('fDavDir').value === 'both' && dstKind() !== 'peer';
     const pull = $('fDavDir').value === 'pull' || dstKind() === 'peer';
     if (!items.length) errs.push('还没配 WebDAV：先去设置里加一台');
     else if (!cur) errs.push('要选一台 WebDAV');

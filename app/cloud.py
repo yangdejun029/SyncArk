@@ -252,7 +252,7 @@ def join_remote(remote, path):
 
 
 def build_transfer(src, dst, mode="copy", excludes=(), bwlimit="", transfers=4,
-                   checkers=8, dry_run=False, fast_list=False):
+                   checkers=8, dry_run=False, fast_list=False, update=False):
     """拼一条 rclone 命令。
 
     mode: copy（只加不删）/ sync（让目标跟源一致，会删东西）/ check（只比对不动）
@@ -272,6 +272,9 @@ def build_transfer(src, dst, mode="copy", excludes=(), bwlimit="", transfers=4,
         args += ["--config", cfg]
     if fast_list:
         args.append("--fast-list")
+    if update:
+        # 双向合并用：目标那边更新就不覆盖，谁新听谁的
+        args.append("--update")
     if bwlimit:
         args += ["--bwlimit", str(bwlimit)]
     for pat in excludes or ():
