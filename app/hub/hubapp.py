@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import db
 
-HUB_VERSION = "1.6.0-alpha116"
+HUB_VERSION = "1.6.0-alpha117"
 WEB_DIR = Path(__file__).resolve().parent / "web"
 CONFIG_FILE = db.CONFIG_DIR / "hub.json"
 PORT = int(os.environ.get("HUB_PORT") or os.environ.get("WEB_PORT") or "18443")

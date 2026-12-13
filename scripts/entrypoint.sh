@@ -7,6 +7,14 @@ ALLOW_RECEIVE="${ALLOW_RECEIVE:-1}"
 
 log() { printf '[%s] [init] %s\n' "$(date '+%F %T')" "$*"; }
 
+# 总舵模式：只起管理面，不建同步账号、不开 sshd、不碰 /data，直接退出走管理台
+if [ "${SYNCARK_ROLE:-}" = "hub" ]; then
+    log "总舵模式：只起管理控制台（不启动接收端）"
+    mkdir -p /config
+    cd /app || exit 1
+    exec python3 -m hub.hubapp
+fi
+
 mkdir -p /data /ssh /config /root/.ssh
 chmod 700 /root/.ssh
 
