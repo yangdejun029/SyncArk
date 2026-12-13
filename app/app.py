@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.5.0-alpha109"
+APP_VERSION = "1.5.0-alpha110"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -4602,16 +4602,26 @@ def mobile_clean_loop():
 
 
 def inbox_task_ids():
-    """源目录落在收件箱里（含子目录）的本机任务。对端/介质任务不算。"""
+    """源目录落在收件箱（或手机可选的那些目录）里的任务。
+
+    以前只认收件箱，而且把带 peer_id 的任务一律排除——结果「手机照片推到另一台机器」
+    这种最常见的用法反而永远不触发。现在按「源在不在本机」判断：本机→本机、
+    本机→对端（push）都算；从对端拉（pull）不算，那种源在对端。
+    """
     c = mobile_conf()
-    box = os.path.abspath(c["inbox"])
+    roots = [os.path.abspath(c["inbox"])] + [os.path.abspath(x) for x in (c.get("dirs") or [])]
     out = []
     for t in cfg.get("tasks") or []:
-        if (t.get("src_kind") or "local") != "local" or t.get("peer_id"):
+        kind = t.get("src_kind") or "local"
+        if kind not in ("local", "ssh"):
+            continue
+        if kind == "ssh" and (t.get("direction") or "push") == "pull":
             continue
         src = os.path.abspath(t.get("src") or "")
-        if src == box or src.startswith(box + os.sep):
-            out.append(t["id"])
+        for r in roots:
+            if src == r or src.startswith(r + os.sep):
+                out.append(t["id"])
+                break
     return out
 
 
