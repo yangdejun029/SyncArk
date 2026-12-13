@@ -655,6 +655,8 @@
         <div class="hint">先在本机执行 <code>curl -I http://127.0.0.1:18089</code>：有响应说明是防火墙或网段问题，没响应就 <code>docker logs --tail 50 syncark</code> 看日志。NAS 自带的防火墙、路由器 AP 隔离都会挡住局域网访问。</div></details>
       <details class="tilefold"><summary>看不到 U 盘 / 插上没反应</summary>
         <div class="hint">两件事要同时成立：宿主机装了探针（第 3 步），且容器把 U 盘的挂载路径 bind 进去了。只装探针不 bind，探针能报「认到盘」，但同步会失败。</div></details>
+      <details class="tilefold"><summary>插上了，探针却看不到盘（Linux 服务器 / 无桌面环境）</summary>
+        <div class="hint">这类系统插上盘<b>不会自动挂载</b>：<code>lsblk</code> 里能看到 <code>/dev/sdb1</code>，但它没有挂载点，探针只认「已经挂载」的盘，所以什么都不报。手动挂一句：<code>sudo mkdir -p /media/usb && sudo mount /dev/sdb1 /media/usb</code>（盘符按 <code>lsblk</code> 显示的换）。想以后自动挂，装 <code>udisks2</code>（<code>sudo apt install udisks2</code> 或 <code>sudo dnf install udisks2</code>）。群晖、飞牛这类成品 NAS 会自动挂载，不会遇到这个问题。</div></details>
       <details class="tilefold"><summary>怎么升级</summary>
         <div class="hint">一条命令：<code>docker pull ghcr.io/yangdejun029/syncark:latest && docker rm -f syncark</code>，再把当初那条 <code>docker run</code> 重跑一遍。三个目录（data / config / ssh）不动，任务、配对、密钥都还在。控制台「概览」里出现新版本提示时也是这个流程。</div></details>
     </div>

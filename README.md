@@ -206,7 +206,7 @@ docker exec -it syncark ls /usb /media /mnt 2>/dev/null
 
 ### 方式一：什么都不用装（推荐，先试这个）
 
-NAS 插上 U 盘会自动挂载到 `/volumeUSB1`、`/media/usb0` 这类位置。只要把这个挂载点（或它的上一级）bind 进容器，容器自己就能看见盘，插上自动跑：
+NAS 插上 U 盘会自动挂载到 `/volumeUSB1`、`/media/usb0` 这类位置。注意：**普通 Linux 服务器 / 无桌面环境不会自动挂载**，盘只出现在 `lsblk` 里、没有挂载点，探针就看不到——手动挂一句 `sudo mkdir -p /media/usb && sudo mount /dev/sdb1 /media/usb`（盘符按 `lsblk` 换），或装 `udisks2` 让它自动挂。只要把这个挂载点（或它的上一级）bind 进容器，容器自己就能看见盘，插上自动跑：
 
 ```yaml
     volumes:
