@@ -332,19 +332,23 @@ WebDAV 是一条和「网盘」平级的途径，不再混在网盘列表里。�
 
 ### 个人网盘（阿里云盘 / 百度网盘 / 115）：用 OpenList 桥一次
 
-这几家没有对外的标准接口，rclone 里也没有它们的后端，所以中间要有一道 WebDAV 桥。OpenList 是最常用的那个，一个容器就能起：
+这几家没有对外的标准接口，rclone 里也没有它们的后端，所以中间要有一道 WebDAV 桥。OpenList 是最常用的那个，一个容器就能起。**密码必须起容器时用 `-e OPENLIST_ADMIN_PASSWORD` 给**——这版镜像不带这个变量就压根不会创建 admin 账号，事后再怎么 `admin set` 都登不上（LAB 真机反复验证过）：
 
 ```bash
-# 群晖先建目录：sudo mkdir -p /volume1/docker/openlist（飞牛用 /vol1/docker/openlist）
+# 群晖把 /volume1/docker/openlist 换成飞牛的 /vol1/docker/openlist
+sudo mkdir -p /volume1/docker/openlist && sudo chmod 777 /volume1/docker/openlist
 docker run -d --name openlist --restart unless-stopped -p 5244:5244 \
-  -v /volume1/docker/openlist:/opt/openlist/data -e PUID=1000 -e PGID=100 \
+  -v /volume1/docker/openlist:/opt/openlist/data \
+  -e OPENLIST_ADMIN_PASSWORD=改成你自己的密码 \
   openlistteam/openlist:latest
 ```
 
-1. 拿管理员密码：先看首次启动日志 `docker logs openlist | grep -i "initial password"`；错过了就自己设 `docker exec -it openlist ./openlist admin set 你要的密码`（设完还是登不上，再执行一次 `docker exec -it openlist ./openlist admin random` 取新密码）
-2. 打开 `http://这台机器的IP:5244` 登录，进「存储 → 添加」，选「阿里云盘 Open」，点扫码授权——**扫码在这一步，不在同舟里**。
-3. 回同舟「设置 → WebDAV → 添加」：地址 `http://这台机器的IP:5244/dav`，账号 `admin`，密码是第 1 步设的，名字随意（比如 `aliyun`）。
-4. 建任务时源选 `aliyun:目录`，目标选 NAS 上的目录，剩下的和普通 WebDAV 任务完全一样。
+1. 打开 `http://这台机器的IP:5244`，账号 `admin`、密码就是上面那行填的。进「存储 → 添加」，选「阿里云盘 Open」，点扫码授权——**扫码在这一步，不在同舟里**。记住上限「挂载路径」填的是什么（比如 `/aliyun`）。
+2. **必须开写权限**：进「用户 → 权限」，把「WebDAV 管理 / WebDAV 写入」勾上并保存。OpenList 默认连管理员都是只读，不开这个，同舟试连会显示能连上但写不进去（403）。改完退出来重新登录一次。
+3. 回同舟「设置 → WebDAV → 添加」：地址写 `http://这台机器的IP:5244/dav/aliyun`——**必须带存储的挂载路径**，只写 `/dav` 是根目录，根目录不可写；账号 `admin`，密码同上，名字随意。
+4. 建任务时源选这个 WebDAV 的名字 + 子目录，目标选 NAS 上的目录，剩下的和普通 WebDAV 任务完全一样。
+
+> 两个坑记一下：① 数据目录一定要 `chmod 777`，容器里的进程不是 1000 号用户，`PUID/PGID` 在这版镜像里不生效，目录权限不对会直接「permission denied」无限重启；② 密码别事后改，起容器时就定好，改密码只能删容器重来。
 
 一个 OpenList 里可以同时挂阿里云盘、百度网盘、115，同舟这边只当一条 WebDAV 用；某个网盘的 token 过期了，回 OpenList 重新扫码，同舟不用改配置。
 

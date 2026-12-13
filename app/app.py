@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha102"
+APP_VERSION = "1.4.0-alpha103"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -5150,8 +5150,9 @@ class Handler(BaseHTTPRequestHandler):
             # 探针会返回 405，用户看到"只读"就以为账号没权限。这里换成一句人话。
             if (not w["writable"]) and not (d.get("path") or "").strip("/"):
                 t.update({"writable": False,
-                          "write_error": "根目录一般不接受直写（群晖这类都这样），不是账号问题；"
-                                         "建任务时指定一个子目录（例如 test/backup）就能正常同步"})
+                          "write_error": "根目录一般不接受直写（群晖、OpenList 都这样），不是账号问题；"
+                                         "OpenList 的地址要写成 /dav/存储名，再去「用户 → 权限」打开 WebDAV 写入；"
+                                         "建任务时指定一个子目录（例如 test/backup）也能正常同步"})
             else:
                 t.update({"writable": w["writable"], "write_error": w["error"]})
         try:
