@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha97"
+APP_VERSION = "1.4.0-alpha98"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -3152,12 +3152,26 @@ def forget_host(peer_id):
         return {"ok": False, "error": str(e)}
 
 
+def key_norm(k):
+    """uuid: 开头的卷标识统一成大写、无连字符。
+
+    Linux 的 blkid 给 B411-71AB，Windows 的卷序列号是 B41171AB，
+    同一条身份两种写法；任务换台机器跑时必须能对上。
+    """
+    k = (k or "").strip()
+    if k.lower().startswith("uuid:"):
+        return "uuid:" + "".join(ch for ch in k[5:].upper() if ch in "0123456789ABCDEF")
+    return k
+
+
 def volume_mount(key):
     """按卷标识找它当前挂在哪。代理没上报或卷已拔出就返回空串。"""
     if not key:
         return ""
+    want = key_norm(key)
     for v in list(agent_volumes) + list(local_volumes):
-        if key in (v.get("key"), v.get("label"), v.get("uuid"), v.get("mountpoint")):
+        cands = [v.get("key"), v.get("uuid"), v.get("label"), v.get("mountpoint")]
+        if any(c and key_norm(c) == want for c in cands):
             return v.get("mountpoint") or ""
     return ""
 

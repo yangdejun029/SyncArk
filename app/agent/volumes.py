@@ -80,10 +80,20 @@ def _looks_removable(vol):
     return mp.startswith(REMOVABLE_PREFIXES)
 
 
+def norm_uuid(s):
+    """把 UUID 归一化成一种写法：大写、去掉连字符。
+
+    同一块盘 Linux 的 blkid 读出来是 B411-71AB，Windows 的
+    GetVolumeInformationW 是 B41171AB —— 同一条身份，两种写法。
+    任务跟着盘跨机器跑（总舵 / 渡口）时，这两种写法必须能对上。
+    """
+    return "".join(ch for ch in str(s or "").upper() if ch in "0123456789ABCDEF")
+
+
 def _vol_key(vol):
     """卷的身份：优先 UUID，其次卷标 + 容量，最后挂载点。"""
     if vol.get("uuid"):
-        return "uuid:" + vol["uuid"]
+        return "uuid:" + norm_uuid(vol["uuid"])
     if vol.get("label"):
         return f"label:{vol['label']}:{vol.get('total', 0)}"
     return "path:" + (vol.get("mountpoint") or "")
