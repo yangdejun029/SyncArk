@@ -1,9 +1,9 @@
 # 先编一个带阿里云 DNS 插件的 Caddy：运营商封了 80/443 时，证书只能靠 DNS 验证签，
 # 官方 caddy 二进制里没有 DNS 插件，必须用 xcaddy 自己编一份。
-FROM golang:1.23-alpine AS caddybuild
+FROM golang:1.24-alpine AS caddybuild
 RUN apk add --no-cache git ca-certificates \
  && go install github.com/caddyserver/xcaddy/cmd/xcaddy@latest \
- && xcaddy build v2.9.1 --with github.com/caddy-dns/alidns
+ && xcaddy build --with github.com/caddy-dns/alidns
 
 FROM alpine:3.20
 
