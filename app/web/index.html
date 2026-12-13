@@ -353,6 +353,11 @@
       <div class="stat"><span>失败</span><b id="stErr">0</b></div>
       <div class="stat"><span>对端在线</span><b id="stPeer">0</b></div>
     </div>
+    <div class="card" id="scCard">
+      <h3>开机自检 <span class="pill gray" id="scTime" style="margin-left:auto">还没跑过</span>
+        <button class="btn" onclick="runSelfcheck()" id="scBtn">重新自检</button></h3>
+      <div id="scBody" class="hint">启动后自动过一遍每台对端和每条任务的路径：连得上吗、目录还在吗、盘够不够。</div>
+    </div>
     <div class="card">
       <h3>数据从哪来 <span class="pill gray" id="srcHint" style="margin-left:auto">选一种开始</span></h3>
       <div class="srctiles" id="srcTiles"></div>
@@ -564,6 +569,13 @@
       <div class="hint" style="margin:-6px 0 0">「浏览」默认只列数据根目录。想把其它盘或目录也列进来，一行写一个（比如 <code>D:\照片</code>），保存后立刻生效。NAS 上填的必须是容器里已经挂载进来的路径。</div>
       <label class="field" style="margin-top:16px"><span>同时最多跑几个任务</span><input id="setParallel" type="number" min="1" max="10" onchange="saveSec()"></label>
       <div class="hint" style="margin:-6px 0 0">默认 1，也就是任务排队跑。公网上行就那么点，三个任务一起跑只会互相拖慢、把每个都拖到超时。</div>
+      <label class="field" style="margin-top:16px"><span>开跑前预检</span>
+        <select id="setPreflight" onchange="saveSec()">
+          <option value="warn">只提醒（默认）</option>
+          <option value="strict">发现问题就不跑</option>
+          <option value="off">关闭</option>
+        </select></label>
+      <div class="hint" style="margin:-6px 0 0">每轮开跑前查四件事：源目录在不在、目标能不能写、盘还剩多少、对端活没活。只提醒时照样跑，只是把问题写进任务日志；选拦截会直接这一轮不跑，并在任务上写明原因。</div>
       <div class="switch" style="margin:16px 0 6px" id="wrapAutostart">
         <input type="checkbox" id="setAutostart" onchange="saveSec()"><label for="setAutostart">开机自动启动（登录后直接进托盘，不弹浏览器）</label>
       </div>
@@ -2013,6 +2025,7 @@ async function refresh(){
     if (document.activeElement !== $('setAutostart')) $('setAutostart').checked = !!S.autostart;
   }
   if (document.activeElement !== $('setParallel')) $('setParallel').value = S.max_parallel ?? 1;
+  if ($('setPreflight') && document.activeElement !== $('setPreflight')) $('setPreflight').value = S.preflight || 'warn';
   if (S.public_console_allowed) {
     $('setLocalOnly').checked = false;
     $('setLocalOnly').disabled = true;
@@ -2068,6 +2081,7 @@ async function refresh(){
   _set('stRun', _runN, _runN?'run':'');
   _set('stErr', _errN, _errN?'err':'');
   _set('stPeer', _onN + '/' + (S.peers||[]).length, _onN?'ok':'');
+  renderSelfcheck(S.selfcheck);
   const nb = $('navBadge');
   if (nb){
     // 徽标固定显示任务总数，颜色表达状态：有在跑=蓝闪、有失败=红、平时灰
@@ -2580,12 +2594,13 @@ function routeHtml(t, peer){
       <div class="who"><em>对端</em><b>${esc(peerName)}</b></div>
       <div class="pth">${esc(t.dst || t.src)}${peerHost?'<span style="color:#98a6b8"> · '+esc(peerHost)+'</span>':''}</div></div>`;
   if (d === 'pull'){
+    // 拉取：源在对端（src），目标在本机（dst）
     return `<div class="route">
       <div class="node local"><div class="who"><em>目标 · 本机</em><b>${esc(localName)}</b></div>
-        <div class="pth">${esc(t.src)}</div></div>
+        <div class="pth">${esc(t.dst)}</div></div>
       <div class="arrow"><i>←</i><span>拉取</span></div>
       <div class="node"><div class="who"><em>源</em><b>${esc(peerName)}</b></div>
-        <div class="pth">${esc(t.dst || t.src)}${peerHost?'<span style="color:#98a6b8"> · '+esc(peerHost)+'</span>':''}</div></div></div>`;
+        <div class="pth">${esc(t.src)}${peerHost?'<span style="color:#98a6b8"> · '+esc(peerHost)+'</span>':''}</div></div></div>`;
   }
   if (d === 'both'){
     return `<div class="route">
@@ -3116,6 +3131,7 @@ async function saveSec(){
     retry_times: parseInt($('setRetryTimes').value || '3', 10),
     retry_delay: parseInt($('setRetryDelay').value || '60', 10),
     max_parallel: parseInt($('setParallel').value || '1', 10),
+    preflight: ($('setPreflight') ? $('setPreflight').value : 'warn'),
     bw_profile: $('setBw').value
     ,autostart: !!($('setAutostart') && $('setAutostart').checked)
   });
@@ -3701,6 +3717,32 @@ async function cancelTask(id){
   const r = await api('/api/tasks/cancel', {id});
   if (!r.ok) return toast(r.error || '停止失败');
   toast('已停止'); refresh();
+}
+
+function renderSelfcheck(sc){
+  const t=$('scTime'), b=$('scBody');
+  if (!t || !b) return;
+  if (!sc || !sc.time){ t.textContent = '还没跑过'; b.className = 'hint'; b.textContent = '启动后会自动过一遍每台对端和每条任务的路径：连得上吗、目录还在吗、盘够不够。'; return; }
+  const list = sc.issues || [];
+  const bad = list.filter(x=>x.level==='error');
+  t.textContent = fmtTime(sc.time) + ' · ' + (sc.checked||0) + ' 条任务';
+  if (!list.length){ b.className = 'hint'; b.innerHTML = '<span style="color:var(--green)">全部正常</span>：对端都在线，任务路径都在。'; return; }
+  const head = bad.length ? `${bad.length} 个问题、${list.length-bad.length} 个提醒`
+                          : `没有硬问题，${list.length} 个提醒`;
+  b.className = 'hint';
+  b.innerHTML = `<b>${esc(head)}</b>` + list.slice(0,6).map(it=>
+    `<div style="margin-top:6px;color:${it.level==='error'?'var(--red)':'var(--orange,#c98a1b)'}">· ${esc(it.task||'系统')}：${esc(it.msg)}</div>`
+  ).join('') + (list.length>6 ? `<div style="margin-top:6px;color:var(--muted)">还有 ${list.length-6} 条，看系统日志</div>` : '');
+}
+
+async function runSelfcheck(){
+  const btn=$('scBtn'); if (btn) btn.disabled = true;
+  const r = await api('/api/selfcheck', {});
+  if (btn) btn.disabled = false;
+  if (!r.ok) return toast(r.error || '自检失败');
+  toast('自检完成');
+  renderSelfcheck(r.selfcheck);
+  refresh();
 }
 
 async function togglePause(id, paused){

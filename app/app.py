@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha71"
+APP_VERSION = "1.4.0-alpha72"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -163,6 +163,7 @@ def default_config():
         # dir 留空就用数据目录下的 relay/；keep_failed 默认保留，排查和续传都用得上。
         "relay": {"dir": "", "keep_failed": True},
         "max_parallel": 1,
+        "preflight": "warn",
         "retry_enabled": False,
         "retry_times": 3,
         "retry_delay": 60,
@@ -319,37 +320,49 @@ def _remote_spec_of(task, which):
     return cloud_mod.join_remote(remote, (task.get("cloud_path") or "").lstrip("/"))
 
 
-def _endpoint_label(task, which, peer=None):
-    """把任务某一端说成一句人话：本机:/data/x、4125-FNOS:/photo、gdrive:backup。"""
-    if which == "dst":
-        kind = (task.get("dst_kind") or "").strip()
-        if not kind:
-            kind = "peer" if task.get("peer_id") else "local"
-    else:
-        kind = (task.get("src_kind") or "").strip()
-        if not kind:
-            kind = "ssh" if task.get("peer_id") else "local"
-    path = (task.get("dst") if which == "dst" else task.get("src")) or ""
+def _endpoint_label(task, side, peer=None):
+    """把任务某一端说成一句人话：本机:/data/x、4125-FNOS:/photo、dav:path。
+
+    side 只取 local / remote。约定 src 永远是源、dst 永远是目标：
+    推送时本机是 src、远端是 dst；拉取时本机是 dst、远端是 src。
+    """
+    d = (task.get("direction") or "push").strip() or "push"
+    local_which = "dst" if d == "pull" else "src"
+    if side == "local":
+        path = task.get(local_which) or ""
+        kind = (task.get(local_which + "_kind") or "").strip()
+        return f"U盘:{path}" if kind == "removable" else f"本机:{path}"
+
+    which = "src" if d == "pull" else "dst"
+    path = task.get(which) or ""
+    kind = (task.get(which + "_kind") or "").strip()
     if kind in ("cloud", "webdav"):
         try:
             return _remote_spec_of(task, which)
         except Exception:
-            return path or ("网盘" if kind == "cloud" else "WebDAV")
-    if kind == "peer":
+            # 那个 WebDAV / 网盘已经被删了，别把裸路径甩给用户
+            if kind == "webdav":
+                ent = dav_find(task.get("dst_dav_id" if which == "dst" else "dav_id")) or {}
+                return (ent.get("name") or "WebDAV") + ":" + path
+            return (task.get("dst_cloud_remote" if which == "dst" else "cloud_remote") or "网盘:") + path
+    if kind in ("peer", "ssh") or (not kind and task.get("peer_id")):
         return f"{(peer or {}).get('name') or '对端'}:{path}"
-    if kind == "removable":
-        return f"U盘:{path}"
+    if not kind and (task.get("cloud_remote") or task.get("dst_cloud_remote")):
+        return (task.get("cloud_remote") or task.get("dst_cloud_remote") or "") + path
     return f"本机:{path}"
 
 
 def path_desc(task, peer=None):
-    """一句话描述数据流向：推送 源 → 目标，拉取 源 ← 目标（本机永远在左边）。
+    """一句话描述数据流向，本机永远在左边。
 
-    以前不管方向都写成「A ↔ B」，看不出谁流向谁；双向才用 ↔。
+    推送：本机 → 远端；拉取：本机 ← 远端；双向才用 ↔。
     """
     d = (task.get("direction") or "push").strip() or "push"
-    arrow = {"pull": "←", "both": "↔"}.get(d, "→")
-    return f"{_endpoint_label(task, 'src', peer)} {arrow} {_endpoint_label(task, 'dst', peer)}"
+    if d == "both":
+        return f"{_endpoint_label(task, 'local', peer)} ↔ {_endpoint_label(task, 'remote', peer)}"
+    if d == "pull":
+        return f"{_endpoint_label(task, 'local', peer)} ← {_endpoint_label(task, 'remote', peer)}"
+    return f"{_endpoint_label(task, 'local', peer)} → {_endpoint_label(task, 'remote', peer)}"
 
 
 def build_cloud_to_cloud_cmds(task, dst_kind):
@@ -637,6 +650,9 @@ def save_config():
         tmp.replace(CONFIG_FILE)
 
 
+SELFTEST = {"time": 0, "checked": 0, "issues": []}
+
+
 def new_id(prefix):
     return prefix + secrets.token_hex(4)
 
@@ -749,6 +765,207 @@ def ssh_prefix(peer, key=KEY_FILE):
         "-o", f"UserKnownHostsFile={KNOWN_HOSTS}", "-o", "ConnectTimeout=5",
         "-o", "ServerAliveInterval=30", "-o", "LogLevel=ERROR",
     ]
+
+
+def _nearest_existing(path):
+    """往上找第一个真实存在的目录：目标目录还没建的时候，空间和权限要看它爹。"""
+    p = (path or "").rstrip("/\\")
+    if not p:
+        return None
+    while p and not os.path.exists(p):
+        parent = os.path.dirname(p)
+        if not parent or parent == p:
+            return None
+        p = parent
+    return p
+
+
+def _free_bytes_local(path):
+    p = _nearest_existing(path)
+    if not p:
+        return None
+    try:
+        return shutil.disk_usage(p).free
+    except Exception:
+        return None
+
+
+def _peer_run(peer, script, timeout=8):
+    """在对端跑一小段 shell，返回 (stdout, err)。只用来问空间和判目录，不搬运数据。"""
+    try:
+        r = subprocess.run(ssh_prefix(peer) + [f"{SYNC_USER}@{peer['host']}", script],
+                           capture_output=True, text=True, timeout=timeout)
+        if r.returncode != 0:
+            return None, (r.stderr or f"退出码 {r.returncode}").strip()[:160]
+        return (r.stdout or "").strip(), ""
+    except Exception as e:
+        return None, str(e)[:160]
+
+
+def _peer_free_bytes(peer, path):
+    """对端目标盘还剩多少：目标目录可能还没建，脚本会自己往上找到存在的祖先。"""
+    script = ('p=' + shlex.quote(path or "/") +
+              '; while [ ! -d "$p" ] && [ "$p" != "/" ]; do p=$(dirname "$p"); done; '
+              'df -Pk "$p" 2>/dev/null | tail -1 | awk \'{print $4}\'')
+    out, err = _peer_run(peer, script)
+    if not out:
+        return None, err
+    try:
+        return int(out.split()[0]) * 1024, ""
+    except Exception:
+        return None, "读不到剩余空间"
+
+
+def _peer_dir_exists(peer, path):
+    out, err = _peer_run(peer, 'test -d ' + shlex.quote(path) + ' && echo yes || echo no')
+    if out is None:
+        return None
+    return out.strip() == "yes"
+
+
+def _dir_size_capped(path, cap=2.0):
+    """估一下要传多少：最多扫 cap 秒，扫不完就标成"约"。"""
+    total, t0 = 0, time.time()
+    done = True
+    try:
+        for root, dirs, files in os.walk(path):
+            for f in files:
+                try:
+                    total += os.path.getsize(os.path.join(root, f))
+                except OSError:
+                    pass
+            if time.time() - t0 > cap:
+                done = False
+                break
+    except Exception:
+        return None, False
+    return total, done
+
+
+def preflight(task, peer=None):
+    """开跑前的体检：目录在不在、能不能写、空间够不够、对端活没活。
+
+    返回 [{"level": error|warn, "msg": ..., "code": ...}]，空表示没发现问题。
+    """
+    issues = []
+
+    def add(level, msg, code=""):
+        issues.append({"level": level, "msg": msg, "code": code})
+
+    d = (task.get("direction") or "push").strip() or "push"
+    src_kind = (task.get("src_kind") or ("ssh" if task.get("peer_id") else "local")).strip()
+    dst_kind = (task.get("dst_kind") or "").strip()
+    wants_peer = bool(peer) or src_kind == "ssh" or dst_kind in ("peer", "ssh")
+    # 中转过站：一头是网盘/WebDAV、另一头是对端，落到本机再接一手。路径语义是两段，
+    # 这里不做目标上级检查，免得把中转目录误当成对端路径。
+    relay = ((src_kind in ("cloud", "webdav") and dst_kind in ("peer", "ssh"))
+             or (src_kind in ("ssh", "peer") and dst_kind in ("cloud", "webdav")))
+
+    # 1) 对端活着吗。后面几步都要连它，连不上就先停，别报一堆连带错误
+    if wants_peer:
+        if not peer:
+            add("error", "这条任务指向的对端已经被删了，重新选一台", "no_peer")
+            return issues
+        host, port = peer.get("host"), int(peer.get("port") or SSH_PORT)
+        try:
+            socket.create_connection((host, port), timeout=4).close()
+        except Exception as e:
+            add("error", f"对端「{peer.get('name')}」连不上（{host}:{port}）：{e}", "peer_offline")
+            return issues
+
+    # 2) 本机这一侧的目录
+    local_which = "dst" if d == "pull" else "src"
+    local_path = (task.get(local_which) or "").rstrip("/\\")
+    local_kind = (task.get(local_which + "_kind") or "").strip() or ("local" if not wants_peer or local_which == "dst" else "local")
+    if local_which == "src" and src_kind in ("local", "removable") and local_path:
+        if not os.path.isdir(local_path):
+            add("error", f"源目录不存在：{local_path}", "no_src")
+    if local_which == "dst" and local_path:
+        parent = _nearest_existing(local_path)
+        if not parent:
+            add("error", f"目标目录的上级不存在：{local_path}", "no_dst_parent")
+        elif not os.access(parent, os.W_OK):
+            add("error", f"本机没有写权限：{parent}", "no_write")
+
+    # 2.5) 目标目录的上级必须在：rsync 只会建最后一级，不会替你 mkdir -p。
+    #      以前这种情况要等 rsync 报了 code 11 才知道，报错还只说"文件读写失败"。
+    if relay:
+        pass
+    elif d == "pull":
+        parent = os.path.dirname((task.get("dst") or "").rstrip("/"))
+        if parent and not os.path.isdir(parent):
+            add("error", f"本机目标目录的上级不存在：{parent}", "no_dst_parent")
+    elif wants_peer and peer and (dst_kind in ("", "peer", "ssh")):
+        pd = os.path.dirname((task.get("dst") or "").rstrip("/")) or "/"
+        if _peer_dir_exists(peer, pd) is False:
+            add("error", f"对端上目标目录的上级不存在：{peer.get('name')}:{pd}", "no_remote_parent")
+    elif not wants_peer and dst_kind in ("", "local"):
+        parent = os.path.dirname((task.get("dst") or "").rstrip("/"))
+        if parent and not os.path.isdir(parent):
+            add("error", f"目标目录的上级不存在：{parent}", "no_dst_parent")
+
+    # 3) 空间。先估源体积，再问目标还剩多少
+    need, exact = None, False
+    if d in ("push", "both") and src_kind in ("local", "removable") and local_path and os.path.isdir(local_path):
+        need, exact = _dir_size_capped(local_path)
+    elif d == "pull" and wants_peer and peer and src_kind in ("ssh", "peer") and (task.get("src") or ""):
+        out, _err = _peer_run(peer, 'du -sk ' + shlex.quote((task.get("src") or "").rstrip("/") or "/") +
+                              ' 2>/dev/null | cut -f1', timeout=6)
+        if out and out.isdigit():
+            need, exact = int(out) * 1024, False
+
+    target_side = "local" if d == "pull" else "remote"
+    free = None
+    if target_side == "local":
+        free = _free_bytes_local(local_path)
+    elif wants_peer and peer:
+        free = _peer_free_bytes(peer, (task.get("dst") or "").rstrip("/") or "/")[0]
+    elif (dst_kind in ("", "local")):
+        # 本机到本机：目标也在本机，空间得看目标目录那一侧
+        free = _free_bytes_local((task.get("dst") or "").rstrip("/"))
+    # 网盘 / WebDAV 拿不到可靠剩余空间，跳过
+
+    if free is not None:
+        if free < 500 * 1024 * 1024:
+            add("warn", f"目标盘只剩 {fmt_bytes(free)}", "low_space")
+        if need:
+            approx = "" if exact else "约 "
+            if need > free * 0.98:
+                add("error", f"目标盘空间不够：剩 {fmt_bytes(free)}，这次要传 {approx}{fmt_bytes(need)}", "no_space")
+
+    # 4) 拉取时对端的源目录在不在（不在就没得拉）
+    if d == "pull" and wants_peer and peer and src_kind in ("ssh", "peer"):
+        sp = (task.get("src") or "").rstrip("/") or "/"
+        exists = _peer_dir_exists(peer, sp)
+        if exists is False:
+            add("error", f"对端上的源目录不存在：{peer.get('name')}:{sp}", "no_remote_src")
+
+    return issues
+
+
+def run_selfcheck():
+    """启动时把每一台对端、每一条任务的路径过一遍，结果写系统日志。"""
+    issues, checked = [], 0
+    peers = {p["id"]: p for p in (cfg.get("peers") or [])}
+    for t in cfg.get("tasks") or []:
+        checked += 1
+        peer = peers.get(t.get("peer_id") or "")
+        try:
+            got = preflight(t, peer)
+        except Exception as e:
+            got = [{"level": "warn", "msg": f"自检时出错：{e}", "code": "selfcheck_err"}]
+        for it in got:
+            issues.append({"task": t.get("name"), "task_id": t.get("id"), **it})
+    now = time.time()
+    SELFTEST.update({"time": now, "checked": checked, "issues": issues})
+    bad = [x for x in issues if x.get("level") == "error"]
+    if not issues:
+        log_line("system", f"开机自检：{checked} 条任务，没发现问题")
+    else:
+        log_line("system", f"开机自检：{checked} 条任务，{len(bad)} 个问题、{len(issues) - len(bad)} 个提醒")
+        for it in issues[:12]:
+            log_line("system", f"  自检 · {it.get('task') or '系统'}：{it['msg']}")
+    return SELFTEST
 
 
 def _gen_keypair_py():
@@ -2319,6 +2536,25 @@ def run_task(task_id, manual=False):
         sub = (task.get("src_sub") or "").strip("/")
         task["src"] = os.path.join(mp, sub) if sub else mp
     link_desc = path_desc(task, peer)
+
+    # 开跑前体检（alpha72）：目录、权限、空间、对端在线。默认只提醒，不拦。
+    pf_mode = (cfg.get("preflight") or "warn")
+    if pf_mode != "off":
+        try:
+            _pf = preflight(task, peer)
+        except Exception as e:
+            _pf = [{"level": "warn", "msg": f"预检自己出错了：{e}", "code": "preflight_err"}]
+        for it in _pf:
+            log_line(task["id"], ("预检提醒：" if it["level"] == "warn" else "预检不通过：") + it["msg"])
+        if pf_mode == "strict" and any(it["level"] == "error" for it in _pf):
+            msg = "；".join(it["msg"] for it in _pf if it["level"] == "error")
+            log_line(task["id"], "设置里选了「预检拦截」，这一轮没开跑")
+            with cfg_lock:
+                task_cfg["last_run"] = time.time()
+                task_cfg["last_result"] = "error"
+                task_cfg["last_error"] = "预检没通过：" + msg
+                save_config()
+            return {"ok": False, "error": "预检没通过：" + msg}
     if running.get(task_id):
         return {"ok": False, "error": "这一轮还没跑完"}
 
@@ -3497,6 +3733,8 @@ def snapshot():
                   "keep_failed": relay_keep_failed()},
         "autostart": (plat.autostart_get()[1] if plat and hasattr(plat, "autostart_get") else False),
         "autostart_available": (plat.autostart_get()[0] if plat and hasattr(plat, "autostart_get") else False),
+        "preflight": (cfg.get("preflight") or "warn"),
+        "selfcheck": SELFTEST,
         "retry_enabled": bool(cfg.get("retry_enabled")),
         "retry_times": retry_cfg()[0],
         "retry_delay": retry_cfg()[1],
@@ -4670,6 +4908,10 @@ class Handler(BaseHTTPRequestHandler):
                     cfg["console_local_only"] = bool(d["console_local_only"])
                 if "pair_rotate" in d:
                     cfg["pair_rotate"] = bool(d["pair_rotate"])
+                if "preflight" in d:
+                    v = str(d.get("preflight") or "").strip().lower()
+                    if v in ("off", "warn", "strict"):
+                        cfg["preflight"] = v
                 if "retry_enabled" in d:
                     cfg["retry_enabled"] = bool(d["retry_enabled"])
                 if "retry_times" in d:
@@ -4768,6 +5010,13 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             return self.send_json({"ok": True})
+
+        if p == "/api/selfcheck":
+            try:
+                r = run_selfcheck()
+            except Exception as e:
+                return self.send_json({"ok": False, "error": str(e)})
+            return self.send_json({"ok": True, "selfcheck": r})
 
         if p == "/api/notify/channel/save":
             ch = d.get("channel") or {}
@@ -4892,6 +5141,7 @@ def main():
     threading.Thread(target=scheduler_loop, daemon=True).start()
     threading.Thread(target=monitor_loop, daemon=True).start()
     threading.Thread(target=startup_kick, daemon=True).start()
+    threading.Thread(target=lambda: (time.sleep(3), run_selfcheck()), daemon=True).start()
     threading.Thread(target=done_loop, daemon=True).start()
     print(f"同舟 SyncArk {APP_VERSION} 启动：http://{local_ip()}:{WEB_PORT}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", WEB_PORT), Handler).serve_forever()
