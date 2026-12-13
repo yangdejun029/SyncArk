@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import db
 
-HUB_VERSION = "1.6.0-alpha117"
+HUB_VERSION = "1.6.0-alpha118"
 WEB_DIR = Path(__file__).resolve().parent / "web"
 CONFIG_FILE = db.CONFIG_DIR / "hub.json"
 PORT = int(os.environ.get("HUB_PORT") or os.environ.get("WEB_PORT") or "18443")
@@ -424,6 +424,29 @@ class Handler(BaseHTTPRequestHandler):
                 con.close()
             db.audit("admin", self.ip(), "device_group", str(d.get("node_id") or ""),
                      str(d.get("group") or ""))
+            return self.send_json({"ok": True})
+        if p == "/api/device/action":
+            try:
+                d = json.loads(raw or b"{}")
+            except Exception:
+                d = {}
+            nid = str(d.get("node_id") or "")
+            kind = str(d.get("kind") or "")
+            tid = str(d.get("task_id") or "")
+            if kind not in ("run", "pause", "resume", "cancel"):
+                return self.send_json({"ok": False, "error": "不认识的动作"})
+            if not nid:
+                return self.send_json({"ok": False, "error": "没选中设备"})
+            con = db.connect()
+            try:
+                if not con.execute("SELECT 1 FROM devices WHERE node_id=?", (nid,)).fetchone():
+                    return self.send_json({"ok": False, "error": "这台设备已经不在船队里了"})
+                con.execute("INSERT INTO actions(node_id,kind,payload,state,created) VALUES(?,?,?,?,?)",
+                            (nid, kind, json.dumps({"task_id": tid}), "pending", db.now()))
+                con.commit()
+            finally:
+                con.close()
+            db.audit("admin", self.ip(), "action_" + kind, nid, tid)
             return self.send_json({"ok": True})
         if p == "/api/device/remove":
             try:
