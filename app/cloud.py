@@ -98,6 +98,8 @@ def probe_write(name, path=""):
     注意不能用 mkdir 探：rclone 对 WebDAV 的 MKCOL 返回 405 时不会报错，
     会把"根目录不可写"误判成可写 —— 真机上就踩过。
     失败不代表网盘配错了，所以这里只给提示，不阻断保存。
+    写完还要读回来一次：只验写会放过「能写不能读」的盘（阿里云盘默认 302 重定向就
+    是这样，上传成功、下载 403），那种盘当源必然跑挂。
     """
     name = str(name or "").strip().rstrip(":")
     if not name:
@@ -115,6 +117,22 @@ def probe_write(name, path=""):
         _run(["copyto", tmp, probe, "--retries", "1"] + FAST, timeout=60)
     except Exception as e:
         return {"writable": False, "error": friendly(e)}
+    # 写通了不等于读得回来：阿里云盘走 OpenList 时上传正常，下载会拿到需要授权的
+    # CDN 链接直接 403（默认 302 重定向策略）。这种盘当目标勉强能用，当源一定失败，
+    # 得在添加时就告诉用户，而不是等跑任务才炸。
+    try:
+        got = _run(["cat", probe] + FAST, timeout=60)
+        if "syncark" not in (got or ""):
+            raise RuntimeError("读回来的内容不对")
+    except Exception as e:
+        try:
+            _run(["deletefile", probe] + FAST, timeout=30)
+        except Exception:
+            pass
+        return {"writable": False,
+                "error": "能写进去但读不回来（下载会 403）：如果是 OpenList + 阿里云盘 / 百度网盘，"
+                         "去 OpenList 的「存储 → 编辑」，把「WebDAV 策略」改成「使用本机代理」；"
+                         f"报错原文：{str(e)[:80]}"}
     try:
         _run(["deletefile", probe] + FAST, timeout=30)
     except Exception:
