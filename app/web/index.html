@@ -183,6 +183,30 @@
     .subnav button{padding:5px 10px;font-size:12px}
   }
   .card[id^="s-"]{scroll-margin-top:116px}
+  .ofsum{margin-left:auto;font-size:12.5px;font-weight:650;color:var(--muted)}
+  .ofsum.bad{color:var(--red)} .ofsum.ok{color:var(--green)}
+  #scCard h3 .ttl{white-space:nowrap}
+  #scCard h3 .acts{display:flex;gap:6px;flex:none}
+  #scCard h3 .pill{flex:none}
+  @media(max-width:900px){
+    #scCard h3{flex-wrap:wrap;row-gap:8px}
+    #scCard h3 .ofsum{order:2;width:auto;margin:0;font-size:12px}
+    #scCard h3 .acts{order:3;margin-left:auto}
+  }
+  /* 任务表单：三段 */
+  .tsec{display:block}
+  .tsec-h{display:flex;align-items:baseline;gap:8px;margin:16px 0 10px;padding-bottom:7px;
+    border-bottom:1px solid var(--line);font-size:13px;color:var(--muted);font-weight:600}
+  .tsec-h b{font-size:14px;color:var(--text);letter-spacing:.2px}
+  .tsec-h span{font-size:12.5px;font-weight:500;color:var(--muted)}
+  .tsec:first-of-type .tsec-h{margin-top:2px}
+  .tsec-tog{width:100%;background:none;border:0;border-bottom:1px solid var(--line);
+    padding:12px 0 7px;cursor:pointer;text-align:left;font-family:inherit}
+  .tsec-tog .arw{display:inline-block;width:14px;color:var(--blue);font-weight:700}
+  @media(max-width:900px){
+    .tsec-h{flex-wrap:wrap;gap:2px 8px;margin:12px 0 8px}
+    .tsec-h span{width:100%}
+  }
   .saved{font-size:11.5px;color:var(--green);font-weight:600;opacity:0;transition:opacity .3s;margin-left:auto}
   .saved.on{opacity:1}
   /* 任务卡折叠 */
@@ -370,15 +394,17 @@
       <div class="stat"><span>对端在线</span><b id="stPeer">0</b></div>
     </div>
     <div class="card" id="scCard">
-      <h3>开机体检 <span class="pill gray" id="scTime" style="margin-left:auto">还没跑过</span>
-        <button class="btn" onclick="runSelfcheck()" id="scBtn">重新体检</button></h3>
-      <div id="scBody" class="hint">启动后自动过一遍每台对端和每条任务的路径：连得上吗、目录还在吗、盘够不够。</div>
+      <h3><span class="ttl">开机体检</span><span class="pill gray" id="scTime">还没跑过</span>
+        <span class="ofsum" id="scSum"></span>
+        <span class="acts"><button class="btn" onclick="toggleSc()" id="scTog">明细</button>
+        <button class="btn" onclick="runSelfcheck()" id="scBtn">重新体检</button></span></h3>
+      <div id="scBody" class="hint" hidden>启动后自动过一遍每台对端和每条任务的路径：连得上吗、目录还在吗、盘够不够。</div>
     </div>
     <div class="card">
       <h3>数据从哪来 <span class="pill gray" id="srcHint" style="margin-left:auto">选一种开始</span></h3>
       <div class="srctiles" id="srcTiles"></div>
       <details class="tilefold" id="srcFold" hidden>
-        <summary>还没开启的入口 <span id="srcFoldN"></span>（点开去设置里打开）</summary>
+        <summary>更多入口 <span id="srcFoldN"></span>（含还没开启的，点开能去设置里打开）</summary>
         <div class="srctiles" id="srcTilesMore" style="margin-top:8px"></div>
       </details>
     </div>
@@ -754,6 +780,8 @@
 <div class="mask" id="mask">
   <div class="modal">
     <h3 id="mTitle">新建同步任务</h3>
+    <div class="tsec" id="tsRoute">
+    <div class="tsec-h"><b>① 从哪到哪</b><span>选来源、填路径、定方向</span></div>
     <label class="field" id="fSrcKindWrap"><span>数据从哪来</span>
       <select id="fSrcKind" onchange="onSrcKindChange()">
         <option value="local">📁 本机目录</option>
@@ -858,6 +886,9 @@
         </div></label>
       <div class="hint" id="dstRemoteHint" style="margin:-6px 0 12px"></div>
     </div>
+    </div>
+    <div class="tsec" id="tsWhen">
+    <div class="tsec-h"><b>② 什么时候跑</b><span>手动、按间隔、还是插上就跑</span></div>
     <label class="field"><span>触发方式</span>
       <select id="fTrigger" onchange="onTriggerChange()">
         <option value="interval">按间隔自动同步</option>
@@ -872,6 +903,11 @@
         <input id="fWinTo" placeholder="06:00" style="flex:1">
       </div></label>
     <div class="hint" style="margin:-6px 0 12px">填了以后，只有这段时间内才会按间隔自动跑；时段外跳过，手动点「立即同步」不受限制。起点晚于终点表示跨零点，比如 22:00 到 06:00。</div>
+    </div>
+    <div class="tsec" id="tsAdv">
+    <button type="button" class="tsec-h tsec-tog" id="tsAdvToggle" onclick="setAdv($('tsAdvBody').hidden)">
+      <b><span class="arw">▸</span> ③ 高级设置</b><span>排除规则、校验、限速、版本、镜像删除</span></button>
+    <div id="tsAdvBody" hidden>
     <label class="field"><span>排除规则（空格分隔）</span><input id="fExc" placeholder=".DS_Store @eaDir ._*"></label>
     <div class="switch" style="margin-bottom:10px"><input type="checkbox" id="fSkipTemp" checked onchange="$('fTempWrap').style.display=this.checked?'':'none'"><label for="fSkipTemp">跳过下载器没写完的文件（同步时不会把半截文件搬走）</label></div>
     <label class="field" id="fTempWrap"><span>不同步的扩展名（空格分隔，可加自己的）</span><input id="fTempPat" placeholder=".!qB .part .tmp .aria2"></label>
@@ -903,6 +939,8 @@
     <div class="switch" style="margin-bottom:10px"><input type="checkbox" id="fKeep" onchange="onKeepChange()"><label for="fKeep">保留历史版本（被覆盖或删除的文件留档，可随时翻回）</label></div>
     <label class="field" id="fKeepDaysWrap" style="display:none"><span>留档保留天数</span><input id="fKeepDays" value="7"></label>
     <div class="switch" style="margin-bottom:18px"><input type="checkbox" id="fOn" checked><label for="fOn">启用</label></div>
+    </div>
+    </div>
     <div class="fverr" id="fErr"></div>
     <div class="row" style="justify-content:flex-end">
       <button class="btn" onclick="closeModal()">取消</button>
@@ -1327,12 +1365,20 @@ function tileHtml(t){
 }
 
 function renderTiles(){
-  const main = [], more = [];
-  SRC_TILES.forEach(t => (moduleOn(t.mod) ? main : more).push(tileHtml(t)));
-  $('srcTiles').innerHTML = main.join('');
-  $('srcTilesMore').innerHTML = more.join('');
-  $('srcFold').hidden = !more.length;
-  $('srcFoldN').textContent = more.length ? `（${more.length} 个）` : '';
+  const on = [], off = [];
+  SRC_TILES.forEach(t => (moduleOn(t.mod) ? on : off).push(t));
+  // 已经有数据（配了设备 / 认出盘 / 建过任务）的先露出来，别把配好的入口折进去
+  on.sort((a,b)=>{
+    const sa = tileStatus(a).cls === 'ok' ? 0 : 1;
+    const sb = tileStatus(b).cls === 'ok' ? 0 : 1;
+    return sa - sb || SRC_TILES.indexOf(a) - SRC_TILES.indexOf(b);
+  });
+  const MAX = 4;
+  const main = on.slice(0, MAX), rest = on.slice(MAX).concat(off);
+  $('srcTiles').innerHTML = main.map(tileHtml).join('');
+  $('srcTilesMore').innerHTML = rest.map(tileHtml).join('');
+  $('srcFold').hidden = !rest.length;
+  $('srcFoldN').textContent = rest.length ? `（${rest.length} 个）` : '';
 }
 
 function tileClick(key){
@@ -2582,6 +2628,29 @@ let cloudMode = false; window.cloudMode = false; // 这次弹窗是不是在给"
 let davMode = false; window.davMode = false;     // 这次弹窗是不是在给"WebDAV"建任务
 let peerMode = false; window.peerMode = false;   // 这次弹窗是不是在「从另一台设备收」
 
+/* 高级设置默认收起；编辑一条已经配过高级项的旧任务时才自动展开 */
+function setAdv(open){
+  const body = $('tsAdvBody'), btn = $('tsAdvToggle');
+  if (!body || !btn) return;
+  body.hidden = !open;
+  btn.querySelector('.arw').textContent = open ? '▾' : '▸';
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function advConfigured(t){
+  if (!t) return false;
+  const def = '.DS_Store @eaDir ._*';
+  const exc = (t.excludes || '').replace(/\s+/g, ' ').trim();
+  return !!(t.bwlimit || t.delete || t.keep_versions || t.resume || t.checksum
+    || t.compress || t.progress || t.hist_files
+    || t.skip_sysjunk === false || t.skip_temp === false
+    || (exc && exc !== def));
+}
+
+function initTaskSections(t){
+  setAdv(advConfigured(t));
+}
+
 function openTask(id, fromVolume){
   editing = id || null;
   volMode = (fromVolume === 'removable'); window.volMode = volMode;
@@ -2638,6 +2707,7 @@ function openTask(id, fromVolume){
   if (!$('fTrigger').querySelector('option[value="attach"]'))
     $('fTrigger').insertAdjacentHTML('beforeend', '<option value="attach">插上就跑（这块盘一接上立刻同步）</option>');
   $('fTrigger').value = t ? (t.trigger || 'interval') : (volMode ? 'attach' : 'interval');
+  initTaskSections(t);
   onTriggerChange();
   volMode = volMode || (!!t && t.src_kind === 'removable'); window.volMode = volMode;
   cloudMode = cloudMode || (!!t && t.src_kind === 'cloud'); window.cloudMode = cloudMode;
@@ -4038,18 +4108,37 @@ async function cancelTask(id){
   toast('已停止'); refresh();
 }
 
+function toggleSc(open){
+  const b=$('scBody'); if (!b) return;
+  b.hidden = (open === undefined) ? !b.hidden : !open;
+  const t=$('scTog'); if (t) t.textContent = b.hidden ? '明细' : '收起';
+}
+
 function renderSelfcheck(sc){
-  const t=$('scTime'), b=$('scBody');
+  const t=$('scTime'), b=$('scBody'), sum=$('scSum');
   if (!t || !b) return;
-  if (!sc || !sc.time){ t.textContent = '还没跑过'; b.className = 'hint'; b.textContent = '启动后会自动过一遍每台对端和每条任务的路径：连得上吗、目录还在吗、盘够不够。'; return; }
+  if (!sc || !sc.time){
+    t.textContent = '还没跑过'; if (sum){ sum.className='ofsum'; sum.textContent=''; }
+    b.className = 'hint'; b.hidden = true;
+    b.textContent = '启动后会自动过一遍每台对端和每条任务的路径：连得上吗、目录还在吗、盘够不够。';
+    return;
+  }
   const list = sc.issues || [];
   const bad = list.filter(x=>x.level==='error');
   t.textContent = fmtTime(sc.time) + ' · ' + (sc.checked||0) + ' 条任务';
-  if (!list.length){ b.className = 'hint'; b.innerHTML = '<span style="color:var(--green)">全部正常</span>：对端都在线，任务路径都在。'; return; }
+  if (!list.length){
+    if (sum){ sum.className='ofsum ok'; sum.textContent='全部正常'; }
+    b.className = 'hint'; b.hidden = true;
+    b.innerHTML = '<span style="color:var(--green)">全部正常</span>：对端都在线，任务路径都在。';
+    return;
+  }
   const head = bad.length ? `${bad.length} 个问题、${list.length-bad.length} 个提醒`
                           : `没有硬问题，${list.length} 个提醒`;
+  if (sum){ sum.className='ofsum' + (bad.length?' bad':''); sum.textContent = head; }
+  // 有硬问题时自动摊开，平时收着
+  if (bad.length) toggleSc(true);
   b.className = 'hint';
-  b.innerHTML = `<b>${esc(head)}</b>` + list.slice(0,6).map(it=>
+  b.innerHTML = list.slice(0,6).map(it=>
     `<div style="margin-top:6px;color:${it.level==='error'?'var(--red)':'var(--orange,#c98a1b)'}">· ${esc(it.task||'系统')}：${esc(it.msg)}</div>`
   ).join('') + (list.length>6 ? `<div style="margin-top:6px;color:var(--muted)">还有 ${list.length-6} 条，看系统日志</div>` : '');
 }
