@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2563eb">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="同舟上传">
+<title>同舟 · 上传</title>
+<style>
+  :root{--bg:#f5f7fa;--card:#fff;--line:#e6eaf0;--text:#1b2430;--muted:#6b7787;
+    --blue:#2563eb;--blue-soft:#eef3ff;--green:#16a34a;--red:#dc2626;--red-soft:#fdecec;--radius:14px}
+  @media (prefers-color-scheme:dark){
+    :root{--bg:#11161d;--card:#1a212b;--line:#2a3441;--text:#e8eef6;--muted:#93a1b3;
+      --blue:#5b8dff;--blue-soft:#1e2a3f;--green:#3ddc84;--red:#ff6b6b;--red-soft:#3a2020}
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 -apple-system,"PingFang SC",
+    "HarmonyOS Sans SC","Microsoft YaHei",system-ui,sans-serif;padding:16px 14px 30px;
+    padding-bottom:calc(30px + env(safe-area-inset-bottom))}
+  header{display:flex;align-items:center;gap:10px;margin:4px 0 14px}
+  .logo{width:38px;height:38px;border-radius:11px;background:linear-gradient(150deg,#3b7bff,#1f52d0);
+    color:#fff;font-weight:900;font-size:21px;display:flex;align-items:center;justify-content:center}
+  h1{font-size:17px;margin:0;font-weight:750}
+  .sub{font-size:12px;color:var(--muted)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px;margin-bottom:12px}
+  label.f{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted);font-weight:600}
+  select{font:inherit;font-size:14px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);
+    background:var(--card);color:var(--text)}
+  .pick{display:flex;gap:10px;margin-top:12px}
+  .pick button{flex:1;font:inherit;font-weight:700;font-size:15px;padding:16px 12px;border-radius:12px;
+    border:1px dashed var(--line);background:var(--blue-soft);color:var(--blue);cursor:pointer}
+  .pick button:active{transform:scale(.99)}
+  .hint{font-size:12px;color:var(--muted);margin-top:8px;line-height:1.55}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .btn{font:inherit;font-size:13px;font-weight:650;padding:8px 12px;border-radius:9px;border:1px solid var(--line);
+    background:var(--card);color:var(--text);cursor:pointer}
+  .btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+  .btn.ghost{border:0;background:none;color:var(--blue);padding:6px 2px}
+  ul{list-style:none;padding:0;margin:6px 0 0}
+  li.b{border:1px solid var(--line);border-radius:11px;padding:10px 11px;margin-bottom:8px;background:var(--card)}
+  .nm{font-size:13.5px;font-weight:650;word-break:break-all}
+  .sz{font-size:11.5px;color:var(--muted)}
+  .bar{height:6px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:8px}
+  .bar i{display:block;height:100%;width:0;background:var(--blue);transition:width .18s}
+  .st{font-size:11.5px;margin-top:5px;color:var(--muted)}
+  .st.ok{color:var(--green)} .st.err{color:var(--red)}
+  .empty{text-align:center;color:var(--muted);font-size:13px;padding:14px 0}
+  .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#1b2430;color:#fff;
+    padding:10px 16px;border-radius:10px;font-size:13px;opacity:0;transition:.25s;pointer-events:none;z-index:9;
+    max-width:88vw;text-align:center}
+  .toast.on{opacity:1}
+  .badge{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;
+    background:var(--blue-soft);color:var(--blue)}
+  .dead{color:var(--red);font-size:13.5px;line-height:1.7}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">舟</div>
+  <div>
+    <h1>上传到 <span id="nodeName">…</span></h1>
+    <div class="sub" id="subline">同舟 SyncArk</div>
+  </div>
+</header>
+
+<div class="card" id="deadCard" hidden>
+  <div class="dead" id="deadMsg">链接无效。</div>
+  <div class="hint">回电脑上打开「连接与存储 → 手机上传」，重新扫一次二维码。</div>
+</div>
+
+<div id="main">
+  <div class="card">
+    <label class="f">传到哪个目录
+      <select id="dirSel"></select>
+    </label>
+    <div class="hint" id="dirHint">—</div>
+    <div class="pick">
+      <button type="button" id="pickPhoto">拍照 / 选照片</button>
+      <button type="button" id="pickFile">选文件</button>
+    </div>
+    <input id="filePhoto" type="file" accept="image/*,video/*" multiple hidden>
+    <input id="fileAny" type="file" multiple hidden>
+    <div class="hint">同名文件不会覆盖，会自动存成「名字-1」。上传中断可以再点一次，已传完的不会重复存。</div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <b style="font-size:13.5px">本次上传</b>
+      <button class="btn ghost" id="clearDone" hidden>清掉已完成的</button>
+    </div>
+    <ul id="list"></ul>
+    <div class="empty" id="emptyTip">还没有选文件</div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const qs = new URLSearchParams(location.search);
+let TOKEN = qs.get('t') || localStorage.getItem('syncark_m_token') || '';
+if (qs.get('t')) localStorage.setItem('syncark_m_token', qs.get('t'));
+let INFO = null;
+const MAXMB = 2048;
+let seq = 0;
+
+function toast(msg){
+  const t = $('toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(t._h); t._h = setTimeout(()=>t.classList.remove('on'), 2600);
+}
+function fmt(b){
+  b = Number(b)||0;
+  const u = ['B','KB','MB','GB','TB']; let i = 0;
+  while (b >= 1024 && i < u.length-1){ b /= 1024; i++; }
+  return (i ? b.toFixed(b < 10 ? 1 : 0) : b) + ' ' + u[i];
+}
+function die(msg){
+  $('deadCard').hidden = false; $('main').hidden = true; $('deadMsg').textContent = msg;
+  $('subline').textContent = '这条链接用不了';
+}
+
+async function boot(){
+  if (!TOKEN) return die('链接里没有令牌。');
+  try{
+    const r = await fetch('/api/m/info?t=' + encodeURIComponent(TOKEN), {credentials:'omit'});
+    const j = await r.json();
+    if (!j.ok) return die(j.error || '令牌不对。');
+    INFO = j;
+    $('nodeName').textContent = j.node_name || '这台机器';
+    $('subline').textContent = '同舟 ' + (j.version || '') + ' · 单文件上限 ' + j.max_mb + ' MB';
+    const sel = $('dirSel');
+    sel.innerHTML = j.dirs.map(d=>`<option value="${d.path.replace(/"/g,'&quot;')}">${d.label} · ${d.path}</option>`).join('');
+    sel.onchange = showDir;
+    showDir();
+  }catch(e){ die('连不上这台机器：' + e.message); }
+}
+function showDir(){
+  const opt = $('dirSel').selectedOptions[0];
+  const d = (INFO.dirs || []).find(x=>x.path === $('dirSel').value) || {};
+  $('dirHint').textContent = '落在 ' + $('dirSel').value + (typeof d.free === 'number' ? '（剩 ' + fmt(d.free) + '）' : '');
+}
+
+function addFiles(files){
+  if (!files || !files.length) return;
+  $('emptyTip').hidden = true;
+  $('clearDone').hidden = true;
+  for (const f of files){
+    const li = document.createElement('li');
+    li.className = 'b';
+    li.innerHTML = `<div class="row"><span class="nm"></span><span class="sz"></span></div>
+      <div class="bar"><i></i></div><div class="st">排队中</div>`;
+    li.querySelector('.nm').textContent = f.name;
+    li.querySelector('.sz').textContent = fmt(f.size);
+    $('list').appendChild(li);
+    const job = {id: ++seq, file: f, li, xhr: null, done: false};
+    jobs.push(job);
+  }
+  pump();
+}
+
+const jobs = [];
+let running = false;
+function pump(){
+  if (running) return;
+  const job = jobs.find(j=>!j.done && !j.xhr);
+  if (!job){
+    running = false;
+    const left = jobs.filter(j=>!j.done).length;
+    if (!left && jobs.length){
+      $('clearDone').hidden = false;
+      const ok = jobs.filter(j=>j.state === 'ok').length;
+      if (ok) toast('上传完成，共 ' + ok + ' 个文件');
+    }
+    return;
+  }
+  running = true;
+  if (job.file.size > (INFO.max_mb || MAXMB) * 1024 * 1024){
+    return fail(job, '超过单文件 ' + (INFO.max_mb || MAXMB) + ' MB 上限');
+  }
+  const dir = $('dirSel').value;
+  const url = '/api/m/upload?t=' + encodeURIComponent(TOKEN)
+            + '&dir=' + encodeURIComponent(dir)
+            + '&name=' + encodeURIComponent(job.file.name);
+  const xhr = new XMLHttpRequest();
+  job.xhr = xhr;
+  job.state = 'up';
+  job.li.querySelector('.st').textContent = '上传中 0%';
+  xhr.open('POST', url, true);
+  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+  xhr.upload.onprogress = e => {
+    if (!e.lengthComputable) return;
+    const p = Math.round(e.loaded / e.total * 100);
+    job.li.querySelector('.bar i').style.width = p + '%';
+    job.li.querySelector('.st').textContent = '上传中 ' + p + '%';
+  };
+  xhr.onload = () => {
+    job.xhr = null;
+    let j = {};
+    try{ j = JSON.parse(xhr.responseText || '{}'); }catch(e){}
+    if (xhr.status === 200 && j.ok){
+      job.done = true; job.state = 'ok';
+      job.li.querySelector('.bar i').style.width = '100%';
+      const st = job.li.querySelector('.st');
+      st.className = 'st ok'; st.textContent = '已存到 ' + j.name + (j.name !== job.file.name ? '（重名，改了名）' : '');
+      running = false; pump();
+    }else{
+      fail(job, j.error || ('服务器返回 ' + xhr.status));
+    }
+  };
+  xhr.onerror = () => { job.xhr = null; fail(job, '网络断了，点「重试」再来'); };
+  xhr.ontimeout = () => { job.xhr = null; fail(job, '等太久了，点「重试」再来'); };
+  xhr.send(job.file);
+}
+
+function fail(job, msg){
+  job.state = 'err';
+  job.li.querySelector('.bar i').style.background = 'var(--red)';
+  const st = job.li.querySelector('.st');
+  st.className = 'st err'; st.textContent = msg + ' ';
+  const b = document.createElement('button');
+  b.className = 'btn ghost'; b.textContent = '重试';
+  b.onclick = () => {
+    job.state = 'up'; job.xhr = null; job.done = false;
+    job.li.querySelector('.bar i').style.background = '';
+    job.li.querySelector('.bar i').style.width = '0';
+    st.className = 'st'; st.textContent = '排队中';
+    running = false; pump();
+  };
+  st.appendChild(b);
+  running = false;
+  // 一个失败不堵住后面：继续下一个
+  setTimeout(pump, 30);
+}
+
+$('pickPhoto').onclick = () => $('filePhoto').click();
+$('pickFile').onclick = () => $('fileAny').click();
+$('filePhoto').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
+$('fileAny').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
+$('clearDone').onclick = () => {
+  jobs.filter(j=>j.done).forEach(j=>j.li.remove());
+  for (let i = jobs.length-1; i >= 0; i--) if (jobs[i].done) jobs.splice(i,1);
+  $('clearDone').hidden = true;
+  if (!jobs.length) $('emptyTip').hidden = false;
+};
+boot();
+</script>
+</body>
+</html>

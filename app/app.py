@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha83"
+APP_VERSION = "1.4.0-alpha84"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -59,7 +59,7 @@ MODULES = {
     "webdav":    {"label": "WebDAV", "icon": "🗄",
                   "desc": "群晖、飞牛、Alist、Nextcloud 等给了地址就能用的存储"},
     "mobile":    {"label": "手机接入", "icon": "📱",
-                  "desc": "手机/平板扫码连上来，照片自动进库（WebDAV）"},
+                  "desc": "手机扫码打开上传页，照片、文件直接传进来，不用装 App"},
 }
 MODULE_ORDER = ["base", "peer", "removable", "cloud", "webdav", "mobile"]
 
@@ -290,6 +290,8 @@ def default_config():
         # role: node = 一条船，hub = 总舵；node_id 是这台机器的稳定指纹，改名不改号。
         "role": "node",
         "node_id": "",
+        # 手机上传（1.5.0）：token 放在链接里，只有上传和列目录两个能力，拿不到控制台
+        "mobile": {"token": "", "inbox": "", "dirs": []},
         "peers": [],
         "tasks": [],
         "incoming": [],
@@ -368,6 +370,15 @@ def load_config():
         cfg["node_id"] = secrets.token_hex(8)
     if cfg.get("role") not in ("node", "hub"):
         cfg["role"] = "node"
+    mb = cfg.setdefault("mobile", {})
+    if not isinstance(mb, dict):
+        mb = cfg["mobile"] = {}
+    if not mb.get("token"):
+        mb["token"] = secrets.token_urlsafe(12)
+    if not mb.get("inbox"):
+        mb["inbox"] = str(DATA_DIR / "inbox")
+    if not isinstance(mb.get("dirs"), list):
+        mb["dirs"] = []
     # desired 是「期望它跑还是不跑」，先跟实际状态对齐。以后总舵下发就是改这个字段，
     # 本地 reconcile 再拿它跟真实状态比，不需要另开一套数据结构。
     for t in cfg.get("tasks", []):
@@ -4391,6 +4402,74 @@ def federation_payload():
     }
 
 
+# ---------------------------------------------------------------- 手机上传（1.5.0）
+MOBILE_MAX_MB = int(os.environ.get("MOBILE_MAX_MB") or 2048)
+
+
+def mobile_conf():
+    m = cfg.get("mobile") or {}
+    inbox = m.get("inbox") or str(DATA_DIR / "inbox")
+    dirs = [d for d in (m.get("dirs") or []) if isinstance(d, str) and d.strip()]
+    return {"token": m.get("token") or "", "inbox": inbox, "dirs": dirs}
+
+
+def mobile_token_ok(tok):
+    real = mobile_conf()["token"]
+    return bool(real) and bool(tok) and secrets.compare_digest(str(tok), real)
+
+
+def mobile_roots():
+    c = mobile_conf()
+    return [os.path.realpath(x) for x in [c["inbox"]] + c["dirs"]]
+
+
+def mobile_dir_ok(path):
+    """只允许写收件箱和设置里明确加进来的目录，防止 token 拿到就被当成任意写盘。"""
+    rp = os.path.realpath(path)
+    for r in mobile_roots():
+        if rp == r or rp.startswith(r + os.sep):
+            return True
+    return False
+
+
+def mobile_safe_name(name):
+    n = os.path.basename((name or "").replace("\\", "/")).strip()
+    n = "".join(ch for ch in n if ch not in "\x00\r\n\t")
+    if not n or n in (".", ".."):
+        return ""
+    if len(n) > 180:
+        base, ext = os.path.splitext(n)
+        n = base[:180 - len(ext)] + ext
+    return n
+
+
+def mobile_free_name(dir_path, name):
+    """同名不覆盖：IMG.jpg 已存在就存成 IMG-1.jpg。"""
+    cand, i = name, 0
+    base, ext = os.path.splitext(name)
+    while os.path.exists(os.path.join(dir_path, cand)):
+        i += 1
+        cand = f"{base}-{i}{ext}"
+    return cand
+
+
+def qr_svg(text, scale=8, border=4):
+    import qrcodegen
+    qr = qrcodegen.QrCode.encode_text(text, qrcodegen.QrCode.Ecc.MEDIUM)
+    size = qr.get_size()
+    dim = (size + border * 2) * scale
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{dim}" height="{dim}" '
+           f'viewBox="0 0 {dim} {dim}" shape-rendering="crispEdges">',
+           '<rect width="100%" height="100%" fill="#fff"/>']
+    for y in range(size):
+        for x in range(size):
+            if qr.get_module(x, y):
+                out.append(f'<rect x="{(x + border) * scale}" y="{(y + border) * scale}" '
+                           f'width="{scale}" height="{scale}" fill="#111"/>')
+    out.append("</svg>")
+    return "".join(out)
+
+
 def snapshot():
     state = {}
     for t in cfg.get("tasks", []):
@@ -4465,6 +4544,7 @@ def snapshot():
         "volumes_from": "agent" if agent_online() else "local",
         "cloud": _cloud_status() if module_on("cloud") else {"installed": False, "remotes": []},
         "webdav": ({"items": dav_public()} if module_on("webdav") else {"items": []}),
+        "mobile": ({"on": True, **mobile_conf()} if module_on("mobile") else {"on": False}),
     }
 
 
@@ -4515,6 +4595,10 @@ class Handler(BaseHTTPRequestHandler):
         if not cfg.get("console_local_only", True) or ALLOW_PUBLIC_CONSOLE:
             return False
         if p in PUBLIC_OK_PATHS:
+            return False
+        # 手机上传页与上传接口：自带令牌校验，不走控制台那套登录，
+        # 否则手机从公网/隧道进来会被「只允许内网」挡在门外。
+        if p in ("/m", "/m/") or p.startswith("/api/m/"):
             return False
         return not is_local_source(self.client_address[0])
 
@@ -4737,6 +4821,85 @@ class Handler(BaseHTTPRequestHandler):
         log_line("system", f"[WebDAV] 删了「{nm}」，rclone 配置里对应的节也摘掉了")
         return self.send_json({"ok": True, "items": dav_public()})
 
+    # ---- 手机上传（1.5.0）
+    def h_m_info(self, d):
+        if not module_on("mobile"):
+            return self.send_json({"ok": False, "error": "这台机器还没打开「手机接入」模块"}, 403)
+        c = mobile_conf()
+        dirs = [{"path": c["inbox"], "label": "收件箱", "free": _free_bytes_local(c["inbox"])}]
+        for x in c["dirs"]:
+            dirs.append({"path": x, "label": os.path.basename(x.rstrip("/")) or x,
+                         "free": _free_bytes_local(x)})
+        return self.send_json({
+            "ok": True, "node_name": cfg.get("node_name") or "", "version": APP_VERSION,
+            "dirs": dirs, "max_mb": MOBILE_MAX_MB, "now": time.time(),
+        })
+
+    def h_m_upload(self, d):
+        if not module_on("mobile"):
+            return self.send_json({"ok": False, "error": "「手机接入」模块没开"}, 403)
+        if not mobile_token_ok(d.get("t") or self.headers.get("X-M-Token")):
+            return self.send_json({"ok": False, "error": "链接里的令牌不对或已经换了，回电脑上重新扫码"}, 403)
+        c = mobile_conf()
+        target = (d.get("dir") or c["inbox"]).strip()
+        if not mobile_dir_ok(target):
+            return self.send_json({"ok": False, "error": "这个目录不在允许上传的范围里"}, 403)
+        name = mobile_safe_name(d.get("name"))
+        if not name:
+            return self.send_json({"ok": False, "error": "文件名不对或者没带文件名"}, 400)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except Exception:
+            length = 0
+        limit = MOBILE_MAX_MB * 1024 * 1024
+        if length <= 0:
+            return self.send_json({"ok": False, "error": "文件是空的"}, 400)
+        if length > limit:
+            return self.send_json({"ok": False, "error": f"单个文件超过 {MOBILE_MAX_MB} MB 上限"}, 413)
+        try:
+            os.makedirs(target, exist_ok=True)
+        except Exception as e:
+            return self.send_json({"ok": False, "error": f"建不了目录：{e}"}, 500)
+        final = mobile_free_name(target, name)
+        tmp = os.path.join(target, "." + final + ".part")
+        got = 0
+        try:
+            with open(tmp, "wb") as f:
+                while got < length:
+                    chunk = self.rfile.read(min(1024 * 1024, length - got))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    got += len(chunk)
+            if got != length:
+                raise RuntimeError(f"只收到 {got} / {length} 字节")
+            os.replace(tmp, os.path.join(target, final))
+        except Exception as e:
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
+            return self.send_json({"ok": False, "error": f"存不下：{e}"}, 500)
+        log_line("system", f"[手机] 收到 {final} → {target}（{fmt_bytes(got)}）")
+        return self.send_json({"ok": True, "name": final, "dir": target, "size": got})
+
+    def h_m_qr(self, d):
+        """把上传链接画成二维码。只在控制台里用，需要登录。"""
+        u = (d.get("u") or "").strip()[:600]
+        if not u:
+            return self.send_json({"ok": False, "error": "没给要编码的地址"}, 400)
+        try:
+            svg = qr_svg(u)
+        except Exception as e:
+            return self.send_json({"ok": False, "error": f"二维码画不出来：{e}"}, 500)
+        raw = svg.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(raw)
+
     def h_dav_test(self, d):
         did = (d.get("id") or "").strip()
         ent = dav_find(did)
@@ -4820,6 +4983,14 @@ class Handler(BaseHTTPRequestHandler):
         d = {k: v[0] for k, v in urllib.parse.parse_qs(qs).items() if v}
         if self.console_blocked(p):
             return self.deny_public(p)
+        # ---- 手机上传：/m 是页面，/api/m/info 用链接里的令牌，不需要登录
+        #      （必须放在 guard 之前，手机端没有控制台的登录态）
+        if p in ("/m", "/m/"):
+            return self.send_file(WEB_ROOT / "m.html", "text/html; charset=utf-8")
+        if p == "/api/m/info":
+            if not mobile_token_ok(d.get("t") or self.headers.get("X-M-Token")):
+                return self.send_json({"ok": False, "error": "链接里的令牌不对或已经换了，回电脑上重新扫码"}, 403)
+            return self.h_m_info(d)
         if self.guard(p):
             return
         if p == "/api/login_info":
@@ -4835,6 +5006,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(WEB_ROOT / p.lstrip("/"), "image/png")
         if p == "/api/federation":
             return self.send_json(federation_payload())
+        if p == "/api/m/qr.svg":
+            return self.h_m_qr(d)
         if p == "/api/info":
             return self.send_json({
                 "node_name": cfg["node_name"], "ssh_port": cfg["ssh_port"],
@@ -5007,6 +5180,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         _p = self.path.split("?")[0]
+        if _p == "/api/m/upload":
+            qs = self.path.partition("?")[2]
+            dd = {k: v[0] for k, v in urllib.parse.parse_qs(qs).items() if v}
+            return self.h_m_upload(dd)
         if _p in ("/api/cloud/status", "/api/cloud/ls", "/api/cloud/about", "/api/cloud/providers",
                   "/api/cloud/remotes", "/api/cloud/remote/save", "/api/cloud/remote/del",
                   "/api/cloud/test", "/api/webdav/list", "/api/webdav/save",
@@ -5486,6 +5663,13 @@ class Handler(BaseHTTPRequestHandler):
                     cfg["tasks"].append(task)
                 save_config()
             return self.send_json({"ok": True, "task": task})
+
+        if p == "/api/m/token/reset":
+            with cfg_lock:
+                cfg.setdefault("mobile", {})["token"] = secrets.token_urlsafe(12)
+                save_config()
+            log_line("system", "[手机] 上传令牌已重置，旧链接立刻失效")
+            return self.send_json({"ok": True, "mobile": mobile_conf()})
 
         if p == "/api/tasks/duplicate":
             with cfg_lock:
