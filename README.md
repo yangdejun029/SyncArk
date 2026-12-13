@@ -90,6 +90,22 @@ docker run -d --name syncark-hub --restart unless-stopped \
 
 前提是路由器把 **80 和 443** 都映射到这台机器，并且域名的 A 记录指向你家公网 IP（动态 IP 用 DDNS 客户端自动更新）。证书签下来了就访问 `https://你的域名`，不用带端口。局域网里照旧用 `http://机器IP:18443`，两条路都能进。
 
+**运营商封了 80/443？**（国内宽带很常见）改用 DNS 验证签证书，只映射一个高端口就行，路由器上把 `8443` 指到这台机器：
+
+```bash
+sudo mkdir -p /opt/syncark-hub/config && \
+docker run -d --name syncark-hub --restart unless-stopped \
+  -p 8443:8443 -p 18443:18443 \
+  -e TZ=Asia/Shanghai -e SYNCARK_ROLE=hub -e WEB_PORT=18443 \
+  -e HUB_PUBLIC=1 -e HUB_TLS=1 -e HUB_TLS_PORT=8443 -e HUB_DOMAIN=home.example.com \
+  -e HUB_DNS=alidns -e ALIYUN_ACCESS_KEY_ID=你的AK -e ALIYUN_ACCESS_KEY_SECRET=你的SK \
+  -e HUB_ADMIN_PASSWORD=改成你的密码 \
+  -v /opt/syncark-hub/config:/config \
+  ghcr.io/yangdejun029/syncark:latest
+```
+
+AK/SK 去阿里云「访问控制 RAM」建一个只有 `AliyunDNSFullAccess` 权限的子账号拿，别用主账号的。之后访问 `https://你的域名:8443`。
+
 > 群晖、飞牛的 docker 命令通常要 `sudo`，先 `sudo -i` 再粘。
 
 单容器运行，自带 Web 控制台、SSH 接收端和 rsync 调度器，两端配对后按设定的间隔持续把目录镜像到对端，只传新增和改动。

@@ -11,14 +11,27 @@ log() { printf '[%s] [init] %s\n' "$(date '+%F %T')" "$*"; }
 if [ "${SYNCARK_ROLE:-}" = "hub" ]; then
     mkdir -p /config
     if [ "${HUB_TLS:-}" = "1" ] && [ -n "${HUB_DOMAIN:-}" ]; then
-        log "总舵公网模式：为 ${HUB_DOMAIN} 用 Caddy 自动申请证书（需要 80/443 能进来）"
+        TLS_PORT="${HUB_TLS_PORT:-8443}"
+        if [ "${HUB_DNS:-}" = "alidns" ] && [ -n "${ALIYUN_ACCESS_KEY_ID:-}" ] \
+           && [ -n "${ALIYUN_ACCESS_KEY_SECRET:-}" ]; then
+            log "总舵公网模式：DNS 验证签发 ${HUB_DOMAIN} 证书（不占 80/443），HTTPS 端口 ${TLS_PORT}"
+            CHALLENGE='tls {
+        dns alidns {env.ALIYUN_ACCESS_KEY_ID} {env.ALIYUN_ACCESS_KEY_SECRET}
+    }'
+        else
+            log "总舵公网模式：为 ${HUB_DOMAIN} 申请证书（需要 80/443 能进来），HTTPS 端口 ${TLS_PORT}"
+            CHALLENGE=''
+        fi
         cat > /config/Caddyfile <<CADDY
 {
     admin off
+    https_port ${TLS_PORT}
+    auto_https disable_redirects
     email ${HUB_ACME_EMAIL:-admin@${HUB_DOMAIN}}
 }
 ${HUB_DOMAIN} {
     encode gzip
+    ${CHALLENGE}
     reverse_proxy 127.0.0.1:${HUB_PORT:-18443} {
         header_up X-Forwarded-Proto {scheme}
         header_up X-Real-IP {remote_host}
@@ -30,7 +43,12 @@ CADDY
         XDG_DATA_HOME="$CADDY_DATA" XDG_CONFIG_HOME="$CADDY_DATA" \
             caddy run --config /config/Caddyfile --adapter caddyfile \
             >/config/caddy.log 2>&1 &
-        log "Caddy 已启动，证书日志：/config/caddy.log"
+        sleep 1
+        if ! grep -q "serving initial configuration" /config/caddy.log 2>/dev/null; then
+            log "Caddy 没起来，最近几行日志："
+            tail -n 8 /config/caddy.log 2>/dev/null || true
+        fi
+        log "证书日志：/config/caddy.log"
     else
         log "总舵模式：只起管理控制台（不启动接收端）"
     fi

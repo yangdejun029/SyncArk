@@ -633,6 +633,8 @@
         <label class="field" style="margin:0"><span>总舵登录密码</span><input id="insHubPw" value="改成你的密码" oninput="insHubRebuild()"></label>
         <label class="field" style="margin:0"><span>公网 HTTPS（可选，填域名才生效）</span><input id="insHubDomain" placeholder="home.example.com" oninput="insHubRebuild()"></label>
         <label class="field" style="margin:0"><span>证书邮箱（可选）</span><input id="insHubEmail" placeholder="你@example.com" oninput="insHubRebuild()"></label>
+        <label class="field" style="margin:0"><span>阿里云 AK（封 80/443 才填）</span><input id="insHubAk" placeholder="LTAI..." oninput="insHubRebuild()"></label>
+        <label class="field" style="margin:0"><span>阿里云 SK</span><input id="insHubSk" placeholder="只有 AliyunDNSFullAccess" oninput="insHubRebuild()"></label>
       </div>
       <div class="mono" id="insHubCmd" style="white-space:pre-wrap;word-break:break-all;margin-top:8px"></div>
       <div class="row" style="margin-top:8px">
@@ -2600,10 +2602,17 @@ function insHubCmdText(){
   const pw = ($('insHubPw') && $('insHubPw').value.trim()) || '改成你的密码';
   const domain = ($('insHubDomain') && $('insHubDomain').value.trim()) || '';
   const mail = ($('insHubEmail') && $('insHubEmail').value.trim()) || '';
+  const ak = ($('insHubAk') && $('insHubAk').value.trim()) || '';
+  const sk = ($('insHubSk') && $('insHubSk').value.trim()) || '';
   const tls = !!domain;
-  const ports = tls ? '-p 80:80 -p 443:443 -p 18443:18443' : '-p 18443:18443';
+  const dns = tls && !!ak && !!sk;
+  const ports = dns ? '-p 8443:8443 -p 18443:18443'
+              : (tls ? '-p 80:80 -p 443:443 -p 18443:18443' : '-p 18443:18443');
   const extra = tls
-    ? `  -e HUB_PUBLIC=1 -e HUB_TLS=1 -e HUB_DOMAIN=${domain}${mail ? ` \\\n  -e HUB_ACME_EMAIL=${mail}` : ''} \\\n`
+    ? `  -e HUB_PUBLIC=1 -e HUB_TLS=1 -e HUB_DOMAIN=${domain} \\\n`
+      + (dns
+          ? `  -e HUB_TLS_PORT=8443 -e HUB_DNS=alidns \\\n  -e ALIYUN_ACCESS_KEY_ID=${ak} \\\n  -e ALIYUN_ACCESS_KEY_SECRET=${sk} \\\n`
+          : (mail ? `  -e HUB_ACME_EMAIL=${mail} \\\n` : ''))
     : '';
   return `sudo mkdir -p /opt/syncark-hub/config && \\
 docker run -d --name syncark-hub --restart unless-stopped \\
