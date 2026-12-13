@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha84"
+APP_VERSION = "1.4.0-alpha85"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -379,6 +379,8 @@ def load_config():
         mb["inbox"] = str(DATA_DIR / "inbox")
     if not isinstance(mb.get("dirs"), list):
         mb["dirs"] = []
+    if "auto" not in mb:
+        mb["auto"] = False
     # desired 是「期望它跑还是不跑」，先跟实际状态对齐。以后总舵下发就是改这个字段，
     # 本地 reconcile 再拿它跟真实状态比，不需要另开一套数据结构。
     for t in cfg.get("tasks", []):
@@ -4410,12 +4412,67 @@ def mobile_conf():
     m = cfg.get("mobile") or {}
     inbox = m.get("inbox") or str(DATA_DIR / "inbox")
     dirs = [d for d in (m.get("dirs") or []) if isinstance(d, str) and d.strip()]
-    return {"token": m.get("token") or "", "inbox": inbox, "dirs": dirs}
+    return {"token": m.get("token") or "", "inbox": inbox, "dirs": dirs,
+            "auto": bool(m.get("auto"))}
 
 
 def mobile_token_ok(tok):
     real = mobile_conf()["token"]
     return bool(real) and bool(tok) and secrets.compare_digest(str(tok), real)
+
+
+_KICK_LOCK = threading.Lock()
+_KICK = {"at": 0.0, "busy": False}
+
+
+def inbox_task_ids():
+    """源目录落在收件箱里（含子目录）的本机任务。对端/介质任务不算。"""
+    c = mobile_conf()
+    box = os.path.abspath(c["inbox"])
+    out = []
+    for t in cfg.get("tasks") or []:
+        if (t.get("src_kind") or "local") != "local" or t.get("peer_id"):
+            continue
+        src = os.path.abspath(t.get("src") or "")
+        if src == box or src.startswith(box + os.sep):
+            out.append(t["id"])
+    return out
+
+
+def inbox_kick(delay=8):
+    """手机传完文件后，隔几秒把收件箱相关的任务跑一轮。
+
+    连拍十几张只跑一轮：每次上传把时间往后推，起一个后台线程等到点再统一触发。
+    """
+    if not module_on("mobile"):
+        return
+    if not mobile_conf()["auto"]:
+        return
+    with _KICK_LOCK:
+        _KICK["at"] = time.time() + delay
+        if _KICK["busy"]:
+            return
+        _KICK["busy"] = True
+
+    def go():
+        while True:
+            with _KICK_LOCK:
+                left = _KICK["at"] - time.time()
+                if left <= 0:
+                    _KICK["busy"] = False
+                    break
+            time.sleep(min(left, 2))
+        try:
+            ids = inbox_task_ids()
+        except Exception:
+            ids = []
+        for tid in ids:
+            if start_task_async(tid, manual=False):
+                log_line(tid, "收件箱收到新文件，自动跑一轮")
+            else:
+                log_line(tid, "收件箱收到新文件，但这个任务正忙或并发满了，这轮跳过")
+
+    threading.Thread(target=go, daemon=True).start()
 
 
 def mobile_roots():
@@ -4881,6 +4938,10 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             return self.send_json({"ok": False, "error": f"存不下：{e}"}, 500)
         log_line("system", f"[手机] 收到 {final} → {target}（{fmt_bytes(got)}）")
+        try:
+            inbox_kick()
+        except Exception as e:
+            log_line("system", f"[手机] 自动触发没成：{e}")
         return self.send_json({"ok": True, "name": final, "dir": target, "size": got})
 
     def h_m_qr(self, d):
@@ -5800,6 +5861,8 @@ class Handler(BaseHTTPRequestHandler):
                     ok_auto = plat.autostart_set(want_auto) if (plat and hasattr(plat, "autostart_set")) else False
                     if not ok_auto:
                         log_line("system", "开机自启只在 Windows 安装版里可用（源码运行时跳过）")
+                if isinstance(d.get("mobile"), dict) and "auto" in d["mobile"]:
+                    cfg.setdefault("mobile", {})["auto"] = bool(d["mobile"]["auto"])
                 if d.get("node_name"):
                     cfg["node_name"] = str(d["node_name"])[:40]
                 if "allow_receive" in d:

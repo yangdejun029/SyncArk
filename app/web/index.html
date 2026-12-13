@@ -1592,9 +1592,43 @@ function renderMobileShare(){
         <a class="btn" href="${esc(url)}" target="_blank" rel="noopener">在这台设备上打开</a>
       </div>
       <div class="hint" style="margin-top:8px">收件箱：<code>${esc(m.inbox || '')}</code></div>
+      ${inboxAutoBlock(m)}
       ${dirs ? `<div class="hint">还能传到的目录：</div><div style="margin-top:6px">${dirs}</div>` : ''}
     </div>
   </div>`;
+}
+
+function inboxTasks(m){
+  const box = (m.inbox || '').replace(/\/+$/,'');
+  if (!box) return [];
+  return (S.tasks || []).filter(t => {
+    if ((t.src_kind || 'local') !== 'local' || t.peer_id) return false;
+    const src = (t.src || '').replace(/\/+$/,'');
+    return src === box || src.startsWith(box + '/');
+  });
+}
+
+function inboxAutoBlock(m){
+  const list = inboxTasks(m);
+  const on = !!m.auto;
+  const names = list.slice(0,3).map(t=>esc(t.name || t.id)).join('、');
+  const more = list.length > 3 ? ` 等 ${list.length} 个` : '';
+  return `<div style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px">
+    <label style="display:flex;gap:8px;align-items:center;cursor:pointer">
+      <input type="checkbox" ${on?'checked':''} ${list.length?'':'disabled'} onchange="toggleMobAuto(this.checked)">
+      <span style="font-size:13px;font-weight:650">收到文件后自动跑一轮</span>
+    </label>
+    <div class="hint" style="margin:4px 0 0">${list.length
+      ? `会触发源目录在收件箱里的任务：${names}${more}。连拍多张只跑一轮，隔 8 秒等文件落稳。`
+      : '还没有哪个任务的源目录指向收件箱。先建一个「收件箱 → 目标目录」的任务，这里才能自动跑。'}</div>
+  </div>`;
+}
+
+async function toggleMobAuto(on){
+  const r = await api('/api/settings', {mobile:{auto:!!on}});
+  if (!r.ok) return toast(r.error || '存不下');
+  toast(on ? '收到文件会自动跑一轮' : '已关掉自动触发');
+  refresh();
 }
 
 function copyMobileUrl(){
