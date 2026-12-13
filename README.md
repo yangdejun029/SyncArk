@@ -6,6 +6,52 @@
 >
 > 中文名「同舟」，取同舟共济；英文 SyncArk，方舟的 Ark。两台机器、几块盘、网盘和手机，都在同一条船上，谁来谁走都不用你操心。
 
+## 三分钟装好
+
+**不想看文档？** 打开安装向导 <https://yangdejun029.github.io/SyncArk/>，点一下你的设备，复制它给出的那条命令就行。
+
+也可以直接复制下面属于你的那一行（先 SSH 登录到机器上）：
+
+群晖 DSM（数据在 `/volume1`，属主 `1000:100`）：
+
+```bash
+docker run -d --name syncark --restart unless-stopped \
+  -p 18089:18089 -p 19722:19722 \
+  -e TZ=Asia/Shanghai -e PUID=1000 -e PGID=100 \
+  -v /volume1/docker/syncark/data:/data \
+  -v /volume1/docker/syncark/config:/config \
+  -v /volume1/docker/syncark/ssh:/ssh \
+  ghcr.io/yangdejun029/syncark:latest
+```
+
+飞牛 fnOS（数据在 `/vol1`，属主 `1000:1000`）：
+
+```bash
+docker run -d --name syncark --restart unless-stopped \
+  -p 18089:18089 -p 19722:19722 \
+  -e TZ=Asia/Shanghai -e PUID=1000 -e PGID=1000 \
+  -v /vol1/syncark/data:/data \
+  -v /vol1/syncark/config:/config \
+  -v /vol1/syncark/ssh:/ssh \
+  ghcr.io/yangdejun029/syncark:latest
+```
+
+通用 Linux / 其它 NAS（数据在 `/opt/syncark`）：
+
+```bash
+docker run -d --name syncark --restart unless-stopped \
+  -p 18089:18089 -p 19722:19722 \
+  -e TZ=Asia/Shanghai -e PUID=1000 -e PGID=1000 \
+  -v /opt/syncark/data:/data \
+  -v /opt/syncark/config:/config \
+  -v /opt/syncark/ssh:/ssh \
+  ghcr.io/yangdejun029/syncark:latest
+```
+
+跑完用浏览器打开 `http://机器IP:18089`，第一次进去设置登录密码就行。三个挂载目录要留着：`data` 是数据，`config` 是任务和配置，`ssh` 是密钥，删了容器配置就没了。
+
+> 群晖、飞牛的 docker 命令通常要 `sudo`，先 `sudo -i` 再粘。
+
 单容器运行，自带 Web 控制台、SSH 接收端和 rsync 调度器，两端配对后按设定的间隔持续把目录镜像到对端，只传新增和改动。
 
 - 三种方向：从本机推、从对端拉、双向（不删除、旧版本留档）

@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>同舟 SyncArk · 安装向导</title>
+<style>
+  :root{
+    --bg:#f6f8fb; --card:#fff; --text:#182230; --muted:#6b7a90; --line:#e3e9f2;
+    --blue:#2f6bff; --blue-soft:#eef3ff; --green:#12a150; --amber:#b7791f;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{--bg:#0f151d; --card:#161f2b; --text:#e6edf6; --muted:#93a2b8; --line:#26313f;
+          --blue:#5b8cff; --blue-soft:#1b2947; --green:#3ecf8e; --amber:#e0b25a;}
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    line-height:1.6;-webkit-font-smoothing:antialiased;padding:0 0 48px;
+  }
+  header{
+    position:sticky;top:0;z-index:10;background:color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter:saturate(1.4) blur(10px);border-bottom:1px solid var(--line);
+  }
+  .hwrap{max-width:820px;margin:0 auto;padding:12px 18px;display:flex;align-items:center;gap:10px}
+  .logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(140deg,#3d7bff,#2450c9);
+    color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:17px;flex:0 0 auto}
+  .brand strong{display:block;font-size:15px;letter-spacing:.2px}
+  .brand small{display:block;font-size:10.5px;color:var(--muted);letter-spacing:1.4px}
+  .ver{margin-left:auto;font-size:11.5px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:3px 10px;background:var(--card)}
+  main{max-width:820px;margin:0 auto;padding:20px 18px 0}
+  .hero{padding:10px 0 18px}
+  .hero h1{font-size:24px;line-height:1.35;margin:0 0 8px;letter-spacing:-.2px}
+  .hero p{margin:0;color:var(--muted);font-size:14px}
+  .hero .meta{display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;font-size:12.5px;color:var(--muted)}
+  .hero .meta span{display:flex;align-items:center;gap:5px}
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--green);display:inline-block}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 16px 14px;margin:0 0 14px}
+  .card h2{font-size:15.5px;margin:0 0 4px;display:flex;align-items:center;gap:8px}
+  .card h2 .n{width:22px;height:22px;border-radius:7px;background:var(--blue-soft);color:var(--blue);
+    font-size:12px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+  .card h2 .tag{margin-left:auto;font-size:11px;font-weight:600;color:var(--muted);border:1px solid var(--line);
+    border-radius:999px;padding:2px 8px;background:var(--bg)}
+  .sub{font-size:13px;color:var(--muted);margin:6px 0 12px}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:9px}
+  .tile{border:1px solid var(--line);border-radius:11px;padding:11px 12px;background:var(--bg);cursor:pointer;
+    transition:.15s;text-align:left;color:var(--text);font-family:inherit}
+  .tile:hover{border-color:#b9cdfa;transform:translateY(-1px)}
+  .tile.on{border-color:var(--blue);background:var(--blue-soft)}
+  .tile .ic{font-size:19px;line-height:1}
+  .tile .nm{font-size:14px;font-weight:700;margin-top:6px}
+  .tile .ds{font-size:11.5px;color:var(--muted);margin-top:2px}
+  .tile .st{font-size:11px;font-weight:650;color:var(--muted);margin-top:7px}
+  .tile.on .st{color:var(--blue)}
+  .step{margin:14px 0 0}
+  .step:first-child{margin-top:0}
+  .step h3{font-size:13.5px;margin:0 0 6px;display:flex;align-items:center;gap:7px}
+  .step h3 i{font-style:normal;font-size:11px;font-weight:800;color:var(--blue);background:var(--blue-soft);
+    border-radius:6px;padding:1px 7px}
+  .step p{margin:0 0 9px;font-size:13px;color:var(--muted)}
+  .mono{font-family:var(--mono);font-size:12px;line-height:1.65;background:var(--bg);border:1px solid var(--line);
+    border-radius:10px;padding:11px 12px;white-space:pre-wrap;word-break:break-all;color:var(--text);
+    max-height:260px;overflow:auto}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}
+  button{font-family:inherit}
+  .btn{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:9px;
+    padding:8px 13px;font-size:13px;cursor:pointer;transition:.15s}
+  .btn:hover{border-color:#c4cfdd}
+  .btn.primary{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+  .btn.primary:hover{filter:brightness(1.05)}
+  .btn.ghost{background:transparent}
+  .hint{font-size:12.5px;color:var(--muted);margin-top:9px}
+  .hint code{font-family:var(--mono);font-size:11.5px;background:var(--bg);border:1px solid var(--line);
+    border-radius:5px;padding:1px 5px}
+  .params{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:4px}
+  label.f{display:block;font-size:12px;color:var(--muted)}
+  label.f input{width:100%;margin-top:4px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;
+    background:var(--bg);color:var(--text);font-size:13px;font-family:var(--mono)}
+  label.f input:focus{outline:2px solid var(--blue-soft);border-color:var(--blue)}
+  details{border-top:1px solid var(--line);padding:11px 0 3px;margin-top:11px}
+  details:first-of-type{border-top:0;margin-top:0}
+  summary{cursor:pointer;font-size:13.5px;font-weight:600;list-style:none;display:flex;align-items:center;gap:8px}
+  summary::-webkit-details-marker{display:none}
+  summary::before{content:"›";color:var(--muted);font-size:16px;line-height:1;transition:.15s;display:inline-block}
+  details[open] summary::before{transform:rotate(90deg)}
+  details .body{font-size:13px;color:var(--muted);padding:7px 0 4px 18px}
+  details .body code{font-family:var(--mono);font-size:11.5px;background:var(--bg);border:1px solid var(--line);
+    border-radius:5px;padding:1px 5px}
+  .footer{text-align:center;font-size:12px;color:var(--muted);padding:22px 0 0}
+  .toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,20px);background:#182230;color:#fff;
+    font-size:13px;padding:9px 16px;border-radius:999px;opacity:0;pointer-events:none;transition:.22s;z-index:50}
+  .toast.on{opacity:1;transform:translate(-50%,0)}
+  @media (max-width:420px){
+    .hero h1{font-size:21px}
+    .hwrap{padding:10px 14px}
+    main{padding:16px 14px 0}
+    .card{padding:14px 13px}
+    .ver{display:none}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="hwrap">
+    <div class="logo">舟</div>
+    <div class="brand"><strong>同舟 SyncArk</strong><small>安装向导</small></div>
+    <span class="ver">Docker 版</span>
+  </div>
+</header>
+
+<main>
+  <div class="hero">
+    <h1>三分钟，把同舟装到自己机器上</h1>
+    <p>选一下你的设备，下面会给出可以直接粘贴的一条命令。不用懂 Docker，也不用改配置文件。</p>
+    <div class="meta"><span><i class="dot"></i>群晖 / 飞牛 / 通用 Linux</span><span>需要机器上有 Docker</span></div>
+  </div>
+
+  <div class="card">
+    <h2><span class="n">1</span>你的机器是哪一种<span class="tag">点一下</span></h2>
+    <div class="sub">不确定就选「通用 Linux」，只要机器上有 Docker 就能装。</div>
+    <div class="tiles" id="tiles"></div>
+  </div>
+
+  <div class="card">
+    <h2><span class="n">2</span>复制这条命令<span class="tag" id="pname">群晖 DSM</span></h2>
+    <div class="step">
+      <h3><i>先</i>登录到那台机器</h3>
+      <p id="sshHow">群晖：控制面板 → 终端机和 SNMP → 勾选「启动 SSH 功能」，然后用电脑终端 <code>ssh 用户名@机器IP</code> 登进去。</p>
+      <h3><i>再</i>整行粘贴，回车</h3>
+      <div class="mono" id="cmd"></div>
+      <div class="row">
+        <button class="btn primary" id="copyRun">复制命令</button>
+        <button class="btn ghost" id="showYml">看 compose 写法</button>
+      </div>
+      <div class="hint" id="note"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span class="n">3</span>打开它<span class="tag">看到登录页就成功了</span></h2>
+    <div class="sub">命令跑完后，在同一网段的浏览器里打开下面这个地址，第一次进去会让你设置登录密码。</div>
+    <div class="mono" id="openUrl">http://你的机器IP:18089</div>
+    <div class="hint">后面建任务、开模块，控制台里都有引导，跟着点就行。</div>
+  </div>
+
+  <div class="card">
+    <h2><span class="n">4</span>想换端口或目录？<span class="tag">可选</span></h2>
+    <div class="sub">改完上面的命令会跟着变；已经装过、只想换参数的，改完重新跑一次即可。</div>
+    <div class="params">
+      <label class="f">控制台端口<input id="port" value="18089" inputmode="numeric"></label>
+      <label class="f">数据目录（宿主机）<input id="dir" value="/volume1/docker/syncark"></label>
+      <label class="f">文件属主 PUID<input id="puid" value="1000" inputmode="numeric"></label>
+      <label class="f">文件属组 PGID<input id="pgid" value="100" inputmode="numeric"></label>
+    </div>
+    <div class="mono" id="yml" style="margin-top:12px"></div>
+    <div class="row">
+      <button class="btn" id="copyYml">复制 compose</button>
+      <button class="btn" id="dlYml">下载 docker-compose.yml</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span class="n">5</span>U 盘插上自动同步<span class="tag">NAS 可选</span></h2>
+    <div class="sub">容器看不见宿主机新插进来的盘，所以要在 NAS 本机上再装一个小探针。装好会自己开机自启，之后插盘就能认出来。</div>
+    <div class="hint" style="margin-top:0">探针的安装命令带令牌，需要在你装好的同舟控制台里生成：<b>连接与存储 → 主机代理 → 复制安装命令</b>，或 <b>安装页第 3 步</b>。这一步不装也不影响基本同步。</div>
+  </div>
+
+  <div class="card">
+    <h2><span class="n">?</span>卡住了看这里</h2>
+    <details><summary>提示找不到 ssh / 连不上 22 端口</summary>
+      <div class="body">群晖：控制面板 → 终端机和 SNMP → 勾「启动 SSH 功能」，端口默认 22。<br>飞牛：设置 → 远程访问 → 打开 SSH。<br>Windows 自带 OpenSSH 默认没开，用管理员 PowerShell 执行 <code>Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0</code>。</div></details>
+    <details><summary>报端口被占用（port is already allocated）</summary>
+      <div class="body">说明 18089 或 19722 被别的程序占了。把上面「控制台端口」改个数字（比如 18090），重新复制命令再跑。已经装过的先执行 <code>docker rm -f syncark</code>。</div></details>
+    <details><summary>文件写不进去 / Permission denied</summary>
+      <div class="body">数据目录的属主和容器里的 PUID 不一致。在宿主机执行 <code>sudo chown -R 1000:1000 /你的数据目录</code>，数字换成你填的 PUID/PGID。群晖常见 <code>1000:100</code>，飞牛是 <code>1000:1000</code>。</div></details>
+    <details><summary>装完页面打不开</summary>
+      <div class="body">先在那台机器上执行 <code>curl -I http://127.0.0.1:18089</code>：有响应对应防火墙或网段问题，没响应就看 <code>docker logs --tail 50 syncark</code>。NAS 自带防火墙、路由器 AP 隔离都可能挡住局域网访问。</div></details>
+    <details><summary>看不到 U 盘 / 插上没反应</summary>
+      <div class="body">两件事要同时成立：宿主机装了探针，且容器把 U 盘的挂载路径 bind 进去了（例如 <code>-v /volumeUSB1:/volumeUSB1</code>）。只装探针不 bind，能认到盘但搬不动文件。</div></details>
+    <details><summary>怎么升级</summary>
+      <div class="body">一条命令：<code>docker pull ghcr.io/yangdejun029/syncark:latest && docker rm -f syncark</code>，再把当初那条 <code>docker run</code> 重跑一遍。data / config / ssh 三个目录不动，任务、配对、密钥都还在。</div></details>
+    <details><summary>装完怎么删干净</summary>
+      <div class="body"><code>docker rm -f syncark && docker rmi ghcr.io/yangdejun029/syncark:latest</code>，再删掉你填的数据目录。删之前确认里面没有还要留的文件。</div></details>
+  </div>
+
+  <div class="footer">同舟 SyncArk · 自托管跨设备同步<br>镜像 ghcr.io/yangdejun029/syncark</div>
+</main>
+
+<div class="toast" id="toast">已复制</div>
+
+<script>
+const PRESETS = {
+  syno: {
+    name:'群晖 DSM', ic:'🟦', dir:'/volume1/docker/syncark', puid:'1000', pgid:'100',
+    ssh:'群晖：控制面板 → 终端机和 SNMP → 勾选「启动 SSH 功能」，然后用电脑终端 ssh 用户名@机器IP 登进去。',
+    note:'群晖的 docker 命令前面一般要加 sudo：先 <code>sudo -i</code> 进去再粘，或者整行前加 sudo。数据目录通常在 /volume1 下。'
+  },
+  fnos: {
+    name:'飞牛 fnOS', ic:'🟩', dir:'/vol1/syncark', puid:'1000', pgid:'1000',
+    ssh:'飞牛：设置 → 远程访问 → 打开 SSH，然后用电脑终端 ssh 用户名@机器IP 登进去。',
+    note:'飞牛的 docker 也需要 sudo。数据目录默认在 /vol1，具体看你的存储空间挂在哪。'
+  },
+  linux: {
+    name:'通用 Linux / 其它 NAS', ic:'🐧', dir:'/opt/syncark', puid:'1000', pgid:'1000',
+    ssh:'用 ssh 用户名@机器IP 登录；绿联、威联通、极空间这类先在系统设置里打开 SSH。',
+    note:'只要机器上有 Docker 就行。数据目录换成你实际的路径，注意要有写权限。'
+  }
+};
+let cur = 'syno';
+
+const $ = id => document.getElementById(id);
+
+function state(){
+  return {
+    port: ($('port').value || '18089').trim(),
+    dir:  ($('dir').value || PRESETS[cur].dir).replace(/\/+$/,''),
+    puid: ($('puid').value || PRESETS[cur].puid).trim(),
+    pgid: ($('pgid').value || PRESETS[cur].pgid).trim()
+  };
+}
+
+function runCmd(){
+  const {port,dir,puid,pgid} = state();
+  return `docker run -d --name syncark --restart unless-stopped \\
+  -p ${port}:${port} -p 19722:19722 \\
+  -e TZ=Asia/Shanghai -e WEB_PORT=${port} -e PUID=${puid} -e PGID=${pgid} \\
+  -v ${dir}/data:/data \\
+  -v ${dir}/config:/config \\
+  -v ${dir}/ssh:/ssh \\
+  ghcr.io/yangdejun029/syncark:latest`;
+}
+
+function compose(){
+  const {port,dir,puid,pgid} = state();
+  return `services:
+  syncark:
+    image: ghcr.io/yangdejun029/syncark:latest
+    container_name: syncark
+    restart: unless-stopped
+    ports:
+      - "${port}:${port}"
+      - "19722:19722"
+    environment:
+      - TZ=Asia/Shanghai
+      - WEB_PORT=${port}
+      - PUID=${puid}
+      - PGID=${pgid}
+    volumes:
+      - ${dir}/data:/data
+      - ${dir}/config:/config
+      - ${dir}/ssh:/ssh`;
+}
+
+function render(){
+  $('cmd').textContent = runCmd();
+  $('yml').textContent = compose();
+  $('openUrl').textContent = `http://你的机器IP:${state().port}`;
+}
+
+function pick(k){
+  cur = k;
+  const p = PRESETS[k];
+  $('dir').value = p.dir; $('puid').value = p.puid; $('pgid').value = p.pgid;
+  $('pname').textContent = p.name;
+  $('sshHow').innerHTML = p.ssh.replace(/(ssh 用户名@机器IP)/, '<code>$1</code>');
+  $('note').innerHTML = p.note;
+  document.querySelectorAll('.tile').forEach(t=>{
+    const on = t.dataset.k === k;
+    t.classList.toggle('on', on);
+    t.querySelector('.st').textContent = on ? '已选中' : '点一下用它的参数';
+  });
+  render();
+}
+
+function toast(msg){
+  const t = $('toast');
+  t.textContent = msg || '已复制';
+  t.classList.add('on');
+  clearTimeout(t._tm);
+  t._tm = setTimeout(()=>t.classList.remove('on'), 1600);
+}
+
+async function copy(text, msg){
+  try{
+    if (navigator.clipboard && window.isSecureContext){ await navigator.clipboard.writeText(text); }
+    else {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position='fixed'; ta.style.opacity='0';
+      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+    }
+    toast(msg);
+  }catch(e){ toast('复制失败，手动选中那段文字复制'); }
+}
+
+$('tiles').innerHTML = Object.entries(PRESETS).map(([k,p])=>`
+  <button class="tile" data-k="${k}" onclick="pick('${k}')">
+    <span class="ic">${p.ic}</span>
+    <span class="nm">${p.name}</span>
+    <span class="ds">数据目录 ${p.dir}</span>
+    <span class="st">点一下用它的参数</span>
+  </button>`).join('');
+
+['port','dir','puid','pgid'].forEach(id=>$(id).addEventListener('input', render));
+$('copyRun').onclick = ()=>copy(runCmd(), '命令复制好了，到那台机器上粘贴执行');
+$('showYml').onclick = ()=>{ $('yml').scrollIntoView({behavior:'smooth',block:'center'}); copy(compose(), 'compose 已复制'); };
+$('copyYml').onclick = ()=>copy(compose(), 'compose 已复制');
+$('dlYml').onclick = ()=>{
+  const blob = new Blob([compose()+'\n'], {type:'text/yaml'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download='docker-compose.yml'; a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+  toast('已下载 docker-compose.yml');
+};
+
+pick('syno');
+</script>
+</body>
+</html>
