@@ -161,6 +161,10 @@ function showDir(){
   $('dirHint').textContent = '落在 ' + $('dirSel').value + (typeof d.free === 'number' ? '（剩 ' + fmt(d.free) + '）' : '');
 }
 
+function esc(v){
+  return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
 function relTime(ts){
   if (!ts) return '';
   const d = Math.max(0, Date.now()/1000 - ts);

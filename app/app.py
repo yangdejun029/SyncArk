@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.5.0-alpha110"
+APP_VERSION = "1.5.0-alpha111"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -1031,18 +1031,40 @@ def new_pair_code():
 
 
 # ---------------------------------------------------------------- 工具
+def _usable_ip(ip):
+    """127/169.254/0.0.0.0 这类地址手机连不上，不算。"""
+    if not ip:
+        return False
+    return not (ip.startswith("127.") or ip.startswith("169.254.") or ip == "0.0.0.0")
+
+
 def local_ip():
     try:
         out = subprocess.run(["ip", "route", "get", "1.1.1.1"], capture_output=True, text=True, timeout=5).stdout
         m = re.search(r"src\s+(\S+)", out)
-        if m:
+        if m and _usable_ip(m.group(1)):
             return m.group(1)
     except Exception:
         pass
+    # Windows 没有 ip 命令；UDP connect 只是问内核走哪块网卡，不会真的发包
+    for probe in ("1.1.1.1", "223.5.5.5"):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.settimeout(0.6)
+            s.connect((probe, 80))
+            ip = s.getsockname()[0]
+            s.close()
+            if _usable_ip(ip):
+                return ip
+        except Exception:
+            pass
     try:
-        return socket.gethostbyname(socket.gethostname())
+        ip = socket.gethostbyname(socket.gethostname())
+        if _usable_ip(ip):
+            return ip
     except Exception:
-        return "127.0.0.1"
+        pass
+    return "127.0.0.1"
 
 
 def ssh_prefix(peer, key=KEY_FILE):
