@@ -41,5 +41,12 @@ else
     log "ALLOW_RECEIVE=0，本次不开启接收端"
 fi
 
+# 总舵模式：只起管理面，不建同步账号、不开 sshd、不碰 /data
+if [ "${SYNCARK_ROLE:-}" = "hub" ]; then
+    log "总舵模式：不启动接收端，只起管理控制台"
+    cd /app || exit 1
+    exec python3 -m hub.hubapp
+fi
+
 log "启动 Web 控制台"
 exec python3 /app/app.py

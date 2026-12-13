@@ -26,6 +26,7 @@ COPY scripts/ /opt/lansync/
 RUN chmod +x /opt/lansync/*.sh
 
 ENV WEB_PORT=18089 \
+    HUB_PORT=18443 \
     SSH_PORT=19722 \
     SSH_DIR=/ssh \
     SYNC_USER=lansync \
@@ -36,7 +37,7 @@ ENV WEB_PORT=18089 \
 VOLUME ["/data", "/ssh", "/config"]
 # rclone 的配置默认放 /config/rclone/rclone.conf，和容器一起走，重启不丢
 ENV RCLONE_CONFIG=/config/rclone/rclone.conf
-EXPOSE 18089 19722
+EXPOSE 18089 19722 18443
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD curl -fs "http://127.0.0.1:${WEB_PORT}/api/info" >/dev/null || exit 1

@@ -59,6 +59,23 @@ docker run -d --name syncark --restart unless-stopped \
 
 跑完用浏览器打开 `http://机器IP:18089`，第一次进去设置登录密码就行。三个挂载目录要留着：`data` 是数据，`config` 是任务和配置，`ssh` 是密钥，删了容器配置就没了。
 
+### 想把多台管在一个页面？起一台「总舵」（1.6.0 预览）
+
+总舵只是一个管理台，不存文件、不带同步，专门看所有设备的状态、下发任务、远程操作。找一台常开的机器（NAS 就行），把下面这条命令里的密码改掉，整条复制过去：
+
+```bash
+sudo mkdir -p /opt/syncark-hub/config && \
+docker run -d --name syncark-hub --restart unless-stopped \
+  -p 18443:18443 -e TZ=Asia/Shanghai -e SYNCARK_ROLE=hub -e WEB_PORT=18443 \
+  -e HUB_ADMIN_PASSWORD=改成你的密码 \
+  -v /opt/syncark-hub/config:/config \
+  ghcr.io/yangdejun029/syncark:latest
+```
+
+打开 `http://这台机器的IP:18443` 就是总舵登录页。进去点「添加设备」，会显示一个 6 位数字码；到每台要管的机器上打开同舟 → 设置 → 总舵，填总舵地址和这 6 位数就行。设备只要出站连接，总舵不用能访问到设备。
+
+要放到公网（自己有公网 IP 的情况），把路由器的 `18443` 端口映射到这台机器，再加一条动态域名解析，浏览器直接访问 `https://你的域名:18443`；证书用 DNS 方式签发即可，不用占 80/443。
+
 > 群晖、飞牛的 docker 命令通常要 `sudo`，先 `sudo -i` 再粘。
 
 单容器运行，自带 Web 控制台、SSH 接收端和 rsync 调度器，两端配对后按设定的间隔持续把目录镜像到对端，只传新增和改动。

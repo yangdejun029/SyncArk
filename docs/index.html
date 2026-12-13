@@ -173,6 +173,19 @@
   </div>
 
   <div class="card">
+    <h2><span class="n">7</span>用一个页面管所有设备（总舵）<span class="tag">1.6.0 预览 · 可选</span></h2>
+    <div class="sub">总舵只是一张管理台：看所有设备在不在线、下发任务、远程暂停/运行，不存文件也不做同步。找一台常开的 NAS，把下面命令里的密码改成自己的，整条复制过去跑一遍。</div>
+    <pre><code class="cmd" id="hubcmd">sudo mkdir -p /opt/syncark-hub/config &amp;&amp; \
+docker run -d --name syncark-hub --restart unless-stopped \
+  -p 18443:18443 -e TZ=Asia/Shanghai -e SYNCARK_ROLE=hub -e WEB_PORT=18443 \
+  -e HUB_ADMIN_PASSWORD=改成你的密码 \
+  -v /opt/syncark-hub/config:/config \
+  ghcr.io/yangdejun029/syncark:latest</code></pre>
+    <div class="hint" style="margin-top:8px">打开 <code>http://这台机器的IP:18443</code> 登录 → 「添加设备」拿到 6 位数字码 → 到每台设备上开同舟：设置 → 总舵，填地址和这 6 位数。设备只向外出站连接，总舵不需要连得上设备。</div>
+    <div class="hint">有公网 IP 的话，把路由器 18443 端口映射到这台机器，再加一条动态域名，就能在外面用 <code>https://你的域名:18443</code> 管理，证书走 DNS 方式签发，不占 80/443。</div>
+  </div>
+
+  <div class="card">
     <h2><span class="n">6</span>手机拍照直接传上来<span class="tag">可选</span></h2>
     <div class="sub">不用装 App：控制台「设置 → 功能模块 → 手机接入」打开后会生成带令牌的链接和二维码，手机扫一下就是上传页，选文件或直接拍照传上来。</div>
     <div class="hint" style="margin-top:0">默认落在收件箱 <code>/data/inbox</code>。想把照片直接丢进某个目录，在设置里「还能传到的其他目录」加一条容器内路径（比如 <code>/data/照片</code>），手机上传页的下拉里就能选。</div>

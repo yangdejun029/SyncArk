@@ -39,7 +39,12 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.5.0-alpha115"
+try:
+    import hub_client as hub_mod
+except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
+    hub_mod = None
+
+APP_VERSION = "1.6.0-alpha116"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -292,6 +297,9 @@ def default_config():
         # role: node = 一条船，hub = 总舵；node_id 是这台机器的稳定指纹，改名不改号。
         "role": "node",
         "node_id": "",
+        # 总舵（1.6.0）：默认不连。url/token 由「加入总舵」写入，mode 只能在本机改。
+        "hub": {"url": "", "token": "", "mode": "L0", "group": "",
+                "local_override": False, "joined_at": 0},
         # 手机上传（1.5.0）：token 放在链接里，只有上传和列目录两个能力，拿不到控制台
         "mobile": {"token": "", "inbox": "", "dirs": []},
         "peers": [],
@@ -360,7 +368,7 @@ def load_config():
         cfg["modules"] = {"base": True, "peer": bool(cfg.get("peers") or cfg.get("tasks")),
                           "removable": False, "cloud": False, "webdav": False, "mobile": False}
     # 字典型配置（notify / auth / modules）逐键补齐，老配置升级后也能拿到新开关的默认值
-    for k in ("notify", "auth", "modules"):
+    for k in ("notify", "auth", "modules", "hub"):
         if isinstance(cfg.get(k), dict):
             for kk, vv in base[k].items():
                 cfg[k].setdefault(kk, vv)
@@ -4660,6 +4668,76 @@ def federation_payload():
     }
 
 
+def hub_status_payload():
+    h = cfg.get("hub") or {}
+    st = hub_mod.status() if hub_mod else {}
+    return {
+        "ok": True,
+        "configured": bool(h.get("url") and h.get("token")),
+        "url": h.get("url") or "",
+        "mode": h.get("mode") or "L0",
+        "group": h.get("group") or "",
+        "local_override": bool(h.get("local_override")),
+        "joined_at": h.get("joined_at") or 0,
+        "last_report": st.get("last_report") or 0,
+        "last_ok": st.get("last_ok") or 0,
+        "error": st.get("error") or "",
+        "hub_version": st.get("hub_version") or "",
+        "node_id": cfg.get("node_id") or "",
+    }
+
+
+def apply_hub_action(a):
+    """总舵发来的远程动作。只认白名单，认不出来就回拒绝原因。"""
+    kind = (a.get("kind") or "").strip()
+    try:
+        pl = json.loads(a.get("payload") or "{}")
+    except Exception:
+        pl = {}
+    tid = pl.get("task_id") or pl.get("id") or ""
+    if kind in ("pause", "resume", "run", "cancel"):
+        t = next((x for x in (cfg.get("tasks") or []) if x.get("id") == tid), None)
+        if not t:
+            return False, "本机没有这个任务，可能刚被删掉了"
+        if kind == "pause":
+            with cfg_lock:
+                t["paused"] = True
+                t["desired"] = "paused"
+                retry_state.pop(tid, None)
+                save_config()
+            log_line(tid, "总舵要求暂停调度")
+            return True, "已暂停"
+        if kind == "resume":
+            with cfg_lock:
+                t["paused"] = False
+                t["desired"] = "running"
+                save_config()
+            log_line(tid, "总舵要求恢复调度")
+            return True, "已恢复"
+        if kind == "run":
+            if running.get(tid) or tid in pending_start:
+                return False, "这一轮还没跑完"
+            if start_task_async(tid, manual=True):
+                log_line(tid, "总舵要求立即运行")
+                return True, "已开始"
+            pos = queue_run_when_free(tid, manual=True)
+            log_line(tid, f"总舵要求立即运行，已排队（第 {pos} 个）")
+            return True, f"已排队（第 {pos} 个）"
+        if kind == "cancel":
+            proc = running_procs.get(tid)
+            if not proc:
+                return False, "这个任务当前没在跑"
+            cancel_requested.add(tid)
+            retry_state.pop(tid, None)
+            try:
+                proc.kill()
+            except Exception as e:
+                return False, str(e)
+            log_line(tid, "总舵要求停止本轮")
+            return True, "已停止"
+    return False, f"不认识的动作：{kind}"
+
+
 # ---------------------------------------------------------------- 手机上传（1.5.0）
 MOBILE_MAX_MB = int(os.environ.get("MOBILE_MAX_MB") or 2048)
 
@@ -5429,6 +5507,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(WEB_ROOT / p.lstrip("/"), "image/png")
         if p == "/api/federation":
             return self.send_json(federation_payload())
+        if p == "/api/hub/status":
+            return self.send_json(hub_status_payload())
         if p == "/api/m/qr.svg":
             return self.h_m_qr(d)
         if p == "/api/info":
@@ -5650,6 +5730,55 @@ class Handler(BaseHTTPRequestHandler):
             return self.deny_public(p)
         if self.guard(p):
             return
+
+        if p == "/api/hub/join":
+            url = str(d.get("url") or "").strip()
+            code = str(d.get("code") or "").strip()
+            if not url or not code:
+                return self.send_json({"ok": False, "error": "总舵地址和入网码都要填"})
+            if not re.match(r"^https?://", url):
+                url = "http://" + url
+            if hub_mod is None:
+                return self.send_json({"ok": False, "error": "这个版本没带总舵客户端"})
+            platform = "windows" if IS_WIN else ("macos" if (plat and getattr(plat, "IS_MAC", False)) else "linux")
+            tok, hub_name, err = hub_mod.join(url, code, cfg.get("node_id") or "",
+                                              cfg.get("node_name") or "", platform, APP_VERSION)
+            if err:
+                return self.send_json({"ok": False, "error": err})
+            with cfg_lock:
+                h = cfg.setdefault("hub", {})
+                h.update({"url": url.rstrip("/"), "token": tok, "joined_at": time.time(),
+                          "local_override": False})
+                save_config()
+            log_line("system", f"已加入总舵 {hub_name}（{url}），当前托管级别 {cfg['hub'].get('mode') or 'L0'}")
+            return self.send_json({"ok": True, "hub_name": hub_name, "mode": cfg["hub"].get("mode") or "L0"})
+
+        if p == "/api/hub/leave":
+            with cfg_lock:
+                cfg["hub"] = {"url": "", "token": "", "mode": "L0", "group": "",
+                              "local_override": False, "joined_at": 0}
+                save_config()
+            log_line("system", "已断开总舵连接，本机任务照常跑")
+            return self.send_json({"ok": True})
+
+        if p == "/api/hub/mode":
+            mode = str(d.get("mode") or "").upper()
+            if mode not in ("L0", "L1", "L2"):
+                return self.send_json({"ok": False, "error": "托管级别只能是 L0 / L1 / L2"})
+            with cfg_lock:
+                cfg.setdefault("hub", {})["mode"] = mode
+                save_config()
+            log_line("system", f"托管级别改为 {mode}（这个只能在本机改）")
+            return self.send_json({"ok": True, "mode": mode})
+
+        if p == "/api/hub/override":
+            on = bool(d.get("on"))
+            with cfg_lock:
+                cfg.setdefault("hub", {})["local_override"] = on
+                save_config()
+            log_line("system", "已按下本地接管（紧急停止），暂停接受总舵下发" if on
+                     else "已解除本地接管，恢复接受总舵下发")
+            return self.send_json({"ok": True, "local_override": on})
 
         if p == "/api/agent/report":
             if not self.agent_ok():
@@ -6516,6 +6645,15 @@ def recover_interrupted():
 
 
 def main():
+    load_config()
+    if effective_role() == "hub" or "--hub" in _sys.argv[1:]:
+        # 总舵：独立入口，不加载同步引擎（不建任务调度、不开 sshd、不碰 /data）
+        try:
+            from hub.hubapp import main as hub_main
+        except Exception as e:
+            print(f"总舵入口加载失败：{e}", flush=True)
+            return
+        return hub_main()
     if "--probe-volumes" in _sys.argv[1:]:
         # 给上层进程当"另一双眼睛"用：把卷列表写进指定文件再退出。
         # 走文件而不是 stdout——Windows 打包成无控制台程序后，stdout 是空的，
@@ -6562,6 +6700,11 @@ def main():
     threading.Thread(target=mobile_clean_loop, daemon=True).start()
     threading.Thread(target=update_loop, daemon=True).start()
     threading.Thread(target=done_loop, daemon=True).start()
+    if hub_mod is not None:
+        try:
+            hub_mod.start(lambda: cfg, federation_payload, log_line, apply_hub_action)
+        except Exception as e:
+            log_line("system", f"总舵客户端没起来：{e}")
     print(f"同舟 SyncArk {APP_VERSION} 启动：http://{local_ip()}:{WEB_PORT}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", WEB_PORT), Handler).serve_forever()
 

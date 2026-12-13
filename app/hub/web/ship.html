@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>同舟总舵 · 设备</title>
+<style>
+  :root{--ink:#1d2a3a;--sub:#68788d;--line:#e4e9f0;--brand:#2f6fed;--bg:#f5f7fa;--ok:#1e8e5a;--bad:#d93025}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+  header{background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+  .bar{max-width:1000px;margin:0 auto;padding:14px 20px;display:flex;align-items:center;gap:12px}
+  a.back{color:var(--sub);text-decoration:none;font-size:13px}
+  h1{font-size:16px;margin:0}
+  main{max-width:1000px;margin:0 auto;padding:20px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-bottom:14px}
+  .card h2{font-size:14px;margin:0 0 12px;color:var(--sub);font-weight:600}
+  .kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px 18px;font-size:13px}
+  .kv div{color:var(--sub)}
+  .kv b{color:var(--ink);font-weight:600}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{text-align:left;color:var(--sub);font-weight:600;padding:8px 6px;border-bottom:1px solid var(--line)}
+  td{padding:9px 6px;border-bottom:1px solid #f1f4f8;vertical-align:top}
+  .pill{display:inline-block;font-size:11px;padding:1px 8px;border-radius:999px;background:#f3f6fa;color:var(--sub)}
+  .pill.ok{background:#eaf7f0;color:var(--ok)}
+  .pill.bad{background:#fdf1f0;color:var(--bad)}
+  .empty{color:#93a1b5;font-size:13px;padding:8px 0}
+  .ops{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+  button{height:34px;padding:0 14px;border:1px solid var(--line);background:#fff;border-radius:9px;font-size:13px;cursor:pointer}
+  button.danger{color:var(--bad);border-color:#f3c2be}
+  input{height:34px;border:1px solid var(--line);border-radius:8px;padding:0 10px;font-size:13px;width:160px}
+</style>
+</head>
+<body>
+<header><div class="bar"><a class="back" href="/">← 船队</a><h1 id="name">设备</h1></div></header>
+<main>
+  <div class="card">
+    <h2>概况</h2>
+    <div class="kv" id="kv"></div>
+  </div>
+  <div class="card">
+    <h2>任务（定义与最近结果由这台设备上报）</h2>
+    <table><thead><tr><th>任务</th><th>期望</th><th>最近结果</th><th>文件 / 大小</th><th>时间</th></tr></thead>
+    <tbody id="tasks"></tbody></table>
+    <div class="empty" id="noTasks" style="display:none">这台设备还没配任务。</div>
+  </div>
+  <div class="card">
+    <h2>管理</h2>
+    <div class="ops">
+      <input id="grp" placeholder="分组，如 家里">
+      <button id="saveGrp">保存分组</button>
+      <button class="danger" id="remove">从船队移除</button>
+    </div>
+    <div class="empty" style="margin-top:10px">移除只是从总舵的目录里去掉，那台设备上的任务照常跑；要重新加入用新的入网码。</div>
+  </div>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const id = new URLSearchParams(location.search).get('id') || '';
+const ago = t => { if (!t) return '从未'; const s = Math.max(0, Date.now()/1000 - t);
+  if (s < 60) return Math.floor(s) + ' 秒前'; if (s < 3600) return Math.floor(s/60) + ' 分钟前';
+  if (s < 86400) return Math.floor(s/3600) + ' 小时前'; return Math.floor(s/86400) + ' 天前'; };
+const fmt = n => { n = Number(n || 0); if (n < 1024) return n + 'B'; if (n < 1048576) return (n/1024).toFixed(1) + 'K';
+  if (n < 1073741824) return (n/1048576).toFixed(1) + 'M'; return (n/1073741824).toFixed(2) + 'G'; };
+
+async function load() {
+  const r = await fetch('/api/ship?id=' + encodeURIComponent(id));
+  if (r.status === 401) { location.href = '/'; return; }
+  const d = await r.json();
+  if (!d.ok) { $('#kv').innerHTML = '<div>' + esc(d.error || '加载失败') + '</div>'; return; }
+  const s = d.ship, st = s.state || {};
+  document.title = '同舟总舵 · ' + (s.name || '设备');
+  $('#name').textContent = s.name || '设备';
+  $('#kv').innerHTML = [
+    ['状态', s.online ? '<b style="color:#1e8e5a">在线</b>' : '<b style="color:#68788d">离线</b>'],
+    ['平台', esc(s.platform || '')], ['版本', esc(s.version || '')],
+    ['地址', esc(s.ip || '')], ['托管级别', esc(s.mode || 'L0')],
+    ['分组', esc(s.group || '未分组')], ['最近心跳', ago(s.last_seen)],
+    ['已运行', s.uptime ? Math.floor(s.uptime/3600) + ' 小时' : '—'],
+    ['任务数', (s.tasks||{}).total || 0], ['正在跑', (s.tasks||{}).running || 0],
+    ['失败', (s.tasks||{}).failed || 0],
+  ].map(([k,v]) => `<div>${k}<br>${v}</div>`).join('');
+  const last = st.last || [];
+  $('#noTasks').style.display = last.length ? 'none' : 'block';
+  $('#tasks').innerHTML = last.map(t => `<tr>
+    <td>${esc(t.name)}</td>
+    <td><span class="pill">${esc(t.desired || '')}</span></td>
+    <td>${t.last_result ? `<span class="pill ${t.last_result === 'ok' ? 'ok' : 'bad'}">${t.last_result === 'ok' ? '成功' : '失败'}</span>` : '<span class="pill">未跑过</span>'}
+        ${t.last_error ? `<div style="color:#d93025;font-size:12px;margin-top:4px">${esc(t.last_error)}</div>` : ''}</td>
+    <td>${t.last_files || 0} / ${fmt(t.last_size)}</td>
+    <td>${ago(t.last_run)}</td></tr>`).join('');
+  $('#grp').value = s.group || '';
+}
+$('#saveGrp').onclick = async () => {
+  await fetch('/api/device/group', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({node_id: id, group: $('#grp').value.trim()})});
+  load();
+};
+$('#remove').onclick = async () => {
+  if (!confirm('从船队移除这台设备？设备上的任务不会被删除，仍会照常运行。')) return;
+  await fetch('/api/device/remove', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({node_id: id})});
+  location.href = '/';
+};
+load(); setInterval(load, 10000);
+</script>
+</body>
+</html>

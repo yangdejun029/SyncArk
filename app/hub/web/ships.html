@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>同舟总舵 · 船队</title>
+<style>
+  :root{--ink:#1d2a3a;--sub:#68788d;--line:#e4e9f0;--brand:#2f6fed;--bg:#f5f7fa;--ok:#1e8e5a;--bad:#d93025}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+  header{position:sticky;top:0;z-index:5;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);
+         border-bottom:1px solid var(--line)}
+  .bar{max-width:1180px;margin:0 auto;padding:14px 20px;display:flex;align-items:center;gap:14px}
+  .mark{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#2f6fed,#57a6ff);
+        color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px}
+  h1{font-size:16px;margin:0;font-weight:700}
+  .ver{color:#9aa8ba;font-size:12px}
+  .spacer{flex:1}
+  button.ghost{height:34px;padding:0 14px;border:1px solid var(--line);background:#fff;border-radius:9px;
+        color:var(--ink);font-size:13px;cursor:pointer}
+  button.ghost:hover{border-color:#c9d5e6}
+  main{max-width:1180px;margin:0 auto;padding:20px}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px}
+  .stat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+  .stat .n{font-size:24px;font-weight:700;line-height:1.2}
+  .stat .t{font-size:12px;color:var(--sub);margin-top:2px}
+  .stat.bad .n{color:var(--bad)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+  .ship{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px 16px 12px;
+        cursor:pointer;transition:box-shadow .15s,border-color .15s}
+  .ship:hover{box-shadow:0 8px 24px rgba(24,40,70,.07);border-color:#cfdceb}
+  .ship.off{opacity:.62}
+  .row{display:flex;align-items:center;gap:8px}
+  .dot{width:8px;height:8px;border-radius:50%;background:#c3ccd8}
+  .dot.on{background:var(--ok);box-shadow:0 0 0 3px rgba(30,142,90,.12)}
+  .name{font-weight:600;font-size:15px}
+  .tag{font-size:11px;color:var(--sub);background:#f3f6fa;border:1px solid var(--line);
+       padding:1px 7px;border-radius:999px}
+  .meta{color:var(--sub);font-size:12px;margin-top:6px}
+  .line{margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);display:flex;gap:14px;
+        color:var(--sub);font-size:12px;flex-wrap:wrap}
+  .line b{color:var(--ink);font-weight:600}
+  .fails{margin-top:8px;font-size:12px;color:var(--bad);line-height:1.5}
+  .empty{padding:48px 20px;text-align:center;color:var(--sub);background:#fff;border:1px dashed var(--line);
+         border-radius:14px;line-height:1.8}
+  .tip{margin-top:16px;color:#93a1b5;font-size:12px;line-height:1.7}
+  dialog{border:0;border-radius:16px;padding:26px 28px;box-shadow:0 24px 70px rgba(20,35,60,.22);max-width:360px}
+  dialog h3{margin:0 0 6px;font-size:16px}
+  dialog p{color:var(--sub);font-size:13px;line-height:1.6;margin:0 0 14px}
+  .code{font-size:34px;letter-spacing:8px;font-weight:700;color:var(--brand);text-align:center;
+        padding:12px 0;background:#f5f8ff;border-radius:10px}
+  dialog .hint{color:#93a1b5;font-size:12px;margin:10px 0 0;text-align:center}
+  dialog button{margin-top:16px;width:100%;height:38px;border:0;border-radius:9px;background:var(--brand);
+        color:#fff;font-size:14px;cursor:pointer}
+  @media(max-width:640px){.stats{grid-template-columns:repeat(2,1fr)}main{padding:14px}}
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <div class="mark">舵</div><h1>船队</h1><span class="ver" id="ver"></span>
+  <div class="spacer"></div>
+  <button class="ghost" id="add">添加设备</button>
+  <button class="ghost" id="out">退出</button>
+</div></header>
+<main>
+  <div class="stats">
+    <div class="stat"><div class="n" id="s-all">0</div><div class="t">设备总数</div></div>
+    <div class="stat"><div class="n" id="s-on">0</div><div class="t">在线</div></div>
+    <div class="stat"><div class="n" id="s-off">0</div><div class="t">离线</div></div>
+    <div class="stat bad"><div class="n" id="s-fail">0</div><div class="t">有失败任务</div></div>
+  </div>
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty" style="display:none">
+    还没有设备加入。<br>点右上角「添加设备」拿一个 6 位入网码，到那台机器的控制台「设置 → 总舵」里填进来。
+  </div>
+  <div class="tip" id="tip">每 10 秒自动刷新。离线超过 90 秒会变灰，任务仍在那台机器上照常跑。</div>
+</main>
+
+<dialog id="dlg">
+  <h3>添加设备</h3>
+  <p>在设备的控制台打开「设置 → 总舵」，填总舵地址和下面这个码。10 分钟内有效，用一次就失效。</p>
+  <div class="code" id="code">------</div>
+  <p class="hint">总舵地址：<span id="addr"></span></p>
+  <button id="close">知道了</button>
+</dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ago = t => { if (!t) return '从未'; const s = Math.max(0, Date.now()/1000 - t);
+  if (s < 60) return Math.floor(s) + ' 秒前'; if (s < 3600) return Math.floor(s/60) + ' 分钟前';
+  if (s < 86400) return Math.floor(s/3600) + ' 小时前'; return Math.floor(s/86400) + ' 天前'; };
+
+async function load() {
+  try {
+    const r = await fetch('/api/ships');
+    if (r.status === 401) { location.href = '/'; return; }
+    const d = await r.json();
+    if (!d.ok) return;
+    $('#ver').textContent = d.version || '';
+    const list = d.ships || [];
+    $('#s-all').textContent = list.length;
+    const on = list.filter(x => x.online).length;
+    $('#s-on').textContent = on;
+    $('#s-off').textContent = list.length - on;
+    $('#s-fail').textContent = list.filter(x => (x.tasks||{}).failed > 0).length;
+    $('#empty').style.display = list.length ? 'none' : 'block';
+    $('#tip').style.display = list.length ? 'block' : 'none';
+    $('#grid').innerHTML = list.map(s => `
+      <div class="ship ${s.online ? '' : 'off'}" onclick="location.href='/ship?id=${encodeURIComponent(s.node_id)}'">
+        <div class="row">
+          <span class="dot ${s.online ? 'on' : ''}"></span>
+          <span class="name">${esc(s.name)}</span>
+          <span class="tag">${esc(s.platform || '未知')}</span>
+          ${s.local_override ? '<span class="tag" style="color:#d93025;border-color:#f3c2be;background:#fdf1f0">本地接管</span>' : ''}
+          <div class="spacer"></div>
+          <span class="meta">${esc(s.version || '')}</span>
+        </div>
+        <div class="meta">${esc(s.ip || '')} · ${esc(s.mode || 'L0')} · ${ago(s.last_seen)}</div>
+        <div class="line">
+          <span>任务 <b>${(s.tasks||{}).total || 0}</b></span>
+          <span>在跑 <b>${(s.tasks||{}).running || 0}</b></span>
+          <span>失败 <b style="color:${((s.tasks||{}).failed||0) ? '#d93025' : 'inherit'}">${(s.tasks||{}).failed || 0}</b></span>
+        </div>
+        ${(s.fails && s.fails.length) ? `<div class="fails">${s.fails.map(f => '· ' + esc(f.name) + '：' + esc(f.err || '失败')).join('<br>')}</div>` : ''}
+      </div>`).join('');
+  } catch (e) {}
+}
+
+$('#add').onclick = async () => {
+  const r = await fetch('/api/join-code');
+  if (r.status === 401) { location.href = '/'; return; }
+  const d = await r.json();
+  $('#code').textContent = d.code || '------';
+  $('#addr').textContent = location.origin;
+  if (window.showModal) $('#dlg').showModal(); else $('#dlg').setAttribute('open', '');
+};
+$('#close').onclick = () => { if ($('#dlg').close) $('#dlg').close(); else $('#dlg').removeAttribute('open'); };
+$('#out').onclick = async () => { await fetch('/api/logout', {method:'POST'}); location.href = '/'; };
+load(); setInterval(load, 10000);
+</script>
+</body>
+</html>
