@@ -92,8 +92,13 @@ if [ "$MODE" = "status" ]; then
     say "✗ 没找到配置 $DIR/agent.env，这个机器可能还没装过探针"
   fi
   autostart_state || true
-  say "· 日志最后 3 行（$LOG）："
-  tail -n 3 "$LOG" 2>/dev/null || say "  （没有日志）"
+  if [ "$PLAT" = "systemd" ]; then
+    say "· 日志最后 3 行（journalctl -u syncark-agent）："
+    journalctl -u syncark-agent -n 3 --no-pager 2>/dev/null || say "  （没有日志）"
+  else
+    say "· 日志最后 3 行（$LOG）："
+    tail -n 3 "$LOG" 2>/dev/null || say "  （没有日志）"
+  fi
   if ! running; then
     say ""
     say "想把探针重新拉起来："
