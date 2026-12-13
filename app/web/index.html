@@ -628,6 +628,15 @@
       </div>
       <div class="hint" id="authHint">忘了密码怎么办：在 compose 里给容器加环境变量 <code>DISABLE_AUTH: "1"</code> 重启，进控制台改完密码再把这个变量删掉。</div>
     </div>
+    <div class="card" id="s-backup">
+      <h3>备份与恢复 <span class="saved" id="svBak"></span></h3>
+      <div class="hint" style="margin:-4px 0 12px">把任务、设备配对、通知渠道和密钥打成一个包，换机器或重装时一键还原。包里含 <code>.secret.key</code>（通知密钥的钥匙），建议设个口令再往外传。</div>
+      <div class="row">
+        <button class="btn primary" onclick="exportConfig()">导出配置包</button>
+        <button class="btn" onclick="pickConfig()">导入配置包</button>
+        <input type="file" id="cfgFile" accept=".zip,.sarbak" style="display:none" onchange="importConfig(this)">
+      </div>
+    </div>
     <div class="card" id="s-env">
       <h3>运行环境自检 <span class="saved" id="svEnv"></span></h3>
       <div id="selfcheckBody"><div class="empty">检查中…</div></div>
@@ -908,6 +917,10 @@
       </span>
     </h3>
     <div class="hint" id="histHint" style="margin:-8px 0 12px"></div>
+    <div class="row" style="gap:8px;margin-bottom:10px">
+      <input id="histQ" placeholder="搜文件名 / 错误文本，留空看全部" style="flex:1" oninput="renderHistory()">
+      <div class="switch" style="margin:0;white-space:nowrap"><input type="checkbox" id="histFail" onchange="renderHistory()"><label for="histFail">只看失败</label></div>
+    </div>
     <div id="histBody" class="empty">加载中…</div>
     <div class="row" style="justify-content:flex-end;margin-top:14px">
       <button class="btn" onclick="$('histMask').classList.remove('on')">关闭</button>
@@ -2378,7 +2391,7 @@ async function openHistory(id){
   await loadHistory();
 }
 async function loadHistory(){
-  const r = await api('/api/history?task=' + encodeURIComponent(histTask));
+  const r = await api('/api/history?limit=200&task=' + encodeURIComponent(histTask));
   if (!r.ok) { $('histBody').innerHTML = `<div class="empty">${esc(r.error||'读取失败')}</div>`; return; }
   histEntries = r.entries || [];
   $('histTitle').textContent = '任务历史 · ' + (r.name || histTask);
@@ -2387,6 +2400,13 @@ async function loadHistory(){
     : '共 ' + histEntries.length + ' 轮（最多保留 200 轮）。这个任务没开「记录每轮文件明细」，所以只看得到时间和数量。';
   renderHistory();
 }
+function histMatched(e, q){
+  if (!q) return true;
+  const hay = [e.error || '', e.size || '', e.code || ''].join(' ') + ' ' +
+    (e.items || []).map(x => (x.path || '') + ' ' + (x.op || '')).join(' ');
+  return hay.toLowerCase().includes(q.toLowerCase());
+}
+
 function renderHistory(){
   if (!histEntries.length){
     $('histBody').innerHTML = `<div class="empty">还没有历史记录，跑一轮就有了
@@ -2395,7 +2415,17 @@ function renderHistory(){
         <button class="btn" onclick="closeHistEdit()">去打开文件明细</button></div></div>`;
     return;
   }
-  $('histBody').innerHTML = histEntries.map((e, i) => {
+  const q = ($('histQ') ? $('histQ').value.trim() : '');
+  const onlyFail = !!($('histFail') && $('histFail').checked);
+  const list = histEntries.map((e, i) => ({e, i}))
+    .filter(({e}) => (!onlyFail || !e.ok) && histMatched(e, q));
+  if (!list.length){
+    $('histBody').innerHTML = `<div class="empty">这 ${histEntries.length} 轮里没有匹配的
+      ${q ? '（搜的是「' + esc(q) + '」）' : ''}</div>`;
+    return;
+  }
+  if (q) list.forEach(({i}) => histOpen.add(i));   // 搜的时候直接把明细摊开
+  $('histBody').innerHTML = (q || onlyFail ? `<div class="hint" style="margin:0 0 8px">匹配 ${list.length} / 共 ${histEntries.length} 轮</div>` : '') + list.map(({e, i}) => {
     const t = new Date((e.t0 || 0) * 1000);
     const p = n => String(n).padStart(2, '0');
     const when = `${p(t.getMonth()+1)}-${p(t.getDate())} ${p(t.getHours())}:${p(t.getMinutes())}`;
@@ -3933,6 +3963,38 @@ async function checkUpdate(manual){
   S.update = {...(S.update||{}), ...(r.update||{}), enabled:true};
   renderUpdate(S.update);
   if (manual) toast(S.update.newer ? ('有新版本 ' + S.update.latest) : '已经是最新的');
+}
+
+/* ---------- 配置备份 / 恢复 ---------- */
+function exportConfig(){
+  const pw = prompt('给备份包设个口令（可以留空）。\n包里含通知密钥的加密钥匙，建议设口令，用微信或网盘传也别裸着。', '');
+  if (pw === null) return;
+  window.open('/api/config/export?pass=' + encodeURIComponent(pw), '_blank');
+  toast(pw ? '正在下载（带口令）' : '正在下载（没加密，注意保管）');
+}
+
+function pickConfig(){ if ($('cfgFile')) $('cfgFile').click(); }
+
+async function importConfig(inp){
+  const f = inp.files && inp.files[0];
+  if (!f) return;
+  const pw = prompt('这个备份包的口令（没设口令就留空）', '');
+  if (pw === null){ inp.value = ''; return; }
+  if (!await askConfirm({title:'导入配置', ok:'还原', danger:true,
+      text:'会用包里的配置覆盖当前的任务、设备配对和通知设置。当前配置会先留一份 <code>config.json.bak-时间戳</code>，导错了还能换回来。还原完成后建议重启一次容器，让所有后台线程都按新配置跑。'})){
+    inp.value = ''; return;
+  }
+  const b64 = await new Promise((res, rej)=>{
+    const r = new FileReader();
+    r.onload = () => res(String(r.result || '').split(',')[1] || '');
+    r.onerror = rej;
+    r.readAsDataURL(f);
+  });
+  const r = await api('/api/config/import', {data: b64, pass: pw});
+  inp.value = '';
+  if (!r.ok) return toast(r.error || '导入失败', 'err');
+  toast('已还原：' + r.tasks + ' 个任务、' + r.peers + ' 台设备');
+  refresh();
 }
 
 async function runSelfcheck(){

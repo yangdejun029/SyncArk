@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha77"
+APP_VERSION = "1.4.0-alpha78"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -141,6 +141,92 @@ def dec_value(v):
     except Exception as e:
         log_line("system", f"配置里有一条加密字段解不开（钥匙换了？）：{e}")
         return ""
+
+
+def _cfg_bundle(passphrase=""):
+    """打一个配置备份包：config.json + .secret.key + manifest。
+
+    有口令就整包再套一层 Fernet（PBKDF2 派生），没口令就是普通 zip。
+    没有 .secret.key 时配置里的密文字段解不开，所以钥匙必须一起带走。
+    """
+    import base64
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    manifest = {"app": "SyncArk", "version": APP_VERSION,
+                "node_name": (cfg.get("node_name") or ""),
+                "exported_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "note": "这个包里含通知密钥的加密钥匙 .secret.key，别随手发人。"}
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        # 直接用磁盘上那份：里面敏感字段已经是密文
+        if CONFIG_FILE.exists():
+            z.writestr("config.json", CONFIG_FILE.read_bytes())
+        if SECRET_FILE.exists():
+            z.writestr(".secret.key", SECRET_FILE.read_bytes())
+    raw = buf.getvalue()
+    if not passphrase:
+        return raw, "zip"
+    from cryptography.fernet import Fernet
+    salt = os.urandom(16)
+    key = base64.urlsafe_b64encode(hashlib.pbkdf2_hmac("sha256", passphrase.encode("utf-8"), salt, 200000, 32))
+    tok = Fernet(key).encrypt(raw)
+    blob = json.dumps({"fmt": "syncark-backup-1",
+                       "salt": base64.b64encode(salt).decode(),
+                       "data": base64.b64encode(tok).decode()}).encode("utf-8")
+    return blob, "sarbak"
+
+
+def _cfg_restore(blob, passphrase=""):
+    """还原备份：校验格式 → 备份现有配置 → 写回配置和钥匙 → 重新加载。"""
+    import base64
+    import io
+    import zipfile
+    if blob[:2] == b"PK":
+        raw = blob
+    else:
+        try:
+            wrap = json.loads(blob.decode("utf-8"))
+        except Exception:
+            raise RuntimeError("这个文件不是同舟的备份包")
+        if wrap.get("fmt") != "syncark-backup-1":
+            raise RuntimeError("备份包格式不认识（可能不是同舟导出的）")
+        if not passphrase:
+            raise RuntimeError("这个包加了口令，要填口令才能还原")
+        from cryptography.fernet import Fernet
+        try:
+            salt = base64.b64decode(wrap.get("salt") or "")
+            key = base64.urlsafe_b64encode(hashlib.pbkdf2_hmac("sha256", passphrase.encode("utf-8"), salt, 200000, 32))
+            raw = Fernet(key).decrypt(base64.b64decode(wrap.get("data") or ""))
+        except Exception:
+            raise RuntimeError("口令不对，或者包被改坏了")
+    try:
+        z = zipfile.ZipFile(io.BytesIO(raw))
+        names = z.namelist()
+        conf = z.read("config.json")
+        json.loads(conf.decode("utf-8"))       # 先确认是能解析的配置
+    except Exception as e:
+        raise RuntimeError(f"备份包里没有可用的配置：{e}")
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    if CONFIG_FILE.exists():
+        shutil.copy2(CONFIG_FILE, CONFIG_FILE.with_name(f"config.json.bak-{stamp}"))
+    CONFIG_FILE.write_bytes(conf)
+    try:
+        os.chmod(str(CONFIG_FILE), 0o600)
+    except Exception:
+        pass
+    if ".secret.key" in names:
+        if SECRET_FILE.exists():
+            shutil.copy2(SECRET_FILE, SECRET_FILE.with_name(f".secret.key.bak-{stamp}"))
+        SECRET_FILE.write_bytes(z.read(".secret.key"))
+        try:
+            os.chmod(str(SECRET_FILE), 0o600)
+        except Exception:
+            pass
+        _fernet_cache.clear()
+    load_config()
+    return {"tasks": len(cfg.get("tasks") or []), "peers": len(cfg.get("peers") or []),
+            "backup": f"config.json.bak-{stamp}"}
 
 
 def _walk_channels(obj, fn):
@@ -4653,6 +4739,23 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self.send_json({"ok": False, "error": str(e)})
 
+        if p == "/api/config/export":
+            qs = self.path.split("?", 1)[1] if "?" in self.path else ""
+            pm = re.search(r"pass=([^&]*)", qs)
+            pw = urllib.parse.unquote(pm.group(1)) if pm else ""
+            try:
+                body, ext = _cfg_bundle(pw)
+            except Exception as e:
+                return self.send_json({"ok": False, "error": str(e)})
+            fn = f"syncark-backup-{time.strftime('%Y%m%d-%H%M')}.{ext}"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", f'attachment; filename="{fn}"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
         if p == "/api/history":
             qs = self.path.split("?", 1)[1] if "?" in self.path else ""
             tid = re.search(r"task=([^&]+)", qs)
@@ -4924,6 +5027,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True, "text": build_digest()})
             except Exception as e:
                 return self.send_json({"ok": False, "error": str(e)})
+
+        if p == "/api/config/import":
+            import base64
+            data = str(d.get("data") or "")
+            if not data:
+                return self.send_json({"ok": False, "error": "没收到文件内容"})
+            try:
+                blob = base64.b64decode(data, validate=False)
+                info = _cfg_restore(blob, str(d.get("pass") or ""))
+            except Exception as e:
+                return self.send_json({"ok": False, "error": str(e)})
+            log_line("system", f"配置已从备份包还原：{info.get('tasks')} 个任务、{info.get('peers')} 台设备"
+                               f"（旧配置留了 {info.get('backup')}）")
+            return self.send_json({"ok": True, **info})
 
         if p == "/api/update/check":
             return self.send_json({"ok": True, "update": check_update(True)})
