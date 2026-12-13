@@ -39,7 +39,7 @@ try:
 except Exception:      # 网盘同理：镜像里没装 rclone 也只是这一块不可用
     cloud_mod = None
 
-APP_VERSION = "1.4.0-alpha73"
+APP_VERSION = "1.4.0-alpha74"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -1868,17 +1868,21 @@ def build_commands(task, peer):
     src = task["src"].rstrip("/")
     dst = (task.get("dst") or task["src"]).rstrip("/")
     direction = task.get("direction", "push")
+    # 双向冲突策略：newer=两边都跑一趟较新者优先；local/remote=只朝一个方向覆盖，
+    # 相当于把「双向」降级成带留档的单向镜像，免得两头互相覆盖。
+    policy = (task.get("both_policy") or "newer") if direction == "both" else "newer"
+    eff = {"local": "push", "remote": "pull"}.get(policy, direction) if direction == "both" else direction
     local = peer is None
     ssh_cmd = "" if local else " ".join(ssh_prefix(peer))
     stamp = time.strftime("%Y-%m-%d_%H%M%S")
     cmds = []
     who = "本机" if local else peer["name"]
 
-    if direction in ("push", "both"):
+    if eff in ("push", "both"):
         o = _opts(task)
-        if direction == "push" and task.get("delete"):
+        if eff == "push" and task.get("delete"):
             o.append("--delete")
-        if direction == "both":
+        if eff == "both":
             o += ["--update", "--backup", f"--backup-dir={ARCHIVE_NAME}/{stamp}"]
         elif task.get("keep_versions"):
             o += ["--backup", f"--backup-dir={ARCHIVE_NAME}/{stamp}"]
@@ -1888,7 +1892,7 @@ def build_commands(task, peer):
         else:
             cmds.append((label, o + ["-e", ssh_cmd, f"{src}/", f"{SYNC_USER}@{peer['host']}:{dst}/"]))
 
-    if direction == "pull":
+    if eff == "pull":
         # 1.3.3 起统一成"src 永远是源、dst 永远是目标"：拉取时源在对端，
         # 之前这里是反的（拿 dst 当对端源），和界面标签对不上，真机上拉取一直跑不通。
         o = _opts(task)
@@ -1907,7 +1911,7 @@ def build_commands(task, peer):
             cmds.append((f"拉取 {peer['name']}:{src} → 本机 {dst}",
                          o + ["-e", ssh_cmd, f"{SYNC_USER}@{peer['host']}:{src}/", f"{rp(dst)}/"]))
 
-    elif direction == "both":
+    elif eff == "both":
         # 双向的第二趟：把对端 dst 上的改动并回本机 src
         o = _opts(task)
         o += ["--update", "--backup", f"--backup-dir={rp(src)}/{ARCHIVE_NAME}/{stamp}"]
@@ -1920,6 +1924,79 @@ def build_commands(task, peer):
     if IS_WIN:
         return [(label, None) for label, _ in cmds]
     return cmds
+
+
+def _conflict_scan(task, peer):
+    """双向任务先空跑两趟，找出「两边都改过」的文件。只扫不传，最多各扫 2 分钟。
+
+    返回路径列表；None 表示没扫成（超时 / rsync 不认参数），调用方别当"没有冲突"。
+    """
+    base = [RSYNC_BIN, "-a", "--numeric-ids", "-n", "--itemize-changes",
+            "--out-format=%i|%n", "--modify-window=2"]
+    for pat in exclude_patterns(task):
+        base.append("--exclude=" + pat)
+    src = str(task.get("src") or "").rstrip("/")
+    dst = str(task.get("dst") or task.get("src") or "").rstrip("/")
+    if peer is None:
+        a = base + [src + "/", dst + "/"]
+        b = base + [dst + "/", src + "/"]
+    else:
+        sshc = " ".join(ssh_prefix(peer))
+        a = base + ["-e", sshc, src + "/", f"{SYNC_USER}@{peer['host']}:{dst}/"]
+        b = base + ["-e", sshc, f"{SYNC_USER}@{peer['host']}:{dst}/", src + "/"]
+
+    def run(args):
+        try:
+            r = subprocess.run(args, capture_output=True, text=True, timeout=120)
+        except Exception:
+            return None
+        if r.returncode not in (0, 24):
+            return None
+        out = set()
+        for ln in (r.stdout or "").splitlines():
+            if "|" not in ln or ln.startswith("*deleting"):
+                continue
+            name = ln.split("|", 1)[1].strip()
+            # 目录本身也会出现在 itemize 里（"./"、"sub/"），它们的时间变化不算内容冲突
+            if name and not name.endswith("/") and name != ".":
+                out.add(name)
+        return out
+
+    left, right = run(a), run(b)
+    if left is None or right is None:
+        return None
+    return sorted(left & right)
+
+
+def _hhmm(v):
+    """把 2:5 / 02:05 这类写法统一成 HH:MM；不认识就留空（等于没限制）。"""
+    m = re.match(r"^(\d{1,2}):(\d{1,2})$", str(v or "").strip())
+    if not m:
+        return ""
+    h, mi = int(m.group(1)), int(m.group(2))
+    if h > 23 or mi > 59:
+        return ""
+    return f"{h:02d}:{mi:02d}"
+
+
+def in_window(task, now=None):
+    """定时窗口判断：起点晚于终点表示跨零点（比如 22:00–06:00）。没填就表示全天。"""
+    frm = str(task.get("window_from") or "").strip()
+    to = str(task.get("window_to") or "").strip()
+    if not frm and not to:
+        return True
+    def minutes(v, default):
+        m = re.match(r"^(\d{1,2}):(\d{2})$", v or "")
+        return int(m.group(1)) * 60 + int(m.group(2)) if m else default
+    cur = time.localtime(now or time.time())
+    nowm = cur.tm_hour * 60 + cur.tm_min
+    start = minutes(frm, 0)
+    end = minutes(to, 24 * 60 - 1)
+    if start == end:
+        return True
+    if start < end:
+        return start <= nowm < end
+    return nowm >= start or nowm < end
 
 
 def prune_archive(path, keep_days=ARCHIVE_KEEP_DAYS):
@@ -2536,6 +2613,7 @@ def run_task(task_id, manual=False):
         sub = (task.get("src_sub") or "").strip("/")
         task["src"] = os.path.join(mp, sub) if sub else mp
     link_desc = path_desc(task, peer)
+    conflicts = []
 
     # 开跑前体检（alpha72）：目录、权限、空间、对端在线。默认只提醒，不拦。
     pf_mode = (cfg.get("preflight") or "warn")
@@ -2669,6 +2747,23 @@ def run_task(task_id, manual=False):
                         raise RuntimeError(f"目标目录建不出来：{_dst}（{e}）")
             # 推送到对端时，目标目录的上级得先在那边存在：rsync 只会建最后一级，
             # 父目录没有就会报 code 11 —— 真机上这是最常见的"第一次就跑不起来"。
+            # 双向冲突体检：先空跑两趟看同一个文件是不是两边都改过，扫不动就跳过
+            if (direction == "both" and (task.get("both_policy") or "newer") == "newer"
+                    and task.get("conflict_check", True)):
+                log_line(task_id, "先比一遍两边有没有同一个文件都改过（只扫不动）")
+                _cf = _conflict_scan(task, peer)
+                if _cf is None:
+                    log_line(task_id, "冲突检查没扫完（超时就跳过），这轮照常同步")
+                elif _cf:
+                    conflicts = _cf
+                    log_line(task_id, f"发现 {len(_cf)} 个两边都改过的文件，按较新者保留，旧版本进留档")
+                    for _p in _cf[:10]:
+                        log_line(task_id, f"  冲突：{_p}")
+                    if len(_cf) > 10:
+                        log_line(task_id, f"  还有 {len(_cf) - 10} 个，完整清单在历史里")
+                else:
+                    log_line(task_id, "两边没有互相冲突的改动")
+
             if peer is not None and direction in ("push", "both"):
                 _rdst = (task.get("dst") or task["src"]).rstrip("/")
                 if _rdst:
@@ -2979,6 +3074,8 @@ def run_task(task_id, manual=False):
                 "error": (err or "")[:300],
                 "items": hist_items if task.get("hist_files") else [],
                 "items_total": hist_total,
+                "conflicts": conflicts[:50],
+                "conflict_count": len(conflicts),
             })
         except Exception:
             pass
@@ -3246,6 +3343,9 @@ def poll_local_volumes():
     return fired
 
 
+_win_skip = {}
+
+
 def scheduler_loop():
     try:
         poll_local_volumes()
@@ -3264,6 +3364,12 @@ def scheduler_loop():
                 if t.get("trigger") == "manual":     # 仅手动：只认「立即同步」，定时器不管它
                     continue
                 tid = t["id"]
+                if not in_window(t):
+                    # 不在允许时段：跳过这一轮，一小时只提醒一次，免得日志刷屏
+                    if now - _win_skip.get(tid, 0) > 3600:
+                        _win_skip[tid] = now
+                        log_line(tid, f"当前不在允许时段（{t.get('window_from') or '—'}–{t.get('window_to') or '—'}），这轮跳过")
+                    continue
                 rs = retry_state.get(tid) or {}
                 due = float(rs.get("at") or 0)
                 if due:
@@ -4634,6 +4740,14 @@ class Handler(BaseHTTPRequestHandler):
                                                   "dav_id", "dav_path",
                                                   "compress", "progress", "hist_files", "checksum")
                                 if k in t})
+                    if "window_from" in t or "window_to" in t:
+                        old["window_from"] = _hhmm(t.get("window_from"))
+                        old["window_to"] = _hhmm(t.get("window_to"))
+                    if "both_policy" in t:
+                        _bp = t.get("both_policy")
+                        old["both_policy"] = _bp if _bp in ("newer", "local", "remote") else "newer"
+                    if "conflict_check" in t:
+                        old["conflict_check"] = bool(t.get("conflict_check"))
                     old["src_kind"] = kind
                     old["trigger"] = trigger
                     if kind == "cloud":
@@ -4700,6 +4814,10 @@ class Handler(BaseHTTPRequestHandler):
                         "keep_days": int(t.get("keep_days") or ARCHIVE_KEEP_DAYS),
                         "bwlimit": t.get("bwlimit", ""), "extra": t.get("extra", ""),
                         "hist_files": bool(t.get("hist_files")),
+                        "window_from": _hhmm(t.get("window_from")),
+                        "window_to": _hhmm(t.get("window_to")),
+                        "both_policy": (t.get("both_policy") if t.get("both_policy") in ("newer", "local", "remote") else "newer"),
+                        "conflict_check": bool(t.get("conflict_check", True)),
                         "last_run": 0, "last_result": "", "last_files": 0, "last_size": "0",
                     }
                     if task["direction"] == "both":

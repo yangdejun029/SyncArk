@@ -354,8 +354,8 @@
       <div class="stat"><span>对端在线</span><b id="stPeer">0</b></div>
     </div>
     <div class="card" id="scCard">
-      <h3>开机自检 <span class="pill gray" id="scTime" style="margin-left:auto">还没跑过</span>
-        <button class="btn" onclick="runSelfcheck()" id="scBtn">重新自检</button></h3>
+      <h3>开机体检 <span class="pill gray" id="scTime" style="margin-left:auto">还没跑过</span>
+        <button class="btn" onclick="runSelfcheck()" id="scBtn">重新体检</button></h3>
       <div id="scBody" class="hint">启动后自动过一遍每台对端和每条任务的路径：连得上吗、目录还在吗、盘够不够。</div>
     </div>
     <div class="card">
@@ -725,6 +725,16 @@
       </select>
     </label>
     <div class="hint" id="dirHint" style="margin:-6px 0 12px"></div>
+    <div id="fBothWrap" style="display:none">
+      <label class="field"><span>两边都改过同一个文件时，听谁的</span>
+        <select id="fBothPolicy" onchange="onBothPolicyChange()">
+          <option value="newer">较新的赢（默认，旧的进留档）</option>
+          <option value="local">一律以本机为准</option>
+          <option value="remote">一律以对端为准</option>
+        </select></label>
+      <div class="switch" style="margin-bottom:6px"><input type="checkbox" id="fConflict" checked><label for="fConflict">开跑前先查冲突（多扫一遍，只报不改）</label></div>
+      <div class="hint" style="margin:-2px 0 12px">开着的话，每轮会先空跑两遍找出「同一个文件两边都改过」的，写进日志和历史；不传任何数据，但大目录会多花几十秒。</div>
+    </div>
     <div id="fVolWrap" style="display:none">
       <label class="field"><span>哪块盘（插上就自动同步这块）</span>
         <select id="fVolume" onchange="validateTask()"></select></label>
@@ -796,6 +806,13 @@
       </select>
     </label>
     <label class="field" id="fIntWrap"><span>检查间隔（秒）</span><input id="fInt" value="300"></label>
+    <label class="field"><span>只在时段内自动跑（留空=全天，可跨零点）</span>
+      <div class="row" style="gap:8px;align-items:center">
+        <input id="fWinFrom" placeholder="22:00" style="flex:1">
+        <span style="color:var(--muted)">到</span>
+        <input id="fWinTo" placeholder="06:00" style="flex:1">
+      </div></label>
+    <div class="hint" style="margin:-6px 0 12px">填了以后，只有这段时间内才会按间隔自动跑；时段外跳过，手动点「立即同步」不受限制。起点晚于终点表示跨零点，比如 22:00 到 06:00。</div>
     <label class="field"><span>排除规则（空格分隔）</span><input id="fExc" placeholder=".DS_Store @eaDir ._*"></label>
     <div class="switch" style="margin-bottom:10px"><input type="checkbox" id="fSkipTemp" checked onchange="$('fTempWrap').style.display=this.checked?'':'none'"><label for="fSkipTemp">跳过下载器没写完的文件（同步时不会把半截文件搬走）</label></div>
     <label class="field" id="fTempWrap"><span>不同步的扩展名（空格分隔，可加自己的）</span><input id="fTempPat" placeholder=".!qB .part .tmp .aria2"></label>
@@ -2427,6 +2444,10 @@ function openTask(id, fromVolume){
   $('fExc').value = t?t.excludes:'.DS_Store @eaDir ._*';
   $('fBw').value = t?(t.bwlimit||''):'';
   $('fDir').value = t ? (t.direction || 'push') : 'push';
+  $('fBothPolicy').value = (t && t.both_policy) || 'newer';
+  $('fConflict').checked = t ? (t.conflict_check !== false) : true;
+  $('fWinFrom').value = (t && t.window_from) || '';
+  $('fWinTo').value = (t && t.window_to) || '';
   $('fKeep').checked = !!(t && t.keep_versions);
   $('fKeepDays').value = t ? (t.keep_days || 7) : 7;
   onKeepChange();
@@ -2665,9 +2686,13 @@ function nextRunText(t, st){
 
 function dirLabel(t){
   const d = t.direction || 'push';
-  if (d === 'pull') return '拉取 · 只增不删';
-  if (d === 'both') return '双向合并';
-  return t.delete ? '推送 · 镜像删除' : '推送 · 只增不删';
+  const win = (t.window_from || t.window_to) ? ` · 只在 ${t.window_from || '—'}–${t.window_to || '—'}` : '';
+  if (d === 'pull') return '拉取 · 只增不删' + win;
+  if (d === 'both'){
+    const pol = {local: '以本机为准', remote: '以对端为准'}[t.both_policy] || '较新的赢';
+    return '双向合并 · ' + pol + win;
+  }
+  return (t.delete ? '推送 · 镜像删除' : '推送 · 只增不删') + win;
 }
 
 /* ---------- 环境自检 ---------- */
@@ -3501,8 +3526,16 @@ function setDirOptionLabels(loc){
   [...sel.options].forEach(o => { if (texts[o.value]) o.textContent = texts[o.value]; });
 }
 
+function onBothPolicyChange(){
+  const p = $('fBothPolicy').value;
+  $('fConflict').disabled = (p !== 'newer');
+  if (p !== 'newer') $('fConflict').checked = false;
+}
+
 function onDirChange(){
   const d = $('fDir').value;
+  if ($('fBothWrap')) $('fBothWrap').style.display = (d === 'both') ? '' : 'none';
+  onBothPolicyChange();
   const del = $('fDel');
   const locDir = isLocalTarget();
   const hints = {
@@ -3729,6 +3762,10 @@ async function saveTask(){
     compress: $('fCompress').value,
     progress: $('fProgress').value,
     hist_files: $('fHist').checked,
+    window_from: $('fWinFrom').value.trim(),
+    window_to: $('fWinTo').value.trim(),
+    both_policy: $('fBothPolicy').value,
+    conflict_check: $('fConflict').checked,
   };
   const r = await api('/api/tasks/save', {task});
   if (!r.ok) return toast(r.error || '保存失败');
@@ -3763,7 +3800,7 @@ async function runSelfcheck(){
   const r = await api('/api/selfcheck', {});
   if (btn) btn.disabled = false;
   if (!r.ok) return toast(r.error || '自检失败');
-  toast('自检完成');
+  toast('体检完成');
   renderSelfcheck(r.selfcheck);
   refresh();
 }
