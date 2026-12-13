@@ -121,7 +121,10 @@ def probe_write(name, path=""):
     # CDN 链接直接 403（默认 302 重定向策略）。这种盘当目标勉强能用，当源一定失败，
     # 得在添加时就告诉用户，而不是等跑任务才炸。
     try:
-        got = _run(["cat", probe] + FAST, timeout=60)
+        # 读回来给足时间：阿里云盘经 OpenList 代理时，一个 8 字节的文件实测也要 11 秒，
+        # 用 FAST 那套 15 秒超时会误判成"读不回来"。
+        got = _run(["cat", probe, "--contimeout", "5s", "--timeout", "60s",
+                    "--retries", "1", "--low-level-retries", "1"], timeout=90)
         if "syncark" not in (got or ""):
             raise RuntimeError("读回来的内容不对")
     except Exception as e:
@@ -130,8 +133,9 @@ def probe_write(name, path=""):
         except Exception:
             pass
         return {"writable": False,
-                "error": "能写进去但读不回来（下载会 403）：如果是 OpenList + 阿里云盘 / 百度网盘，"
-                         "去 OpenList 的「存储 → 编辑」，把「WebDAV 策略」改成「使用本机代理」；"
+                "error": "能写进去但读不回来：如果是 OpenList + 阿里云盘 / 百度网盘，去 OpenList 的"
+                         "「存储 → 编辑」，把「WebDAV 策略」改成「使用本机代理」（默认 302 重定向，"
+                         "下载会 403）；第一次读也可能偏慢，超时的话再点一次试试。"
                          f"报错原文：{str(e)[:80]}"}
     try:
         _run(["deletefile", probe] + FAST, timeout=30)
