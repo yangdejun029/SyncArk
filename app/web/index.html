@@ -167,11 +167,21 @@
   .stat b{display:block;font-size:20px;font-weight:750;margin-top:3px;line-height:1.25}
   .stat b.err{color:var(--red)} .stat b.ok{color:var(--green)} .stat b.run{color:var(--amber)}
   /* 设置页内部分区 */
-  .subnav{position:sticky;top:64px;z-index:9;display:flex;gap:8px;overflow-x:auto;padding:8px 0 12px;
-    background:linear-gradient(var(--bg) 70%,transparent)}
+  .subnav{position:sticky;top:64px;z-index:9;display:flex;gap:7px;overflow-x:auto;padding:8px 0 12px;
+    background:linear-gradient(var(--bg) 70%,transparent);scrollbar-width:none}
+  .subnav::-webkit-scrollbar{display:none}
   .subnav button{border:1px solid var(--line);background:var(--card);color:var(--muted);font-size:12.5px;
-    font-weight:650;padding:6px 12px;border-radius:99px;cursor:pointer;white-space:nowrap}
+    font-weight:650;padding:6px 10px;border-radius:99px;cursor:pointer;white-space:nowrap}
   .subnav button:hover{border-color:#cfd8e3;color:var(--text)}
+  .subnav button.cur{background:var(--blue-soft);border-color:#c7d8ff;color:var(--blue)}
+  .subnav .grp{font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.6px;
+    padding:6px 2px 6px 9px;white-space:nowrap;align-self:center;border-left:1px solid var(--line);margin-left:2px}
+  .subnav .grp:first-child{border-left:0;padding-left:2px;margin-left:0}
+  @media(max-width:900px){
+    .subnav .grp{font-size:10.5px;padding:6px 0 6px 8px}
+    .subnav{gap:6px;padding:6px 0 10px}
+    .subnav button{padding:5px 10px;font-size:12px}
+  }
   .card[id^="s-"]{scroll-margin-top:116px}
   .saved{font-size:11.5px;color:var(--green);font-weight:600;opacity:0;transition:opacity .3s;margin-left:auto}
   .saved.on{opacity:1}
@@ -200,7 +210,8 @@
     nav button{padding:8px 12px;white-space:nowrap}
     nav button .ico{display:none}
     header{position:static}
-    .subnav{top:0}
+    .subnav{top:52px;padding-top:6px}
+    .card[id^="s-"]{scroll-margin-top:120px}
     .stats{grid-template-columns:repeat(2,1fr)}
   }
   /* ===== 批量操作 / 校验 / 回到顶部 / 日志 ===== */
@@ -340,8 +351,8 @@
   <div class="navbrand"><div class="logo">舟</div><div class="brand">同舟<span style="display:block;font-size:10.5px;font-weight:600;color:var(--muted);letter-spacing:1.2px">SYNCARK</span></div></div>
   <button data-tab="overview" class="on"><span class="ico">▤</span>概览</button>
   <button data-tab="tasks"><span class="ico">⇅</span>同步任务<span class="navbadge gray" id="navBadge"></span></button>
-  <button data-tab="pair"><span class="ico">⚯</span>设备配对</button>
-  <button data-tab="logs"><span class="ico">☰</span>日志</button>
+  <button data-tab="pair"><span class="ico">⚯</span>连接与存储</button>
+  <button data-tab="logs"><span class="ico">☰</span>日志与历史</button>
   <button data-tab="settings"><span class="ico">⚙</span>设置</button>
 </nav>
 <main>
@@ -487,6 +498,18 @@
       <h3 style="margin-top:22px">允许推数据到本机的设备 <span class="pill gray" id="incomingCount">0</span></h3>
       <div id="incomingList"></div>
     </div>
+    <div class="card">
+      <h3>WebDAV 服务器 <span class="pill gray" id="connDavN">0 台</span>
+        <button class="btn" style="margin-left:auto" onclick="gotoStorage()">去设置里加 / 测</button></h3>
+      <div class="hint" style="margin:-4px 0 10px">群晖、飞牛、Alist、Nextcloud 这类「给了地址和账号」的存储。这里只看状态，新增和改密码在设置里。</div>
+      <div id="connDav"></div>
+    </div>
+    <div class="card">
+      <h3>网盘 <span class="pill gray" id="connCldN">0 个</span>
+        <button class="btn" style="margin-left:auto" onclick="gotoStorage()">去设置里加 / 管</button></h3>
+      <div class="hint" style="margin:-4px 0 10px">走 rclone 的那一类（阿里云盘、OneDrive、S3…）。这里只看配了哪些，授权和测试在设置里。</div>
+      <div id="connCloud"></div>
+    </div>
   </section>
 
   <!-- 日志 -->
@@ -516,16 +539,22 @@
 
   <!-- 设置 -->
   <section id="tab-settings" hidden>
-    <div class="subnav">
-      <button onclick="jumpTo('s-basic')">基本</button>
-      <button onclick="jumpTo('s-modules')">功能模块</button>
-      <button onclick="jumpTo('s-sec')">公网与安全</button>
-      <button onclick="jumpTo('s-mobile')">移动使用</button>
-      <button onclick="jumpTo('s-auth')">登录保护</button>
-      <button onclick="jumpTo('s-notify')">通知</button>
-      <button onclick="jumpTo('s-ui')">界面偏好</button>
-      <button onclick="jumpTo('s-env')">运行环境</button>
-      <button onclick="jumpTo('s-key')">公钥</button>
+    <div class="subnav" id="setNav">
+      <span class="grp" title="基础与外观">基础</span>
+      <button data-go="s-basic" onclick="jumpTo('s-basic')">基本</button>
+      <button data-go="s-ui" onclick="jumpTo('s-ui')">界面</button>
+      <span class="grp" title="存储与网络">存储与网络</span>
+      <button data-go="s-modules" onclick="jumpTo('s-modules')">功能模块</button>
+      <button data-go="s-sec" onclick="jumpTo('s-sec')">公网与安全</button>
+      <button data-go="s-mobile" onclick="jumpTo('s-mobile')">移动端</button>
+      <span class="grp">通知</span>
+      <button data-go="s-notify" onclick="jumpTo('s-notify')">同步通知</button>
+      <span class="grp" title="安全与备份">安全与备份</span>
+      <button data-go="s-auth" onclick="jumpTo('s-auth')">登录保护</button>
+      <button data-go="s-backup" onclick="jumpTo('s-backup')">备份恢复</button>
+      <button data-go="s-key" onclick="jumpTo('s-key')">本机公钥</button>
+      <span class="grp">维护</span>
+      <button data-go="s-env" onclick="jumpTo('s-env')">运行环境</button>
     </div>
     <div class="hint" style="margin:0 0 12px">这里除了「任务」和「通知渠道」（填表类的），其余设置都是<strong>改完立刻生效</strong>，不用再点保存。</div>
     <div class="card" id="s-basic">
@@ -538,6 +567,16 @@
       <div class="row">
         <button class="btn" onclick="regenCode()">重新生成配对码</button>
       </div>
+    </div>
+    <div class="card" id="s-ui">
+      <h3>界面偏好 <span class="saved" id="svUi"></span></h3>
+      <div class="switch"><input type="checkbox" id="setBrowse" onchange="savePrefs()"><label for="setBrowse">任务里显示「浏览」按钮（图形化选目录，不用手打路径）</label></div>
+      <div class="hint">纯界面辅助，不发网络请求、不改任何数据；关掉后只能手动输入路径。</div>
+      <div class="switch"><input type="checkbox" id="setDiag" onchange="savePrefs()"><label for="setDiag">任务卡片上显示「诊断」按钮（连不上时一键定位原因）</label></div>
+      <div class="hint">只在你点它的时候跑，依次检查本机目录、对端端口、SSH 登录、对端目录是否存在且可写。</div>
+      <div class="switch"><input type="checkbox" id="setProgress" onchange="savePrefs()"><label for="setProgress">同步任务显示进度条与百分比</label></div>
+      <div class="hint">开启后 rsync 会额外输出进度（<code>--info=progress2</code>），任务卡片上能看到实时百分比、速度和剩余时间；关掉就只有"同步中"三个字。</div>
+      <div class="hint" style="margin-top:12px">这一栏改完立刻生效并保存，不用再点按钮。</div>
     </div>
     <div class="card" id="s-modules">
       <h3>功能模块 <span class="saved" id="svModules"></span></h3>
@@ -616,45 +655,6 @@
       </div>
       <div class="hint">开机即同步会先探端口，连不上就按 10s / 20s / 30s / 60s 退避重试，连上立刻跑一轮，之后交回正常间隔。</div>
     </div>
-    <div class="card" id="s-auth">
-      <h3>登录保护 <span class="saved" id="svAuth"></span></h3>
-      <div class="switch" style="margin-bottom:12px">
-        <input type="checkbox" id="setAuth" onchange="saveAuth()"><label for="setAuth">打开后访问控制台要先登录</label>
-      </div>
-      <label class="field"><span>用户名（改完离开输入框即保存）</span><input id="setAuthUser" value="admin" autocomplete="off" onchange="saveAuth()"></label>
-      <label class="field"><span>新密码（留空表示不修改，至少 4 位；填完按回车或点别处即保存）</span><input id="setAuthPass" type="password" autocomplete="new-password" placeholder="不修改就留空" onchange="saveAuth()"></label>
-      <div class="row">
-        <button class="btn" onclick="logout()">退出登录</button>
-      </div>
-      <div class="hint" id="authHint">忘了密码怎么办：在 compose 里给容器加环境变量 <code>DISABLE_AUTH: "1"</code> 重启，进控制台改完密码再把这个变量删掉。</div>
-    </div>
-    <div class="card" id="s-backup">
-      <h3>备份与恢复 <span class="saved" id="svBak"></span></h3>
-      <div class="hint" style="margin:-4px 0 12px">把任务、设备配对、通知渠道和密钥打成一个包，换机器或重装时一键还原。包里含 <code>.secret.key</code>（通知密钥的钥匙），建议设个口令再往外传。</div>
-      <div class="row">
-        <button class="btn primary" onclick="exportConfig()">导出配置包</button>
-        <button class="btn" onclick="pickConfig()">导入配置包</button>
-        <input type="file" id="cfgFile" accept=".zip,.sarbak" style="display:none" onchange="importConfig(this)">
-      </div>
-    </div>
-    <div class="card" id="s-env">
-      <h3>运行环境自检 <span class="saved" id="svEnv"></span></h3>
-      <div id="selfcheckBody"><div class="empty">检查中…</div></div>
-      <div class="row" style="margin-top:10px">
-        <button class="btn" onclick="loadSelfcheck()">重新检查</button>
-      </div>
-      <div class="hint">主要看三个目录有没有真的挂到宿主机上——没挂的话容器一重建，配对记录和任务就没了。</div>
-    </div>
-    <div class="card" id="s-ui">
-      <h3>界面偏好 <span class="saved" id="svUi"></span></h3>
-      <div class="switch"><input type="checkbox" id="setBrowse" onchange="savePrefs()"><label for="setBrowse">任务里显示「浏览」按钮（图形化选目录，不用手打路径）</label></div>
-      <div class="hint">纯界面辅助，不发网络请求、不改任何数据；关掉后只能手动输入路径。</div>
-      <div class="switch"><input type="checkbox" id="setDiag" onchange="savePrefs()"><label for="setDiag">任务卡片上显示「诊断」按钮（连不上时一键定位原因）</label></div>
-      <div class="hint">只在你点它的时候跑，依次检查本机目录、对端端口、SSH 登录、对端目录是否存在且可写。</div>
-      <div class="switch"><input type="checkbox" id="setProgress" onchange="savePrefs()"><label for="setProgress">同步任务显示进度条与百分比</label></div>
-      <div class="hint">开启后 rsync 会额外输出进度（<code>--info=progress2</code>），任务卡片上能看到实时百分比、速度和剩余时间；关掉就只有"同步中"三个字。</div>
-      <div class="hint" style="margin-top:12px">这一栏改完立刻生效并保存，不用再点按钮。</div>
-    </div>
     <div class="card" id="s-notify">
       <h3>同步通知 <span class="saved" id="svNotify"></span></h3>
       <div class="switch" style="margin-bottom:14px">
@@ -703,6 +703,27 @@
       <div class="hint">微信没有官方的群机器人。想在微信里收到，用「企业微信群机器人」，或者 Server酱 / PushPlus（推到微信服务号）。同一条消息会发给下面所有启用的渠道。</div>
       <div class="hint">上面这些开关改完立刻保存，不用再点按钮。</div>
     </div>
+    <div class="card" id="s-auth">
+      <h3>登录保护 <span class="saved" id="svAuth"></span></h3>
+      <div class="switch" style="margin-bottom:12px">
+        <input type="checkbox" id="setAuth" onchange="saveAuth()"><label for="setAuth">打开后访问控制台要先登录</label>
+      </div>
+      <label class="field"><span>用户名（改完离开输入框即保存）</span><input id="setAuthUser" value="admin" autocomplete="off" onchange="saveAuth()"></label>
+      <label class="field"><span>新密码（留空表示不修改，至少 4 位；填完按回车或点别处即保存）</span><input id="setAuthPass" type="password" autocomplete="new-password" placeholder="不修改就留空" onchange="saveAuth()"></label>
+      <div class="row">
+        <button class="btn" onclick="logout()">退出登录</button>
+      </div>
+      <div class="hint" id="authHint">忘了密码怎么办：在 compose 里给容器加环境变量 <code>DISABLE_AUTH: "1"</code> 重启，进控制台改完密码再把这个变量删掉。</div>
+    </div>
+    <div class="card" id="s-backup">
+      <h3>备份与恢复 <span class="saved" id="svBak"></span></h3>
+      <div class="hint" style="margin:-4px 0 12px">把任务、设备配对、通知渠道和密钥打成一个包，换机器或重装时一键还原。包里含 <code>.secret.key</code>（通知密钥的钥匙），建议设个口令再往外传。</div>
+      <div class="row">
+        <button class="btn primary" onclick="exportConfig()">导出配置包</button>
+        <button class="btn" onclick="pickConfig()">导入配置包</button>
+        <input type="file" id="cfgFile" accept=".zip,.sarbak" style="display:none" onchange="importConfig(this)">
+      </div>
+    </div>
     <div class="card" id="s-key">
       <h3>本机公钥 <span class="saved" id="svKey"></span></h3>
       <div class="mono" id="setPub">—</div>
@@ -718,6 +739,14 @@
       <h3>关于</h3>
       <div class="kv">版本<b id="setVer">—</b></div>
       <div class="hint">数据目录 /data，配置文件与日志在 compose 的 ./config 目录下。</div>
+    </div>
+    <div class="card" id="s-env">
+      <h3>运行环境自检 <span class="saved" id="svEnv"></span></h3>
+      <div id="selfcheckBody"><div class="empty">检查中…</div></div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" onclick="loadSelfcheck()">重新检查</button>
+      </div>
+      <div class="hint">主要看三个目录有没有真的挂到宿主机上——没挂的话容器一重建，配对记录和任务就没了。</div>
     </div>
   </section>
 </main>
@@ -1100,7 +1129,30 @@ function markSaved(id){
 }
 function jumpTo(id){
   const el = $(id);
-  if (el) el.scrollIntoView({behavior:'smooth', block:'start'});
+  if (!el) return;
+  el.scrollIntoView({behavior:'smooth', block:'start'});
+  markSetNav(id);
+}
+
+/* 设置页分段：滚动到哪一段，上面的标签就亮哪个 */
+function markSetNav(id){
+  document.querySelectorAll('#setNav button').forEach(b=>{
+    const on = b.dataset.go === id;
+    b.classList.toggle('cur', on);
+    if (on && b.scrollIntoView) b.scrollIntoView({block:'nearest', inline:'center'});
+  });
+}
+let _setSpy = null;
+function initSetSpy(){
+  const cards = [...document.querySelectorAll('#tab-settings .card[id^="s-"]')];
+  if (!cards.length) return;
+  if (_setSpy) _setSpy.disconnect();
+  _setSpy = new IntersectionObserver(es=>{
+    const vis = es.filter(e=>e.isIntersecting)
+      .sort((a,b)=>a.boundingClientRect.top - b.boundingClientRect.top);
+    if (vis.length) markSetNav(vis[0].target.id);
+  }, {rootMargin:'-130px 0px -55% 0px', threshold:0});
+  cards.forEach(c=>_setSpy.observe(c));
 }
 async function api(path, data, timeoutMs){
   const ctl = new AbortController();
@@ -1383,6 +1435,63 @@ function renderModules(){
   renderDav();
   if (moduleOn('cloud') && !S.cloudDetailLoaded){ S.cloudDetailLoaded = true; refreshCloudDetail(); }
   if (moduleOn('webdav') && !S.davLoaded){ S.davLoaded = true; loadDav(true); }
+}
+
+/* 连接与存储页：WebDAV / 网盘只看状态，管理动作都跳去设置里 */
+function renderConnStorage(){
+  const mods = S.modules || {};
+  const w = S.webdav || {};
+  const items = w.items || [];
+  if ($('connDavN')) $('connDavN').textContent = items.length + ' 台';
+  if ($('connDav')){
+    $('connDav').innerHTML = !mods.webdav
+      ? `<div class="empty">WebDAV 模块还没打开
+          <div class="cta" style="margin-top:8px"><button class="btn primary" onclick="gotoStorage()">去设置里打开</button></div></div>`
+      : (items.length ? items.map(x=>{
+      const t = x.test || null;
+      let badge = '<span class="pill gray">没试连过</span>';
+      if (t) badge = t.ok
+        ? `<span class="pill" style="background:var(--green-soft);color:var(--green)">可连${t.writable===false?'（只读）':''}</span>`
+        : '<span class="pill" style="background:var(--red-soft);color:var(--red)">连不上</span>';
+      const why = (t && !t.ok) ? `<div class="s" style="color:var(--red)">${esc(t.error||'')}</div>` : '';
+      return `<div class="item">
+        <div class="t">${esc(x.name||x.remote)} ${badge}
+          <button class="btn ghost" style="margin-left:auto" onclick="testDavFromConn('${x.id}')">试连</button></div>
+        <div class="s">${esc(x.url||'')}${x.user?' · '+esc(x.user):''}</div>${why}</div>`;
+    }).join('') : `<div class="empty">还没配 WebDAV
+      <div class="cta" style="margin-top:8px"><button class="btn primary" onclick="gotoStorage()">去设置里加一台</button></div></div>`);
+  }
+
+  const c = S.cloud || {};
+  const remotes = c.remotes || [];
+  if ($('connCldN')) $('connCldN').textContent = remotes.length + ' 个';
+  if ($('connCloud')){
+    if (!mods.cloud){
+      $('connCloud').innerHTML = `<div class="empty">网盘模块还没打开
+        <div class="cta" style="margin-top:8px"><button class="btn primary" onclick="gotoStorage()">去设置里打开</button></div></div>`;
+      return;
+    }
+    const head = c.installed
+      ? `<div class="hint" style="margin:0 0 8px;color:var(--green)">● rclone ${esc(c.version||'')} 可用</div>`
+      : `<div class="hint" style="margin:0 0 8px;color:var(--red)">● 这个镜像里 rclone 不可用，网盘同步用不了</div>`;
+    $('connCloud').innerHTML = head + (remotes.length ? remotes.map(r=>`
+      <div class="item"><div class="t">${esc(r)} <span class="pill gray">已配置</span>
+        <button class="btn ghost" style="margin-left:auto" onclick="gotoStorage()">管理</button></div>
+        <div class="s">网盘上的路径形式：<code>${esc(r)}:目录</code></div></div>`).join('')
+      : `<div class="empty">还没配网盘（阿里云盘要浏览器授权一次，在设置里做）
+          <div class="cta" style="margin-top:8px"><button class="btn primary" onclick="gotoStorage()">去设置里看看</button></div></div>`);
+  }
+}
+
+async function testDavFromConn(id){
+  const r = await api('/api/webdav/test', {id}, 20000);
+  toast(r.ok ? '连上了' : ('没连上：' + (r.error||'检查地址和账号')));
+  refresh();
+}
+
+function gotoStorage(){
+  showTab('settings');
+  setTimeout(()=>jumpTo('s-modules'), 120);
 }
 
 /* 网盘：rclone 装没装、配了几个远端、怎么加 */
@@ -2112,6 +2221,7 @@ async function refresh(){
       <div class="cta row" style="justify-content:center;gap:8px">
         <button class="btn primary" onclick="showTab('pair')">去配对</button></div></div>`;
   $('peerList').innerHTML = peerHtml;
+  renderConnStorage();
   const inc = S.incoming || [];
   $('incomingCount').textContent = inc.length;
   $('incomingList').innerHTML = inc.length ? inc.map(i=>`
@@ -4232,7 +4342,7 @@ async function clearLog(){
 /* ---------- 导航 ---------- */
 const TABS = ['overview','tasks','pair','logs','settings'];
 function showTab(name){
-  if (name === 'settings') setTimeout(loadSelfcheck, 60);
+  if (name === 'settings'){ setTimeout(loadSelfcheck, 60); setTimeout(initSetSpy, 80); }
   if (!TABS.includes(name)) name = 'overview';
   document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on', x.dataset.tab===name));
   TABS.forEach(t=>{ $('tab-'+t).hidden = (t!==name); });
