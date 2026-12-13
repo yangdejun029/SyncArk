@@ -69,7 +69,11 @@ def _looks_removable(vol):
     mp = (vol.get("mountpoint") or "").lower()
     if not mp:
         return False
-    if mp.rstrip("/") in REMOVABLE_PREFIXES and (vol.get("fstype") or "").lower() in _SYSTEM_FS:
+    # 前缀整体命中也要挡：群晖容器把 /volumeUSB1 bind 进来，容器里看的挂载点是 /volumeusb1，
+    # 老写法只比对"/volumeusb"这种精确值，于是没拔盘也会凭空多出一块盘。
+    if not (vol.get("rm") or vol.get("hotplug")) \
+            and (vol.get("fstype") or "").lower() in _SYSTEM_FS \
+            and mp.startswith(REMOVABLE_PREFIXES):
         return False
     if vol.get("rm") or vol.get("hotplug"):
         return True
