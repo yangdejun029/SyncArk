@@ -137,6 +137,7 @@
         <button class="btn ghost" id="showYml">看 compose 写法</button>
       </div>
       <div class="hint" id="note"></div>
+      <div class="hint">最后几条 <code>-v …:rslave</code> 是给 U 盘留的：以后新插的盘会自动出现在容器里。宿主机上暂时没有这个目录时，Docker 会自己建一个空的，不影响使用。</div>
     </div>
   </div>
 
@@ -165,7 +166,7 @@
 
   <div class="card">
     <h2><span class="n">5</span>U 盘插上自动同步<span class="tag">NAS 可选</span></h2>
-    <div class="sub">容器看不见宿主机新插进来的盘，所以要在 NAS 本机上再装一个小探针。装好会自己开机自启，之后插盘就能认出来。</div>
+    <div class="sub">容器看不见宿主机新插进来的盘，所以要在 NAS 本机上再装一个小探针。装好会自己开机自启，之后插盘就能认出来。上面生成的命令已经按你的平台把 U 盘目录挂进容器了。</div>
     <div class="hint" style="margin-top:0">探针的安装命令带令牌，需要在你装好的同舟控制台里生成：<b>连接与存储 → 主机代理 → 复制安装命令</b>，或 <b>安装页第 3 步</b>。这一步不装也不影响基本同步。</div>
   </div>
 
@@ -195,17 +196,17 @@
 <script>
 const PRESETS = {
   syno: {
-    name:'群晖 DSM', ic:'🟦', dir:'/volume1/docker/syncark', puid:'1000', pgid:'100',
+    name:'群晖 DSM', ic:'🟦', dir:'/volume1/docker/syncark', puid:'1000', pgid:'100', usb:['/volumeUSB1'],
     ssh:'群晖：控制面板 → 终端机和 SNMP → 勾选「启动 SSH 功能」，然后用电脑终端 ssh 用户名@机器IP 登进去。',
     note:'群晖的 docker 命令前面一般要加 sudo：先 <code>sudo -i</code> 进去再粘，或者整行前加 sudo。数据目录通常在 /volume1 下。'
   },
   fnos: {
-    name:'飞牛 fnOS', ic:'🟩', dir:'/vol1/syncark', puid:'1000', pgid:'1000',
+    name:'飞牛 fnOS', ic:'🟩', dir:'/vol1/syncark', puid:'1000', pgid:'1000', usb:['/vol00'],
     ssh:'飞牛：设置 → 远程访问 → 打开 SSH，然后用电脑终端 ssh 用户名@机器IP 登进去。',
     note:'飞牛的 docker 也需要 sudo。数据目录默认在 /vol1，具体看你的存储空间挂在哪。'
   },
   linux: {
-    name:'通用 Linux / 其它 NAS', ic:'🐧', dir:'/opt/syncark', puid:'1000', pgid:'1000',
+    name:'通用 Linux / 其它 NAS', ic:'🐧', dir:'/opt/syncark', puid:'1000', pgid:'1000', usb:['/media','/mnt'],
     ssh:'用 ssh 用户名@机器IP 登录；绿联、威联通、极空间这类先在系统设置里打开 SSH。',
     note:'只要机器上有 Docker 就行。数据目录换成你实际的路径，注意要有写权限。'
   }
@@ -223,15 +224,20 @@ function state(){
   };
 }
 
+function usbPaths(){
+  return (PRESETS[cur] || PRESETS.syno).usb || [];
+}
+
 function runCmd(){
   const {port,dir,puid,pgid} = state();
+  const usb = usbPaths().map(p=>`  -v ${p}:${p}:rslave \\\n`).join('');
   return `docker run -d --name syncark --restart unless-stopped \\
   -p ${port}:${port} -p 19722:19722 \\
   -e TZ=Asia/Shanghai -e WEB_PORT=${port} -e PUID=${puid} -e PGID=${pgid} \\
   -v ${dir}/data:/data \\
   -v ${dir}/config:/config \\
   -v ${dir}/ssh:/ssh \\
-  ghcr.io/yangdejun029/syncark:latest`;
+${usb}  ghcr.io/yangdejun029/syncark:latest`;
 }
 
 function compose(){
@@ -252,7 +258,7 @@ function compose(){
     volumes:
       - ${dir}/data:/data
       - ${dir}/config:/config
-      - ${dir}/ssh:/ssh`;
+      - ${dir}/ssh:/ssh${usbPaths().map(p=>`\n      - ${p}:${p}:rslave`).join('')}`;
 }
 
 function render(){

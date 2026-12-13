@@ -605,6 +605,7 @@
         <button class="btn" onclick="insShowCompose()">给我 compose 写法</button>
       </div>
       <div class="hint" id="insNote"></div>
+      <div class="hint">最后那几条 <code>-v …:rslave</code> 是给 U 盘留的：宿主机上以后新插的盘会自动出现在容器里，不用重建容器。宿主机上暂时没有这个目录时 Docker 会自己建一个空的，不影响使用。</div>
     </div>
 
     <div class="card">
@@ -621,7 +622,7 @@
         <button class="btn" onclick="insAgentCmd()">生成安装命令</button>
         <button class="btn" onclick="copyText($('insAgent').textContent)">复制</button>
       </div>
-      <div class="hint">装之前确认容器已经把 U 盘的挂载路径 bind 进去了（例如 <code>-v /volumeUSB1:/volumeUSB1</code>），否则探针报得上来、容器也搬不动文件。</div>
+      <div class="hint">用上面第 1 步那条命令装的话，U 盘挂载已经带上了（群晖 <code>/volumeUSB1</code>、飞牛 <code>/vol00</code>、通用 <code>/media</code> 与 <code>/mnt</code>）。自己改过启动参数的，要确认这条还在，否则探针报得上来、容器也搬不动文件。</div>
     </div>
 
     <div class="card">
@@ -2293,11 +2294,14 @@ function openDstRemotePicker(){
 /* ---------- 安装中心 ---------- */
 const INS_PRESETS = {
   syno:  {name:'群晖 DSM', ic:'🟦', dir:'/volume1/docker/syncark', puid:'1000', pgid:'100',
+          usb:['/volumeUSB1'],
           note:'群晖的 docker 命令前面要加 sudo：<code>sudo -i</code> 进去再粘，或者整行前加 sudo。数据目录一般在 /volume1。'},
   fnos:  {name:'飞牛 fnOS', ic:'🟩', dir:'/vol1/syncark', puid:'1000', pgid:'1000',
-          note:'飞牛的 docker 也需要 sudo。数据目录默认在 /vol1，具体看你的存储空间挂在哪。'},
+          usb:['/vol00'],
+          note:'飞牛的 docker 也需要 sudo。数据目录默认在 /vol1，具体看你的存储空间挂在哪。实测 U 盘挂在 /vol00 下。'},
   linux: {name:'通用 Linux / 其它 NAS', ic:'🐧', dir:'/opt/syncark', puid:'1000', pgid:'1000',
-          note:'绿联、威联通、极空间、普通 Linux 都选这个，只要机器上有 Docker。数据目录换成你实际的路径。'}
+          usb:['/media','/mnt'],
+          note:'绿联、威联通、极空间、普通 Linux 都选这个，只要机器上有 Docker。数据目录换成你实际的路径；U 盘一般挂在 /media 或 /mnt 下。'}
 };
 let insPreset = 'syno';
 
@@ -2309,15 +2313,20 @@ function insState(){
   return {port, dir, puid, pgid};
 }
 
+function insUsbPaths(){
+  return (INS_PRESETS[insPreset] || INS_PRESETS.syno).usb || [];
+}
+
 function insRunCmd(){
   const {port, dir, puid, pgid} = insState();
+  const usb = insUsbPaths().map(p=>`  -v ${p}:${p}:rslave \\\n`).join('');
   return `docker run -d --name syncark --restart unless-stopped \\
   -p ${port}:${port} -p 19722:19722 \\
   -e TZ=Asia/Shanghai -e WEB_PORT=${port} -e PUID=${puid} -e PGID=${pgid} \\
   -v ${dir}/data:/data \\
   -v ${dir}/config:/config \\
   -v ${dir}/ssh:/ssh \\
-  ghcr.io/yangdejun029/syncark:latest`;
+${usb}  ghcr.io/yangdejun029/syncark:latest`;
 }
 
 function insCompose(){
@@ -2338,7 +2347,7 @@ function insCompose(){
     volumes:
       - ${dir}/data:/data
       - ${dir}/config:/config
-      - ${dir}/ssh:/ssh`;
+      - ${dir}/ssh:/ssh${insUsbPaths().map(p=>`\n      - ${p}:${p}:rslave`).join('')}`;
 }
 
 function insRebuild(silent){

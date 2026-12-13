@@ -10,6 +10,8 @@
 
 **不想看文档？** 打开安装向导 <https://yangdejun029.github.io/SyncArk/>，点一下你的设备，复制它给出的那条命令就行。
 
+上面三条命令里的 `-v …:rslave` 是给 U 盘留的：以后新插的盘会自动出现在容器里，不用重建容器。宿主机暂时没有这个目录时 Docker 会自己建一个空的，不影响使用。
+
 也可以直接复制下面属于你的那一行（先 SSH 登录到机器上）：
 
 群晖 DSM（数据在 `/volume1`，属主 `1000:100`）：
@@ -21,6 +23,7 @@ docker run -d --name syncark --restart unless-stopped \
   -v /volume1/docker/syncark/data:/data \
   -v /volume1/docker/syncark/config:/config \
   -v /volume1/docker/syncark/ssh:/ssh \
+  -v /volumeUSB1:/volumeUSB1:rslave \
   ghcr.io/yangdejun029/syncark:latest
 ```
 
@@ -33,6 +36,7 @@ docker run -d --name syncark --restart unless-stopped \
   -v /vol1/syncark/data:/data \
   -v /vol1/syncark/config:/config \
   -v /vol1/syncark/ssh:/ssh \
+  -v /vol00:/vol00:rslave \
   ghcr.io/yangdejun029/syncark:latest
 ```
 
@@ -45,6 +49,8 @@ docker run -d --name syncark --restart unless-stopped \
   -v /opt/syncark/data:/data \
   -v /opt/syncark/config:/config \
   -v /opt/syncark/ssh:/ssh \
+  -v /media:/media:rslave \
+  -v /mnt:/mnt:rslave \
   ghcr.io/yangdejun029/syncark:latest
 ```
 
