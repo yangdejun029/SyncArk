@@ -203,6 +203,11 @@
   .tsec-tog{width:100%;background:none;border:0;border-bottom:1px solid var(--line);
     padding:12px 0 7px;cursor:pointer;text-align:left;font-family:inherit}
   .tsec-tog .arw{display:inline-block;width:14px;color:var(--blue);font-weight:700}
+  /* 长表单：标题和底部按钮钉住，滚到中间也随时能取消/保存 */
+  #mask .modal h3{position:sticky;top:-23px;z-index:3;background:var(--card);
+    margin:-22px 0 8px;padding:24px 0 10px;border-bottom:1px solid var(--line)}
+  #mask .mfoot{position:sticky;bottom:-18px;z-index:3;background:var(--card);
+    padding:12px 0 6px;border-top:1px solid var(--line);margin-top:6px}
   @media(max-width:900px){
     .tsec-h{flex-wrap:wrap;gap:2px 8px;margin:12px 0 8px}
     .tsec-h span{width:100%}
@@ -942,7 +947,7 @@
     </div>
     </div>
     <div class="fverr" id="fErr"></div>
-    <div class="row" style="justify-content:flex-end">
+    <div class="row mfoot" style="justify-content:flex-end">
       <button class="btn" onclick="closeModal()">取消</button>
       <button class="btn primary" id="fSave" onclick="saveTask()">保存</button>
     </div>
