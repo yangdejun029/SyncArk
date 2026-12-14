@@ -460,6 +460,18 @@
     .tree button.on::before{display:none}
     .tree .n{display:none}
   }
+
+  /* 常用组合（预设） */
+  .presets{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
+  .preset{border:1px solid var(--line);border-radius:12px;padding:11px 12px;cursor:pointer;transition:.16s;
+    background:var(--card);position:relative}
+  .preset:hover{border-color:#b9cdfa;box-shadow:0 8px 20px -14px rgba(16,24,40,.5);transform:translateY(-1px)}
+  .preset.on{border-color:var(--blue);background:var(--blue-soft)}
+  .preset.on::after{content:"✓";position:absolute;right:9px;top:8px;color:var(--blue);font-weight:800;font-size:12px}
+  .preset .ic{font-size:15px;line-height:1}
+  .preset b{display:block;font-size:12.9px;margin:5px 0 1px}
+  .preset .d{font-size:11.4px;color:var(--muted);line-height:1.45}
+  @media(max-width:760px){ .presets{grid-template-columns:1fr 1fr} }
 </style>
 </head>
 <body>
@@ -731,6 +743,11 @@
   <section id="tab-settings" hidden>
     <div class="setwrap"><aside class="tree" id="setTree"></aside><div class="setpane" id="setPane">
     <div class="hint" style="margin:0 0 12px">这里除了「任务」和「通知渠道」（填表类的），其余设置都是<strong>改完立刻生效</strong>，不用再点保存。</div>
+    <div class="card" id="s-presets">
+      <h3>常用组合 <span class="pill gray">点一下批量开开关</span><span class="saved" id="svPresets"></span></h3>
+      <div class="hint" style="margin:-6px 0 12px">选一个最接近你情况的。它只改下面「功能模块」的开关，<b>不会建任务、不碰密钥、不动已有任务</b>；哪儿不合适再逐个改回来。</div>
+      <div class="presets" id="presetList"></div>
+    </div>
     <div class="card" id="s-basic">
       <h3>基本设置 <span class="saved" id="svBasic"></span></h3>
       <label class="field"><span>设备名（对方会看到这个名字，改完离开输入框即保存）</span>
@@ -765,7 +782,8 @@
       <div class="hint">引导会按「你想干什么」帮你把该开的模块一次开好，比一个个翻开关省事。</div>
     </div>
     <div class="card" id="s-sec">
-      <h3>公网与安全 <span class="saved" id="svSec"></span></h3>
+      <h3>访问与安全 <span class="saved" id="svSec"></span></h3>
+      <div class="hint" style="margin:-6px 0 12px">谁可以打开控制台、配对码怎么用。跟同步快慢无关。</div>
       <div class="switch" style="margin-bottom:6px">
         <input type="checkbox" id="setLocalOnly" onchange="saveSec()"><label for="setLocalOnly">只允许内网 / VPN 访问控制台（公网地址直接拒绝）</label>
       </div>
@@ -774,41 +792,27 @@
         <input type="checkbox" id="setPairRotate" onchange="saveSec()"><label for="setPairRotate">配对码用一次就换新的（旧码立即失效）</label>
       </div>
       <div class="hint">6 位数字的配对码，暴露在公网上被逐个试出来只是时间问题。配合"错 5 次锁 10 分钟"，基本堵住了。给新设备配对时，去概览页看一眼当前的新码。</div>
-      <label class="field" style="margin-top:16px"><span>两台机器之间的网络带宽</span>
+    </div>
+    <div class="card" id="s-sync">
+      <h3>同步行为 <span class="saved" id="svSync"></span></h3>
+      <div class="hint" style="margin:-6px 0 12px">任务怎么跑、跑多快、失败了怎么办。多数人不用动。</div>
+      <label class="field"><span>两台机器之间的网络带宽</span>
         <select id="setBw" onchange="saveSec()">
           <option value="100m">百兆（100Mbps，老路由 / 2.4G WiFi / 公网小水管）</option>
           <option value="1000m">千兆（1Gbps，常规有线、NAS、WiFi 6）</option>
           <option value="10g">万兆（10Gbps，万兆网卡；2.5G 也选这个）</option>
         </select>
       </label>
-      <div class="hint" style="margin:-6px 0 0">按两端之间实际能跑的速度选。同步时单文件切几段、同时传几个文件、多大的文件才值得切，都由这个档位自动决定，不用再手填参数。选大了只是多开几条连接，不会更慢；选小了同步一个大文件会吃亏。</div>
-      <label class="field" style="margin-top:16px"><span>中转目录（对端 ↔ 网盘 / WebDAV 时临时落脚）</span>
-        <input id="setRelayDir" placeholder="留空用默认中转目录" onchange="saveRelay()"></label>
-      <div class="hint" style="margin:-6px 0 0" id="relayHint">对端只会说 SFTP、网盘只会说 rclone，两头直接连不上，所以这类任务先落到本机这个目录，再接着往另一端发。路径留空就是默认位置，空间不够时改到别的盘。</div>
-      <div class="switch" style="margin:14px 0 6px">
-        <input type="checkbox" id="setRelayKeep" onchange="saveRelay()"><label for="setRelayKeep">同步失败时保留中转文件（默认保留）</label>
-      </div>
-      <div class="hint" style="margin:-4px 0 0">留着方便对照和续传；关掉后失败也一并清空，省磁盘。</div>
-      <label class="field" style="margin-top:16px"><span>本机可浏览的目录（每行一个，选填）</span>
-        <textarea id="setBrowseExtra" rows="3" placeholder="D:\\照片&#10;E:\\备份" onchange="saveBrowseExtra()"></textarea></label>
-      <div class="hint" style="margin:-6px 0 0">「浏览」默认只列数据根目录。想把其它盘或目录也列进来，一行写一个（比如 <code>D:\照片</code>），保存后立刻生效。NAS 上填的必须是容器里已经挂载进来的路径。</div>
+      <div class="hint" style="margin:-6px 0 0">按两端之间实际能跑的速度选。单文件切几段、同时传几个文件，都由这个档位自动决定；选大了只是多开几条连接，不会更慢。</div>
       <label class="field" style="margin-top:16px"><span>同时最多跑几个任务</span><input id="setParallel" type="number" min="1" max="10" onchange="saveSec()"></label>
-      <div class="hint" style="margin:-6px 0 0">默认 1，也就是任务排队跑。公网上行就那么点，三个任务一起跑只会互相拖慢、把每个都拖到超时。</div>
+      <div class="hint" style="margin:-6px 0 0">默认 1，也就是任务排队跑。公网上行就那么点，三个一起跑只会互相拖慢、把每个都拖到超时。</div>
       <label class="field" style="margin-top:16px"><span>开跑前预检</span>
         <select id="setPreflight" onchange="saveSec()">
           <option value="warn">只提醒（默认）</option>
           <option value="strict">发现问题就不跑</option>
           <option value="off">关闭</option>
         </select></label>
-      <div class="hint" style="margin:-6px 0 0">每轮开跑前查四件事：源目录在不在、目标能不能写、盘还剩多少、对端活没活；WebDAV / 网盘任务还会试列一次远端目录，一对多会查每份副本的目标机。只提醒时照样跑，只是把问题写进任务日志；选拦截会直接这一轮不跑，并在任务上写明原因。</div>
-      <div class="switch" style="margin:16px 0 6px">
-        <input type="checkbox" id="setUpdateCheck" onchange="saveSec()"><label for="setUpdateCheck">检查新版本（只提示，不自动升级）</label>
-      </div>
-      <div class="hint" style="margin:-4px 0 0">每 6 小时问一次 GitHub 上有没有新 tag，有就在概览顶部显示。关掉就完全不联网。</div>
-      <div class="switch" style="margin:16px 0 6px" id="wrapAutostart">
-        <input type="checkbox" id="setAutostart" onchange="saveSec()"><label for="setAutostart">开机自动启动（登录后直接进托盘，不弹浏览器）</label>
-      </div>
-      <div class="hint" id="autostartHint" style="margin:-4px 0 0">只在 Windows 安装版里生效。启动后程序安静待在托盘，右键图标可以打开控制台、立即同步全部任务或退出。</div>
+      <div class="hint" style="margin:-6px 0 0">每轮开跑前查四件事：源目录在不在、目标能不能写、盘还剩多少、对端活没活；只提醒时照样跑，只是把问题写进任务日志。</div>
       <div class="switch" style="margin:16px 0 6px">
         <input type="checkbox" id="setRetry" onchange="saveSec()"><label for="setRetry">失败后自动重试（不用干等下一个间隔）</label>
       </div>
@@ -817,6 +821,28 @@
         <label class="field" style="flex:1;margin:0"><span>第一次隔几秒（之后逐次翻倍）</span><input id="setRetryDelay" type="number" min="5" max="3600" onchange="saveSec()"></label>
       </div>
       <div class="hint" style="margin-top:10px">只在“这一轮失败”之后生效，成功一次就清零；便携模式下等对端上线不算失败，不会触发重试。</div>
+      <div class="sub">中转（对端 ↔ 网盘 / WebDAV 才用得上）</div>
+      <label class="field"><span>中转目录</span>
+        <input id="setRelayDir" placeholder="留空用默认中转目录" onchange="saveRelay()"></label>
+      <div class="hint" style="margin:-6px 0 0" id="relayHint">对端只会说 SFTP、网盘只会说 rclone，两头直接连不上，所以这类任务先落到本机这个目录，再接着往另一端发。空间不够时改到别的盘。</div>
+      <div class="switch" style="margin:14px 0 6px">
+        <input type="checkbox" id="setRelayKeep" onchange="saveRelay()"><label for="setRelayKeep">同步失败时保留中转文件（默认保留）</label>
+      </div>
+      <div class="sub">浏览</div>
+      <label class="field"><span>本机可浏览的目录（每行一个，选填）</span>
+        <textarea id="setBrowseExtra" rows="3" placeholder="D:\照片&#10;E:\备份" onchange="saveBrowseExtra()"></textarea></label>
+      <div class="hint" style="margin:-6px 0 0">「浏览」默认只列数据根目录。想把其它盘也列进来，一行写一个（比如 <code>D:\照片</code>）。NAS 上填的必须是容器里已挂载的路径。</div>
+    </div>
+    <div class="card" id="s-maint">
+      <h3>维护 <span class="saved" id="svMaint"></span></h3>
+      <div class="switch" style="margin-bottom:6px">
+        <input type="checkbox" id="setUpdateCheck" onchange="saveSec()"><label for="setUpdateCheck">检查新版本（只提示，不自动升级）</label>
+      </div>
+      <div class="hint" style="margin:-4px 0 0">每 6 小时问一次 GitHub 上有没有新 tag，有就在概览顶部显示。关掉就完全不联网。</div>
+      <div class="switch" style="margin:16px 0 6px" id="wrapAutostart">
+        <input type="checkbox" id="setAutostart" onchange="saveSec()"><label for="setAutostart">开机自动启动（登录后直接进托盘，不弹浏览器）</label>
+      </div>
+      <div class="hint" id="autostartHint" style="margin:-4px 0 0">只在 Windows 安装版里生效。启动后程序安静待在托盘，右键图标可以打开控制台、立即同步全部任务或退出。</div>
     </div>
     <div class="card" id="s-mobile">
       <h3>移动使用（两地搬机器） <span class="saved" id="svMobile"></span></h3>
@@ -1481,14 +1507,15 @@ function markSaved(id){
 }
 /* ---------- 设置页：左分组树 + 右单页 ---------- */
 const SET_GROUPS = [
-  {id:'local',  label:'本机',       ic:'⚙', cap:'基础',     cards:['s-basic','s-ui','s-modules']},
-  {id:'net',    label:'网络与安全', ic:'⇄', cap:'连接',     cards:['s-sec','s-auth']},
+  {id:'local',  label:'本机',       ic:'⚙', cap:'基础',     cards:['s-presets','s-basic','s-ui','s-modules']},
+  {id:'net',    label:'访问与安全', ic:'🔒', cap:'连接',     cards:['s-sec','s-auth']},
+  {id:'sync',   label:'同步行为',   ic:'⇄',                 cards:['s-sync']},
   {id:'notify', label:'通知',       ic:'🔔',                cards:['s-notify']},
   {id:'mobile', label:'移动端',     ic:'📱',                cards:['s-mobile']},
   {id:'data',   label:'数据与密钥', ic:'💾', cap:'数据',     cards:['s-backup','s-key']},
   {id:'hub',    label:'总舵',       ic:'◎',                 cards:['s-hub']},
   {id:'inst',   label:'安装与向导', ic:'⤓', cap:'安装与维护', cards:['s-install']},
-  {id:'maint',  label:'维护与关于', ic:'🛠',                cards:['s-env','s-about']}
+  {id:'maint',  label:'维护与关于', ic:'🛠',                cards:['s-maint','s-env','s-about']}
 ];
 let SET_CUR = 'local';
 
@@ -1793,6 +1820,61 @@ function moduleStatusText(k){
   return {cls:'', text:''};
 }
 
+
+/* ---------- 常用组合（预设）：只改模块开关，不建任务、不碰密钥 ---------- */
+const PRESET_DEFS = [
+  {k:'solo',  ic:'🖥',  name:'就用这一台',    d:'本机整理 / 外接盘',
+   mods:{base:true, peer:false, removable:false, cloud:false, webdav:false, mobile:false}},
+  {k:'peer',  ic:'⇄',   name:'两台机器互备',  d:'电脑 ↔ 电脑 / NAS',
+   mods:{base:true, peer:true,  removable:false, cloud:false, webdav:false, mobile:false}},
+  {k:'mobile',ic:'📱',  name:'手机照片进库',  d:'手机 → 本机',
+   mods:{base:true, peer:false, removable:false, cloud:false, webdav:false, mobile:true}},
+  {k:'cloud', ic:'☁️',  name:'接网盘',        d:'rclone 直连网盘',
+   mods:{base:true, peer:false, removable:false, cloud:true,  webdav:false, mobile:false}},
+  {k:'dav',   ic:'🗄',  name:'接 NAS / WebDAV', d:'群晖、飞牛给的地址',
+   mods:{base:true, peer:false, removable:false, cloud:false, webdav:true,  mobile:false}},
+  {k:'usb',   ic:'🖴',  name:'插上 U 盘就同步', d:'U 盘 / SD 卡 / 移动硬盘',
+   mods:{base:true, peer:false, removable:true,  cloud:false, webdav:false, mobile:false}},
+  {k:'all',   ic:'✨',  name:'全都有',        d:'上面全打开',
+   mods:{base:true, peer:true,  removable:true,  cloud:true,  webdav:true,  mobile:true}}
+];
+
+function presetMatch(){
+  const cur = S && S.modules ? S.modules : {};
+  const hit = PRESET_DEFS.find(d => Object.keys(d.mods).every(k => !!cur[k] === d.mods[k]));
+  return hit ? hit.k : '';
+}
+function renderPresets(){
+  const box = $('presetList');
+  if (!box) return;
+  const hit = presetMatch();
+  box.innerHTML = PRESET_DEFS.map(d=>`
+    <div class="preset ${hit===d.k?'on':''}" onclick="applyPreset('${d.k}')">
+      <div class="ic">${d.ic}</div><b>${d.name}</b><div class="d">${d.d}</div>
+    </div>`).join('');
+}
+async function applyPreset(key){
+  const d = PRESET_DEFS.find(x=>x.k===key);
+  if (!d) return;
+  const cur = S && S.modules ? S.modules : {};
+  const off = Object.keys(d.mods).filter(k => cur[k] && !d.mods[k]);
+  const label = k => ((S.module_meta||{})[k] || {}).label || k;
+  if (off.length){
+    const ok = await askConfirm({
+      title:'会关掉几个模块',
+      ok:'就这样切', danger:false,
+      text:'切到「' + d.name + '」会关掉：' + off.map(label).join('、') +
+           '。关掉只是把入口收起来，已经建好的任务不会丢；重新打开就回来了。'
+    });
+    if (!ok) return;
+  }
+  const r = await api('/api/settings', {modules: d.mods});
+  if (r && r.state) S = r.state;
+  renderModules();
+  markSaved('svPresets');
+  toast('已切到「' + d.name + '」');
+}
+
 function renderModules(){
   const box = $('modList');
   if (!box) return;
@@ -1819,6 +1901,7 @@ function renderModules(){
   renderDav();
   if (moduleOn('cloud') && !S.cloudDetailLoaded){ S.cloudDetailLoaded = true; refreshCloudDetail(); }
   if (moduleOn('webdav') && !S.davLoaded){ S.davLoaded = true; loadDav(true); }
+  renderPresets();
 }
 
 /* 连接与存储页：WebDAV / 网盘只看状态，管理动作都跳去设置里 */
