@@ -48,21 +48,40 @@
   .top nav button:hover{color:var(--text);background:var(--card)}
   .top nav button.on{color:var(--blue);background:var(--blue-soft);font-weight:600}
 
-  .hstat{display:flex;align-items:center;gap:8px;margin-left:auto;position:relative}
-  .hstat .trigger{border:1px solid var(--line);background:var(--card);color:var(--muted);font:inherit;font-size:12.3px;
-    padding:5px 11px;border-radius:999px;cursor:pointer;display:flex;align-items:center;gap:8px;
-    font-variant-numeric:tabular-nums;box-shadow:var(--shadow-s);transition:.15s}
-  .hstat .trigger:hover{border-color:var(--blue-2);color:var(--text-2)}
-  .hstat .trigger b{color:var(--text);font-weight:600}
-  .hstat .dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 0 3px var(--green-soft)}
-  .hstat .dot.warn{background:var(--amber);box-shadow:0 0 0 3px var(--amber-soft)}
-  .hstat .dot.bad{background:var(--red);box-shadow:0 0 0 3px var(--red-soft)}
-  .hstat .sep{width:1px;height:10px;background:var(--line)}
-  .pop{position:absolute;right:0;top:calc(100% + 10px);width:298px;background:var(--card);border:1px solid var(--line);
-    border-radius:14px;padding:14px 16px;box-shadow:0 24px 60px -22px rgba(16,24,40,.4);display:none;z-index:40}
-  .pop.on{display:block}
+  /* 头部信息组：主机名 > 时间 > 磁盘，其余收进悬停面板 */
+  .hinfo{display:flex;align-items:center;gap:14px;margin-left:auto;position:relative;
+    padding:5px 13px;border:1px solid var(--line);border-radius:13px;
+    background:linear-gradient(180deg,var(--card),var(--card-2));
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.7), 0 2px 4px rgba(16,24,40,.04), 0 10px 22px -16px rgba(16,24,40,.3);
+    transition:.16s}
+  [data-theme="dark"] .hinfo{box-shadow:inset 0 1px 0 rgba(255,255,255,.04), 0 2px 4px rgba(0,0,0,.3), 0 12px 26px -18px rgba(0,0,0,.8)}
+  .hinfo:hover{border-color:color-mix(in srgb, var(--blue) 35%, var(--line))}
+  .hinfo .host{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:700;letter-spacing:-.01em;
+    white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+  .hinfo .live{width:8px;height:8px;border-radius:50%;background:var(--green);flex:0 0 auto;
+    box-shadow:0 0 0 3px var(--green-soft);animation:breath 2.4s ease-in-out infinite}
+  @keyframes breath{0%,100%{opacity:1}50%{opacity:.45}}
+  .hinfo .clock{display:flex;align-items:baseline;gap:5px;padding-left:13px;border-left:1px solid var(--line);
+    font:600 14.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;color:var(--text)}
+  .hinfo .clock em{font:500 10.5px/1 -apple-system,sans-serif;font-style:normal;color:var(--muted);letter-spacing:.04em}
+  .hinfo .disk{display:flex;align-items:center;gap:7px;padding-left:13px;border-left:1px solid var(--line);
+    font-size:12.4px;color:var(--muted);white-space:nowrap}
+  .hinfo .disk .bar{width:46px;height:5px;border-radius:99px;background:var(--line);overflow:hidden}
+  .hinfo .disk .bar i{display:block;height:100%;border-radius:99px;
+    background:linear-gradient(90deg,var(--green),#43c98b);transition:.3s}
+  .hinfo .disk b{font-weight:650;font-variant-numeric:tabular-nums;color:var(--green);font-size:12.9px}
+  .hinfo.warn .disk .bar i{background:linear-gradient(90deg,var(--amber),#eaa53c)}
+  .hinfo.warn .disk b{color:var(--amber)}
+  .hinfo.bad .disk .bar i{background:linear-gradient(90deg,var(--red),#f47174)}
+  .hinfo.bad .disk b{color:var(--red)}
+
+  .pop{position:absolute;right:0;top:calc(100% + 10px);width:300px;background:var(--card);border:1px solid var(--line);
+    border-radius:14px;padding:14px 16px;box-shadow:0 24px 60px -22px rgba(16,24,40,.4);
+    display:none;z-index:40}
+  .hinfo:hover .pop,.pop.on{display:block}
   [data-theme="dark"] .pop{box-shadow:0 28px 70px -20px rgba(0,0,0,.8)}
   .pop .kv+.kv{margin-top:9px}
+  .pop .kv b .t{float:right;color:var(--muted);font-weight:400;font-size:11px}
   .ghost{border:1px solid var(--line);background:var(--card);color:var(--muted);font:inherit;font-size:12.5px;
     padding:6px 12px;border-radius:999px;cursor:pointer;box-shadow:var(--shadow-s);transition:.15s;white-space:nowrap}
   .ghost:hover{color:var(--text)}
@@ -76,8 +95,13 @@
   .note::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--blue);opacity:.55}
 
   /* 卡片 */
-  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:17px 19px;margin-bottom:11px;
-    box-shadow:var(--shadow-s)}
+  .card{background:linear-gradient(180deg,var(--card) 0%,var(--card-2) 100%);
+    border:1px solid var(--line);border-radius:var(--r);padding:17px 19px;margin-bottom:12px;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.75), 0 2px 4px rgba(16,24,40,.045),
+      0 14px 28px -20px rgba(16,24,40,.35);
+    transition:box-shadow .2s, transform .2s}
+  [data-theme="dark"] .card{box-shadow:inset 0 1px 0 rgba(255,255,255,.035), 0 2px 4px rgba(0,0,0,.35),
+      0 16px 32px -22px rgba(0,0,0,.85)}
   .card h3{margin:0 0 11px;font-size:14px;font-weight:650;display:flex;align-items:center;gap:8px}
   .pill{font-size:11px;padding:2.5px 8px;border-radius:999px;background:var(--blue-soft);color:var(--blue);font-weight:500;white-space:nowrap}
   .pill.gray{background:var(--line-soft);color:var(--muted)}
@@ -85,20 +109,15 @@
   .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--card-2);
     border:1px solid var(--line-soft);border-radius:9px;padding:7px 10px;color:var(--text-2);word-break:break-all;margin-top:8px}
 
-  /* 状态带 */
-  .sysbar{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-bottom:12px;padding:8px 11px;
-    background:linear-gradient(180deg,var(--card),var(--card-2));border:1px solid var(--line);border-radius:13px;
-    font-size:12.3px;color:var(--muted);box-shadow:var(--shadow-s)}
-  .sysbar .seg{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;
-    background:var(--card-2);border:1px solid var(--line-soft)}
-  .sysbar b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
-  .sysbar .warn{color:var(--amber)}
-
   /* 统计 */
+
   .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:12px}
-  .stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:13px 15px;box-shadow:var(--shadow-s);
-    display:flex;align-items:center;gap:12px;transition:.18s}
-  .stat:hover{box-shadow:var(--shadow-m);transform:translateY(-1px)}
+  .stat{background:linear-gradient(180deg,var(--card),var(--card-2));border:1px solid var(--line);border-radius:14px;
+    padding:13px 15px;display:flex;align-items:center;gap:12px;transition:.18s;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.75), 0 2px 4px rgba(16,24,40,.045), 0 12px 24px -20px rgba(16,24,40,.4)}
+  [data-theme="dark"] .stat{box-shadow:inset 0 1px 0 rgba(255,255,255,.035), 0 2px 4px rgba(0,0,0,.35), 0 14px 28px -22px rgba(0,0,0,.85)}
+  .stat:hover{box-shadow:inset 0 1px 0 rgba(255,255,255,.75), 0 6px 14px -8px rgba(16,24,40,.22), 0 18px 34px -22px rgba(16,24,40,.45);
+    transform:translateY(-2px)}
   .stat .ico{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-size:14px;font-weight:700;
     background:var(--blue-soft);color:var(--blue);flex:0 0 auto}
   .stat:nth-child(1) .ico{background:var(--blue-soft);color:var(--blue)}
@@ -114,8 +133,10 @@
 
   /* 设置：左树 */
   .setwrap{display:grid;grid-template-columns:220px 1fr;gap:14px;align-items:start}
-  .tree{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:8px;
-    position:sticky;top:74px;box-shadow:var(--shadow-s)}
+  .tree{background:linear-gradient(180deg,var(--card),var(--card-2));border:1px solid var(--line);border-radius:var(--r);
+    padding:8px;position:sticky;top:78px;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.75), 0 2px 4px rgba(16,24,40,.045), 0 16px 30px -22px rgba(16,24,40,.4)}
+  [data-theme="dark"] .tree{box-shadow:inset 0 1px 0 rgba(255,255,255,.035), 0 2px 4px rgba(0,0,0,.35), 0 16px 30px -22px rgba(0,0,0,.85)}
   .tree .grp{font-size:10.5px;color:var(--muted);padding:11px 10px 5px;letter-spacing:.08em;font-weight:600}
   .tree button{display:flex;align-items:center;gap:9px;width:100%;border:0;background:transparent;color:var(--text-2);
     font:inherit;font-size:13.2px;text-align:left;padding:8px 10px;border-radius:10px;cursor:pointer;position:relative;transition:.14s}
@@ -186,6 +207,11 @@
     .tree button{width:auto;white-space:nowrap}
     .tree button.on::before{display:none}
     .tree .n{display:none}
+    .hinfo{gap:10px;padding:4px 10px;order:2}
+    .hinfo .host{font-size:13.5px;max-width:130px}
+    .hinfo .clock{padding-left:10px;font-size:13px}
+    .hinfo .disk{padding-left:10px}
+    .hinfo .disk .bar{display:none}
     .stats{grid-template-columns:repeat(2,1fr)}
     .grid2,.presets{grid-template-columns:1fr 1fr}
     .wrap{padding:16px 14px 32px}
@@ -203,23 +229,22 @@
     <button data-p="log">日志与历史</button>
     <button data-p="set">设置</button>
   </nav>
-  <div class="hstat">
-    <button class="trigger" onclick="document.getElementById('pop').classList.toggle('on')">
-      <span class="dot warn"></span>
-      <span class="txt">CST <b>10:26:41</b></span><span class="sep"></span>
-      <span class="txt">内存 <b>48%</b></span><span class="sep"></span>
-      <span class="txt">盘 <b class="warn" style="color:var(--amber)">78%</b></span><span class="sep"></span>
-      <span class="txt">负载 <b>0.16</b></span>
-    </button>
+  <div class="hinfo warn" id="hinfo">
+    <div class="host"><span class="live"></span>yangdejun-test</div>
+    <div class="clock"><span id="clk">--:--:--</span><em>CST</em></div>
+    <div class="disk" id="disk" title="数据盘剩余">
+      <span class="bar"><i id="diskbar" style="width:78%"></i></span>
+      <b id="diskfree">剩 36.1 GB</b>
+    </div>
     <div class="pop" id="pop">
-      <div class="kv">主机<b>yangdejun-test</b></div>
-      <div class="kv">版本<b>v1.6.0-alpha129</b></div>
+      <div class="kv">主机<b>yangdejun-test<span class="t">本机</span></b></div>
+      <div class="kv">版本<b>v1.6.0-alpha129<span class="t">alpha129</span></b></div>
       <div class="kv">已运行<b>3 天 4 小时</b></div>
-      <div class="kv">时区<b>CST · 10:26:41</b></div>
-      <div class="kv">负载<b>0.16 / 0.13 / 0.10</b></div>
+      <div class="kv">系统时间<b id="clk2">--:--:--<span class="t">CST / UTC+8</span></b></div>
+      <div class="kv">数据盘<b id="disk2">36.1 GB 可用<span class="t">共 164 GB</span></b></div>
       <div class="kv">内存<b>745 MB / 1.5 GB（48%）</b></div>
-      <div class="kv">数据盘<b style="color:var(--amber)">剩 36.1 GB（78% 已用）</b></div>
-      <div class="hint" style="margin-top:4px">点概览页可以看到同一组数据的完整展示。</div>
+      <div class="kv">负载<b>0.16 / 0.13 / 0.10<span class="t">4 核</span></b></div>
+      <div class="kv">局域网<b>192.168.0.115<span class="t">18089</span></b></div>
     </div>
   </div>
   <button class="ghost" onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme==='dark'?'light':'dark'">◐ 明暗</button>
@@ -230,15 +255,6 @@
 
 <!-- 概览 -->
 <div class="page on" id="p-ov">
-  <div class="sysbar">
-    <span class="seg">主机 <b>yangdejun-test</b></span>
-    <span class="seg">版本 <b>v1.6.0-alpha129</b></span>
-    <span class="seg">已运行 <b>3 天 4 小时</b></span>
-    <span class="seg">CST <b>10:26:41</b></span>
-    <span class="seg">负载 <b>0.16 / 0.13 / 0.10</b></span>
-    <span class="seg">内存 <b>745 MB / 1.5 GB（48%）</b></span>
-    <span class="seg">数据盘 <b class="warn">剩 36.1 GB（78% 已用）</b></span>
-  </div>
   <div class="stats">
     <div class="stat"><div class="ico">⇅</div><div class="txt"><span>任务</span><b>12</b></div></div>
     <div class="stat"><div class="ico">▶</div><div class="txt"><span>正在跑</span><b>1</b></div></div>
@@ -552,6 +568,32 @@ document.querySelectorAll('#tree button').forEach(b=>{
     document.querySelectorAll('#tree button').forEach(x=>x.classList.toggle('on', x===b));
     document.querySelectorAll('.gpane').forEach(g=>g.hidden = (g.id !== 'g-'+b.dataset.g));
   };
+});
+
+// 头部实时时钟（真机上用 /api/system 的 epoch + tz_offset 校准，这里用本机时间）
+function tick(){
+  const d = new Date();
+  const t = [d.getHours(),d.getMinutes(),d.getSeconds()].map(n=>String(n).padStart(2,'0')).join(':');
+  const a = document.getElementById('clk'); if(a) a.textContent = t;
+  const b = document.getElementById('clk2'); if(b) b.innerHTML = t + '<span class="t">CST / UTC+8</span>';
+}
+tick(); setInterval(tick, 1000);
+
+// 磁盘：绿 <70%，黄 70–85%，红 ≥85%
+function paintDisk(usedPct, freeGB, totalGB){
+  const box = document.getElementById('hinfo');
+  box.classList.toggle('warn', usedPct >= 70 && usedPct < 85);
+  box.classList.toggle('bad',  usedPct >= 85);
+  document.getElementById('diskbar').style.width = usedPct + '%';
+  document.getElementById('diskfree').textContent = '剩 ' + freeGB.toFixed(1) + ' GB';
+  document.getElementById('disk2').innerHTML = freeGB.toFixed(1) + ' GB 可用<span class="t">共 ' + totalGB + ' GB</span>';
+}
+paintDisk(78, 36.1, 164);
+
+// 触屏：点一下也能展开详情
+document.getElementById('hinfo').addEventListener('click', e=>{
+  if(e.target.closest('.pop')) return;
+  document.getElementById('pop').classList.toggle('on');
 });
 </script>
 </body>
