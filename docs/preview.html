@@ -78,7 +78,7 @@
   .pop{position:absolute;right:0;top:calc(100% + 10px);width:300px;max-width:calc(100vw - 28px);background:var(--card);border:1px solid var(--line);
     border-radius:14px;padding:14px 16px;box-shadow:0 24px 60px -22px rgba(16,24,40,.4);
     display:none;z-index:40}
-  .hinfo:hover .pop,.pop.on{display:block}
+  .pop.on{display:block}
   [data-theme="dark"] .pop{box-shadow:0 28px 70px -20px rgba(0,0,0,.8)}
   .pop .kv+.kv{margin-top:9px}
   .pop .kv b .t{float:right;color:var(--muted);font-weight:400;font-size:11px}
@@ -223,7 +223,6 @@
     .hinfo.bad .disk::before{background:var(--red);box-shadow:0 0 0 3px var(--red-soft)}
     .hinfo .disk b{font-size:12px}
     /* 详情改成屏幕居中的卡片 */
-    .hinfo:hover .pop{display:none}
     .mask.on{display:block}
     .pop{position:fixed;left:50%;top:50%;right:auto;transform:translate(-50%,-50%) scale(.97);
       width:calc(100vw - 40px);max-width:360px;z-index:60;opacity:0;pointer-events:none;
@@ -261,20 +260,22 @@
       <span class="bar"><i id="diskbar" style="width:84%"></i></span>
       <b id="diskfree">剩 26.2 GB</b>
     </div>
-    <div class="pop" id="pop">
-      <button class="x" onclick="closePop(event)" aria-label="关闭">×</button>
-      <div class="kv">主机<b>yangdejun-test<span class="t">本机</span></b></div>
-      <div class="kv">版本<b>v1.6.0-alpha129<span class="t">alpha129</span></b></div>
-      <div class="kv">已运行<b>3 天 4 小时</b></div>
-      <div class="kv">系统时间<b id="clk2">--:--:--<span class="t">CST / UTC+8</span></b></div>
-      <div class="kv">数据盘<b id="disk2">26.2 GB 可用<span class="t">共 164 GB</span></b></div>
-      <div class="kv">内存<b>745 MB / 1.5 GB（48%）</b></div>
-      <div class="kv">负载<b>0.16 / 0.13 / 0.10<span class="t">4 核</span></b></div>
-      <div class="kv">局域网<b>192.168.0.115<span class="t">18089</span></b></div>
-    </div>
+
   </div>
   <button class="ghost" onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme==='dark'?'light':'dark'">◐ 明暗</button>
 </header>
+
+  <div class="pop" id="pop">
+    <button class="x" onclick="closePop(event)" aria-label="关闭">×</button>
+    <div class="kv">主机<b>yangdejun-test<span class="t">本机</span></b></div>
+    <div class="kv">版本<b>v1.6.0-alpha129<span class="t">alpha129</span></b></div>
+    <div class="kv">已运行<b>3 天 4 小时</b></div>
+    <div class="kv">系统时间<b id="clk2">--:--:--<span class="t">CST / UTC+8</span></b></div>
+    <div class="kv">数据盘<b id="disk2">26.2 GB 可用<span class="t">共 164 GB</span></b></div>
+    <div class="kv">内存<b>745 MB / 1.5 GB（48%）</b></div>
+    <div class="kv">负载<b>0.16 / 0.13 / 0.10<span class="t">4 核</span></b></div>
+    <div class="kv">局域网<b>192.168.0.115<span class="t">18089</span></b></div>
+  </div>
 
 <div class="wrap">
 <p class="note">这是静态预览，数字是示例。点上面的页签和左侧分组看结构，真实页面数据来自你机器。</p>
@@ -616,16 +617,42 @@ function paintDisk(usedPct, freeGB, totalGB){
 }
 paintDisk(84, 26.2, 164);
 
-// 触屏：点一下展开卡（手机上是居中弹窗 + 遮罩）
-const _pop = document.getElementById('pop'), _mask = document.getElementById('mask');
-function closePop(e){ if(e) e.stopPropagation(); _pop.classList.remove('on'); _mask.classList.remove('on'); }
-document.getElementById('hinfo').addEventListener('click', e=>{
+// 详情卡：节点挂在 body 下（header 有 backdrop-filter，会让子元素 fixed 定位错乱）
+const _pop = document.getElementById('pop');
+const _mask = document.getElementById('mask');
+const _hinfo = document.getElementById('hinfo');
+const isMobile = () => window.innerWidth <= 820;
+
+function placePop(){
+  const r = _hinfo.getBoundingClientRect();
+  _pop.style.left = 'auto';
+  _pop.style.right = Math.max(12, window.innerWidth - r.right) + 'px';
+  _pop.style.top = (r.bottom + 10) + 'px';
+  _pop.style.transform = 'none';
+}
+function openPop(){
+  if(!isMobile()) placePop();
+  _pop.classList.add('on');
+  if(isMobile()) _mask.classList.add('on');
+}
+function closePop(e){
+  if(e) e.stopPropagation();
+  _pop.classList.remove('on');
+  _mask.classList.remove('on');
+}
+
+// 桌面：鼠标移入移出
+_hinfo.addEventListener('mouseenter', ()=>{ if(!isMobile()) openPop(); });
+_hinfo.addEventListener('mouseleave', ()=>{ if(!isMobile()) closePop(); });
+// 触屏 / 点击
+_hinfo.addEventListener('click', e=>{
   if(e.target.closest('.pop')) return;
-  const on = _pop.classList.toggle('on');
-  _mask.classList.toggle('on', on);
+  _pop.classList.contains('on') ? closePop() : openPop();
 });
 _mask.addEventListener('click', closePop);
 document.addEventListener('keydown', e=>{ if(e.key === 'Escape') closePop(); });
+window.addEventListener('scroll', ()=>{ if(_pop.classList.contains('on') && !isMobile()) placePop(); }, {passive:true});
+window.addEventListener('resize', ()=>{ if(!isMobile()) placePop(); else { _pop.style.transform=''; _pop.style.left=''; _pop.style.right=''; _pop.style.top=''; } });
 </script>
 </body>
 </html>
