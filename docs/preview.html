@@ -207,11 +207,16 @@
     .tree button{width:auto;white-space:nowrap}
     .tree button.on::before{display:none}
     .tree .n{display:none}
-    .hinfo{gap:10px;padding:4px 10px;order:2}
-    .hinfo .host{font-size:13.5px;max-width:130px}
-    .hinfo .clock{padding-left:10px;font-size:13px}
-    .hinfo .disk{padding-left:10px}
+    .hinfo{gap:9px;padding:4px 10px;order:2;max-width:calc(100vw - 150px)}
+    .hinfo .host{font-size:13.5px;max-width:110px}
+    .hinfo .clock{display:none}
+    .hinfo .disk{padding-left:0;border-left:0;gap:6px}
     .hinfo .disk .bar{display:none}
+    .hinfo .disk::before{content:"";width:8px;height:8px;border-radius:50%;flex:0 0 auto;
+      background:var(--green);box-shadow:0 0 0 3px var(--green-soft)}
+    .hinfo.warn .disk::before{background:var(--amber);box-shadow:0 0 0 3px var(--amber-soft)}
+    .hinfo.bad .disk::before{background:var(--red);box-shadow:0 0 0 3px var(--red-soft)}
+    .hinfo .disk b{font-size:12px}
     .stats{grid-template-columns:repeat(2,1fr)}
     .grid2,.presets{grid-template-columns:1fr 1fr}
     .wrap{padding:16px 14px 32px}
@@ -233,15 +238,15 @@
     <div class="host"><span class="live"></span>yangdejun-test</div>
     <div class="clock"><span id="clk">--:--:--</span><em>CST</em></div>
     <div class="disk" id="disk" title="数据盘剩余">
-      <span class="bar"><i id="diskbar" style="width:78%"></i></span>
-      <b id="diskfree">剩 36.1 GB</b>
+      <span class="bar"><i id="diskbar" style="width:84%"></i></span>
+      <b id="diskfree">剩 26.2 GB</b>
     </div>
     <div class="pop" id="pop">
       <div class="kv">主机<b>yangdejun-test<span class="t">本机</span></b></div>
       <div class="kv">版本<b>v1.6.0-alpha129<span class="t">alpha129</span></b></div>
       <div class="kv">已运行<b>3 天 4 小时</b></div>
       <div class="kv">系统时间<b id="clk2">--:--:--<span class="t">CST / UTC+8</span></b></div>
-      <div class="kv">数据盘<b id="disk2">36.1 GB 可用<span class="t">共 164 GB</span></b></div>
+      <div class="kv">数据盘<b id="disk2">26.2 GB 可用<span class="t">共 164 GB</span></b></div>
       <div class="kv">内存<b>745 MB / 1.5 GB（48%）</b></div>
       <div class="kv">负载<b>0.16 / 0.13 / 0.10<span class="t">4 核</span></b></div>
       <div class="kv">局域网<b>192.168.0.115<span class="t">18089</span></b></div>
@@ -579,16 +584,16 @@ function tick(){
 }
 tick(); setInterval(tick, 1000);
 
-// 磁盘：绿 <70%，黄 70–85%，红 ≥85%
+// 磁盘：绿 <80%，黄 80–90%，红 ≥90%
 function paintDisk(usedPct, freeGB, totalGB){
   const box = document.getElementById('hinfo');
-  box.classList.toggle('warn', usedPct >= 70 && usedPct < 85);
-  box.classList.toggle('bad',  usedPct >= 85);
+  box.classList.toggle('warn', usedPct >= 80 && usedPct < 90);
+  box.classList.toggle('bad',  usedPct >= 90);
   document.getElementById('diskbar').style.width = usedPct + '%';
   document.getElementById('diskfree').textContent = '剩 ' + freeGB.toFixed(1) + ' GB';
   document.getElementById('disk2').innerHTML = freeGB.toFixed(1) + ' GB 可用<span class="t">共 ' + totalGB + ' GB</span>';
 }
-paintDisk(78, 36.1, 164);
+paintDisk(84, 26.2, 164);
 
 // 触屏：点一下也能展开详情
 document.getElementById('hinfo').addEventListener('click', e=>{
