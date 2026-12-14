@@ -455,3 +455,4 @@ Windows 上跑 Docker Desktop 是反着的：要开 Hyper-V / WSL2、要 `--netw
 | 1.6.0-alpha135 | 对端指纹变了不再静默失败：任务失败时记下 `last_kind`，SSH 指纹变化（host key verification failed / identification has changed）在便携模式下也算真失败（以前被当成「对端不在线」吞成 waiting）；任务卡上直接出一条红色提示 + 「信任新指纹」按钮，点一下先确认再删旧指纹、立刻重跑一次。`forget_host` 兼容没有 ssh-keygen 的机器（自己按 host / [host]:port 删 known_hosts 那几行） | 已发 |
 | 1.6.0-alpha136 | 补上一版的漏：失败走异常分支（预检/取目录时 SSH 就被拒）时没记 `last_kind`，`mark_failed` 现在统一按报错文字分类；`remote_isdir` 明确区分「主机指纹变了」和「密钥被拒」，各自说人话；任务卡据此出提示条——指纹变了给「信任新指纹」，密钥被拒给「去诊断」（重新配对入口） | 已发 |
 | 1.6.0-alpha137 | 便携模式不再把「密钥被拒」当成对端不在线：`hostkey` 和 `auth` 两类都算真失败（以前显示「等待上线」，用户以为只是对方关机）」 | 已发 |
+| 1.6.0-alpha138 | 修非 22 端口清指纹清不掉：`ssh-keygen -R host` 删不了 `[host]:port` 这种条目，改成两个名字各删一次、再按名字兜底过滤重写 known_hosts（「信任新指纹」这次真的生效了） | 已发 |

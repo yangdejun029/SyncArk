@@ -44,7 +44,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha137"
+APP_VERSION = "1.6.0-alpha138"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -3382,12 +3382,25 @@ def forget_host(peer_id):
         return {"ok": False, "error": "对端不存在"}
     host, port = str(peer["host"]), int(peer.get("port") or SSH_PORT)
     done = False
+    # 非 22 端口时 ssh 记的是 [host]:port 这种名字，光 -R host 删不掉
+    names = {host, f"[{host}]:{port}"}
+    for nm in list(names):
+        try:
+            r = subprocess.run([SSH_KEYGEN_BIN, "-R", nm, "-f", str(KNOWN_HOSTS)],
+                               capture_output=True, text=True, timeout=20)
+            if r.returncode == 0:
+                done = True
+        except Exception:
+            pass
+    # 不管 ssh-keygen 成没成，都按名字自己再扫一遍：端口写法、Windows 没 keygen 都能兜住
     try:
-        r = subprocess.run([SSH_KEYGEN_BIN, "-R", host, "-f", str(KNOWN_HOSTS)],
-                           capture_output=True, text=True, timeout=20)
-        done = r.returncode == 0
+        if KNOWN_HOSTS.exists():
+            keep = [ln for ln in KNOWN_HOSTS.read_text("utf-8", "ignore").splitlines()
+                    if not (ln.strip() and ln.split()[0] in names)]
+            KNOWN_HOSTS.write_text("\n".join(keep) + "\n", "utf-8")
+            done = True
     except Exception:
-        done = False
+        pass
     if not done:
         # Windows / 精简镜像里没有 ssh-keygen：自己把这几行删掉
         try:
