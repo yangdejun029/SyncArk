@@ -44,7 +44,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha128"
+APP_VERSION = "1.6.0-alpha129"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -5866,6 +5866,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if p == "/api/webdav/list":
             return self.h_dav_list()
+
+        if p == "/api/system":
+            return self.send_json(system_info())
 
         if p == "/api/system":
             return self.send_json(system_info())
