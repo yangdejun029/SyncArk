@@ -1312,8 +1312,8 @@
     <div class="hint" id="srcMountHint" style="margin:-6px 0 12px;display:none"></div>
     <label class="field"><span>同步方向</span>
       <select id="fDir" onchange="onDirChange()">
-        <option value="push">单向：本机 → 目标（只送过去）</option>
-        <option value="pull">单向：源 → 本机（只收回来）</option>
+        <option value="push">单向：本机 → 目标（只往目标送）</option>
+        <option value="pull">单向：源 → 本机（只往本机来）</option>
         <option value="both">同步：两边互相对齐（只增不删）</option>
       </select>
     </label>
@@ -1371,7 +1371,7 @@
       <div class="hint" id="davHint" style="margin:-6px 0 12px">WebDAV 是一台给了地址和账号的存储（群晖、飞牛、Alist、Nextcloud 都行），默认只增不删；想连删除一起镜像，到 ③ 高级设置里勾「目标端严格镜像」。</div>
     </div>
     <label class="field" id="fPeerWrap"><span>目标设备</span><select id="fPeer" onchange="onPeerChange()"></select></label>
-    <label class="field" id="fPeerDstWrap" style="display:none"><span>目标位置（收回到哪里）</span>
+    <label class="field" id="fPeerDstWrap" style="display:none"><span>收下来的东西放到哪</span>
       <select id="fPeerDst" onchange="onPeerDstChange()">
         <option value="local">本机目录</option>
         <option value="cloud">网盘</option>
@@ -5130,8 +5130,8 @@ function onPeerDstChange(){
 function setDirOptions(allowPull){
   const df = $('fDir');
   if (!df) return;
-  let html = '<option value="push">单向：本机 → 目标（只送过去）</option>';
-  if (allowPull) html += '<option value="pull">单向：源 → 本机（只收回来）</option>';
+  let html = '<option value="push">单向：本机 → 目标（只往目标送）</option>';
+  if (allowPull) html += '<option value="pull">单向：源 → 本机（只往本机来）</option>';
   html += '<option value="both">同步：两边互相对齐（只增不删）</option>';
   const have = [...df.options].map(o=>o.value);
   const want = allowPull ? ['push','pull','both'] : ['push','both'];
@@ -5199,7 +5199,7 @@ function applyFormRules(){
         lockSelect($('fDir'), [['pull', `单向：对方 → ${mid}（经本机中转）`]]);
       } else {
         lockSelect($('fDir'), [
-          ['pull', '单向：对方 → 本机（取回，本机不往回写）'],
+          ['pull', '单向：对方 → 本机（只往本机来，本机不往回写）'],
           ['both', '同步：两边互相对齐（只增不删，旧的留档）']
         ]);
       }
@@ -5211,7 +5211,7 @@ function applyFormRules(){
         lockSelect(sel, [['pull', `单向：${nm} → 对端（经本机中转）`]]);
       } else {
         lockSelect(sel, [
-          ['pull', `单向：${nm} → 本机（取回，本机不往回写）`],
+          ['pull', `单向：${nm} → 本机（只往本机来，本机不往回写）`],
           ['both', `同步：${nm} ↔ 本机（只增不删，旧的留档）`]
         ]);
       }
@@ -5444,10 +5444,10 @@ function onPeerChangeCore(){
       $('dstRemoteHint').textContent = '这一单经本机中转：先从对端拉下来，再传上这个远端。';
     } else {
       $('fSrcLabel').textContent = '对端上的目录（对方机器上的路径，如 /volume1/photo）';
-      $('fDstLabel').textContent = isWinHost() ? '拉到本机哪个目录（如 D:\\备份）' : '拉到本机哪个目录（容器内路径）';
+      $('fDstLabel').textContent = isWinHost() ? '具体目录（本机，如 D:\\备份）' : '具体目录（本机，容器内路径）';
       if ($('dstHint')){
         $('dstHint').style.display = '';
-        $('dstHint').textContent = '对端这个目录会拉到本机这个目录；本机目录不存在会先建好。';
+        $('dstHint').textContent = '本机这个目录不用手动建，不存在会先建好；「浏览」列的就是本机目录。';
       }
     }
     $('fDir').value = 'pull';
@@ -5464,7 +5464,7 @@ function onPeerChangeCore(){
         dfDir.value = 'pull';
         dfDir.disabled = true;
       } else {
-        const html = '<option value="pull">单向：对方 → 本机（取回，本机不往回写）</option>'
+        const html = '<option value="pull">单向：对方 → 本机（只往本机来，本机不往回写）</option>'
           + '<option value="both">同步：两边互相对齐（只增不删，旧的留档）</option>';
         const have = [...dfDir.options].map(o => o.value).join('|');
         if (have !== 'pull|both') dfDir.innerHTML = html;
@@ -5565,11 +5565,11 @@ function onPeerChangeCore(){
   if (window.peerMode){
     // 「另一台设备」当来源：左边是对端目录，右边是本机落盘目录
     if ($('fSrcLabel')) $('fSrcLabel').textContent = '对端上的目录（对方机器上的路径，如 /volume1/photo）';
-    if ($('fDstLabel')) $('fDstLabel').textContent = isWinHost() ? '拉到本机哪个目录（如 D:\\备份）' : '拉到本机哪个目录（容器内路径）';
+    if ($('fDstLabel')) $('fDstLabel').textContent = isWinHost() ? '具体目录（本机，如 D:\\备份）' : '具体目录（本机，容器内路径）';
     if ($('dstHint')){
       $('dstHint').style.display = '';
       $('dstHint').style.color = '';
-      $('dstHint').textContent = '对端这个目录会拉到本机这个目录；本机目录不存在会先建好。';
+      $('dstHint').textContent = '本机这个目录不用手动建，不存在会先建好；「浏览」列的就是本机目录。';
     }
     $('fDst').placeholder = isWinHost() ? 'D:\\备份\\照片' : '/data/backup/photos';
     $('fDir').value = 'pull';
@@ -5585,7 +5585,11 @@ const HOSTPATH_RE = /^\/(vol\d*|volume\d*|share|mnt|home|disk|sata|media)(\/|$)/
 function updatePeerDstHint(){
   const el = $('dstHint');
   if (!el || window.cloudMode || window.volMode || window.davMode) return;
-  if (isLocalTarget()) return;
+  if (dstKind() !== 'peer'){   // 目标在本机 / 盘 / 网盘时，这句“对端路径”提示是错的，别乱贴
+    el.style.color = '';
+    if (window.peerMode) el.textContent = '本机这个目录不用手动建，不存在会先建好；「浏览」列的就是本机目录。';
+    return;
+  }
   const v = ($('fDst').value || '').trim();
   if (v && HOSTPATH_RE.test(v)){
     el.style.color = 'var(--red)';
@@ -5619,7 +5623,7 @@ function onCloudDirChangeCore(){
   $('fSrc').closest('label').style.display = pull ? 'none' : '';
   $('fDst').closest('label').style.display = pull ? '' : 'none';
   if ($('fSrcLabel')) $('fSrcLabel').textContent = isWinHost() ? '本机源目录（如 D:\\照片）' : '本机源目录（容器内路径）';
-  if ($('fDstLabel')) $('fDstLabel').textContent = isWinHost() ? '拉到本机哪个目录（如 D:\\备份）' : '拉到本机哪个目录（容器内路径）';
+  if ($('fDstLabel')) $('fDstLabel').textContent = isWinHost() ? '具体目录（本机，如 D:\\备份）' : '具体目录（本机，容器内路径）';
   if ($('dstHint')){
     $('dstHint').style.display = '';
     $('dstHint').textContent = pull
@@ -5645,7 +5649,7 @@ function onDavDirChangeCore(){
   if ($('fSrcLabel')) $('fSrcLabel').textContent = both
     ? (isWinHost() ? '本机这个目录（如 D:\\照片）' : '本机这个目录（容器内路径）')
     : (isWinHost() ? '本机源目录（如 D:\\照片）' : '本机源目录（容器内路径）');
-  if ($('fDstLabel')) $('fDstLabel').textContent = isWinHost() ? '拉到本机哪个目录（如 D:\\备份）' : '拉到本机哪个目录（容器内路径）';
+  if ($('fDstLabel')) $('fDstLabel').textContent = isWinHost() ? '具体目录（本机，如 D:\\备份）' : '具体目录（本机，容器内路径）';
   if ($('dstHint')){
     $('dstHint').style.display = both ? 'none' : '';
     $('dstHint').textContent = pull
@@ -5686,8 +5690,8 @@ function setDirOptionLabels(loc){
     ? { push: '单向：源目录 → 目标目录（搬过去）',
         pull: '单向：目标目录 → 源目录（搬回来）',
         both: '同步：两边互相对齐（只增不删）' }
-    : { push: '单向：本机 → 目标（只送过去）',
-        pull: '单向：源 → 本机（只收回来）',
+    : { push: '单向：本机 → 目标（只往目标送）',
+        pull: '单向：源 → 本机（只往本机来）',
         both: '同步：两边互相对齐（只增不删）' };
   [...sel.options].forEach(o => { if (texts[o.value]) o.textContent = texts[o.value]; });
 }
@@ -5932,6 +5936,10 @@ function validateTask(){
 }
 
 async function saveTask(){
+  try { return await saveTaskCore(); }
+  catch(e){ console.error(e); toast('保存出错：' + ((e && e.message) || e), 'err'); }
+}
+async function saveTaskCore(){
   if (!validateTask()) return toast('还有几项要改一下', 'err');
   if (!cloudMode && !davMode && !volMode && dstKind() === 'peer'){
     const dv = $('fDst').value.trim();
@@ -6003,7 +6011,7 @@ async function saveTask(){
     both_policy: $('fBothPolicy').value,
     conflict_check: $('fConflict').checked,
     src_remote: peerMode ? true : false,
-    extra_targets: collectExtras(),
+    extra_targets: [],
   };
   const r = await api('/api/tasks/save', {task});
   if (!r.ok) return toast(r.error || '保存失败');
