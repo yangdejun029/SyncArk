@@ -388,6 +388,18 @@ def load_config():
         else:
             cfg[k] = base[k]
     cfg["modules"]["base"] = True          # 基础目录同步永久开着
+    # 通知渠道的老坑：早先新建渠道时前端把 id 传成空字符串，后端 setdefault 不认空值，
+    # 结果 id 一直是空的——列表里看得见、点编辑打不开、点测试发不出去。
+    # 加载时就补上，只补缺失的，不动已有 id。
+    _chans = (cfg.get("notify") or {}).get("channels") or []
+    _need = [c for c in _chans if isinstance(c, dict) and not c.get("id")]
+    if _need:
+        for _c in _need:
+            _c["id"] = new_id("ch")
+        try:
+            save_config()
+        except Exception:
+            pass
     # 总舵口子：node_id 只生成一次，之后跟着配置走（导出/恢复配置也带着，换机器才换号）
     if not cfg.get("node_id"):
         cfg["node_id"] = secrets.token_hex(8)
@@ -2270,6 +2282,19 @@ def send_to_channel(ch, text, title="同舟 SyncArk"):
 
 def notify_channels():
     n = cfg.get("notify") or {}
+    # 老版本存下来的渠道可能 id 是空的（新建时前端传了空字符串），补上并落盘，
+    # 否则列表里能看见、点编辑却打不开、测试也发不出去
+    fixed = False
+    for c in (n.get("channels") or []):
+        if isinstance(c, dict) and not c.get("id"):
+            c["id"] = new_id("ch")
+            fixed = True
+    if fixed:
+        try:
+            with cfg_lock:
+                save_config()
+        except Exception:
+            pass
     chans = [c for c in (n.get("channels") or []) if c.get("enabled", True)]
     if not chans and str(n.get("webhook", "")).strip():
         old = str(n["webhook"]).strip()
@@ -6924,7 +6949,8 @@ class Handler(BaseHTTPRequestHandler):
             with cfg_lock:
                 n = cfg.setdefault("notify", {})
                 chans = [x for x in (n.get("channels") or []) if x.get("id") != ch.get("id")]
-                ch.setdefault("id", new_id("ch"))
+                if not ch.get("id"):
+                    ch["id"] = new_id("ch")
                 ch.setdefault("name", CHANNEL_TYPES[ch["type"]]["label"])
                 ch.setdefault("enabled", True)
                 chans.append(ch)

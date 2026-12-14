@@ -4927,8 +4927,9 @@ function collectChan(){
   const params = {};
   (meta.fields||[]).forEach(([k])=>{ params[k] = ($('cf_'+k) ? $('cf_'+k).value.trim() : ''); });
   if (type !== 'generic' && $('chanFmt').value) params.format = $('chanFmt').value;
-  return {id: editingChan ? editingChan.id : '', type,
-          name: $('chanName').value.trim() || meta.label, enabled: true, params};
+  const ch = {type, name: $('chanName').value.trim() || meta.label, enabled: true, params};
+  if (editingChan && editingChan.id) ch.id = editingChan.id;   // 新建就别带空 id，否则后端所有新渠道 id 都是空的
+  return ch;
 }
 
 async function saveChan(){
