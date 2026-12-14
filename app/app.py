@@ -44,7 +44,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha136"
+APP_VERSION = "1.6.0-alpha137"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -3848,7 +3848,7 @@ def run_task(task_id, manual=False):
                     total_size = s1
 
         portable = bool(cfg.get("portable_mode"))
-        if not ok and portable and last_code == 255 and fail_kind != "hostkey":
+        if not ok and portable and last_code == 255 and fail_kind not in ("hostkey", "auth"):
             ok = True
             err = ""
             portable_wait = True
