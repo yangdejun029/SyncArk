@@ -4554,6 +4554,8 @@ function fieldPeer(field){
   const dk = dstKind();
   const pid = (dk === 'peer') ? raw : '';
   if (window.volMode) return (field === 'fDst') ? pid : '';   // 可移动介质：目标看「搬到哪台」
+  // 双对端模式：源固定是「从哪台设备上收」那台（fPeer 存的就是它），目标是本机或远端
+  if (window.peerMode) return (field === 'fDst') ? '' : ($('fPeer').value || '');
   if (dk === 'cloud' || dk === 'webdav') return '';           // 远端目标不走 SSH
   const dir = $('fDir').value;
   const onPeer = (field === 'fSrc' && dir === 'pull') || (field === 'fDst' && dir !== 'pull');
