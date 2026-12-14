@@ -335,16 +335,29 @@
   .tilefold{margin-top:10px}
   .tilefold summary{cursor:pointer;font-size:12.5px;color:var(--muted);font-weight:600;padding:4px 0}
   /* 功能模块行 */
-  .modrow{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;
-    padding:12px 14px;margin-bottom:9px;background:var(--card)}
-  .modrow .mic{font-size:19px;line-height:1.2;flex:0 0 auto}
+  .modrow{display:flex;gap:10px;align-items:center;border:1px solid var(--line);border-radius:11px;
+    padding:9px 12px;margin-bottom:7px;background:var(--card);transition:.14s}
+  .modrow:hover{border-color:#c6d4ea}
+  .modrow .mic{font-size:16px;line-height:1;flex:0 0 auto;width:20px;text-align:center}
   .modrow .mbd{flex:1;min-width:0}
-  .modrow .mnm{font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .modrow .mds{font-size:12px;color:var(--muted);margin-top:2px;line-height:1.55}
-  .modrow .mst{font-size:11.5px;font-weight:650;color:var(--muted);margin-top:5px}
+  .modrow .mnm{font-weight:700;font-size:13.2px;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .modrow .mds{display:none}
+  .modrow .mst{font-size:11.4px;font-weight:600;color:var(--muted);margin-top:1px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .modrow .mst.ok{color:var(--green)} .modrow .mst.on{color:var(--blue)}
   .modrow.locked{background:var(--bg)}
   .modrow input[type=checkbox]{width:auto;flex:0 0 auto;margin-top:3px}
+  /* 任务行：⋯ 更多菜单 */
+  .tacts{gap:6px;align-items:center}
+  .more{position:relative;display:inline-flex}
+  .btn.icon{width:32px;padding:0;font-size:15px;line-height:1}
+  .moremenu{display:none;position:absolute;right:0;top:calc(100% + 6px);z-index:30;min-width:112px;
+    background:var(--card);border:1px solid var(--line);border-radius:11px;padding:6px;
+    box-shadow:0 18px 40px -18px rgba(16,24,40,.5);flex-direction:column;gap:3px}
+  .more.open .moremenu{display:flex}
+  .moremenu .btn{justify-content:flex-start;width:100%;border:0;background:transparent;padding:7px 10px;font-size:12.6px;text-align:left}
+  .moremenu .btn:hover{background:var(--bg)}
+  .moremenu .btn.danger{color:var(--red)}
   /* 引导 */
   #onbMask .modal{width:min(620px,100%)}
   .onbstep{display:none} .onbstep.on{display:block}
@@ -623,6 +636,9 @@
 
   <!-- 配对 -->
   <section id="tab-pair" hidden>
+    <div class="setwrap"><aside class="tree" id="connTree"></aside><div class="setpane">
+      <div class="gpane" id="c-pair">
+        <div class="lead" style="margin:0 0 12px">同局域网的自动发现；跨网段走控制台配对；对方只开 SSH 时用公钥配对。</div>
     <div class="card">
       <h3>自动发现同局域网设备</h3>
       <div class="row">
@@ -667,6 +683,9 @@
       <h3 style="margin-top:22px">允许推数据到本机的设备 <span class="pill gray" id="incomingCount">0</span></h3>
       <div id="incomingList"></div>
     </div>
+      </div>
+      <div class="gpane" id="c-cloud" hidden>
+        <div class="lead" style="margin:0 0 12px">WebDAV 是别人给地址的存储，网盘走 rclone 原生后端。这里只看状态，新增和改密码在设置里。</div>
     <div class="card">
       <h3>WebDAV 服务器 <span class="pill gray" id="connDavN">0 台</span>
         <button class="btn" style="margin-left:auto" onclick="gotoStorage()">去设置里加 / 测</button></h3>
@@ -679,12 +698,17 @@
       <div class="hint" style="margin:-4px 0 10px">走 rclone 直连的那一类（OneDrive、S3、PikPak…）。阿里云盘、百度网盘、115 这类 rclone 没有原生支持，先用 OpenList 转成 WebDAV，再到「WebDAV」里添加。这里只看配了哪些，授权和测试在设置里。</div>
       <div id="connCloud"></div>
     </div>
+      </div>
+      <div class="gpane" id="c-phone" hidden>
+        <div class="lead" style="margin:0 0 12px">手机扫码就能传，不用装 App，也看不到控制台里的其他东西。</div>
     <div class="card" id="mobCard">
       <h3>手机上传 <span class="pill gray" id="mobState">—</span>
         <button class="btn" id="mobReset" style="margin-left:auto;display:none" onclick="resetMobileToken()">换一个新令牌</button></h3>
       <div class="hint" style="margin:-4px 0 10px">手机扫码就能传照片、文件进来，不用装 App，也看不到控制台里的其他东西。只在你打开「手机接入」模块后可用。</div>
       <div id="mobBody"></div>
     </div>
+      </div>
+    </div></div>
   </section>
 
   <!-- 日志 -->
@@ -1885,11 +1909,10 @@ function renderModules(){
     const on = moduleOn(k);
     const stt = moduleStatusText(k);
     const locked = !!m.always;
-    return `<div class="modrow ${locked?'locked':''}">
+    return `<div class="modrow ${locked?'locked':''}" title="${esc(m.desc||'')}">
       <div class="mic">${m.icon||''}</div>
       <div class="mbd">
         <div class="mnm">${esc(m.label||k)}${locked?'<span class="pill gray">常开</span>':''}</div>
-        <div class="mds">${esc(m.desc||'')}</div>
         <div class="mst ${stt.cls}">${esc(stt.text)}</div>
       </div>
       <label class="switch" style="gap:0">
@@ -3411,16 +3434,21 @@ async function refresh(){
     return `<div class="item ${selTasks.has(t.id)?'sel':''}">
       <div class="t"><input class="sel" type="checkbox" ${selTasks.has(t.id)?'checked':''}
           onclick="event.stopPropagation();toggleSel('${t.id}', this.checked)" title="选中后可批量操作">${esc(t.name)} ${mediaTag} ${badge}
-        <span style="margin-left:auto" class="row">
+        <span style="margin-left:auto" class="row tacts">
           ${key==='running'
             ? `<button class="btn danger" onclick="cancelTask('${t.id}')">停止</button>`
             : `<button class="btn" onclick="runTask('${t.id}')">立即同步</button>`}
           <button class="btn" onclick="togglePause('${t.id}', ${t.paused?1:0})">${t.paused?'恢复':'暂停'}</button>
-          <button class="btn" onclick="openHistory('${t.id}')">历史</button>
-          <button class="btn diagBtn" onclick="diagTask('${t.id}')">诊断</button>
-          <button class="btn" onclick="duplicateTask('${t.id}')">复制</button>
-          <button class="btn" onclick="openTask('${t.id}')">编辑</button>
-          <button class="btn danger" onclick="delTask('${t.id}')">删除</button>
+          <span class="more">
+            <button class="btn icon" title="更多" onclick="event.stopPropagation();this.parentNode.classList.toggle('open')">⋯</button>
+            <span class="moremenu" onclick="event.stopPropagation()">
+              <button class="btn ghost" onclick="this.closest('.more').classList.remove('open');openHistory('${t.id}')">历史</button>
+              <button class="btn ghost diagBtn" onclick="this.closest('.more').classList.remove('open');diagTask('${t.id}')">诊断</button>
+              <button class="btn ghost" onclick="this.closest('.more').classList.remove('open');duplicateTask('${t.id}')">复制</button>
+              <button class="btn ghost" onclick="this.closest('.more').classList.remove('open');openTask('${t.id}')">编辑</button>
+              <button class="btn ghost danger" onclick="this.closest('.more').classList.remove('open');delTask('${t.id}')">删除</button>
+            </span>
+          </span>
         </span></div>
       <div class="tsum">${t.trigger==='manual' ? '仅手动' : (t.trigger==='attach' ? '等这块盘插上就跑' : '每 '+t.interval+'s')} · 上次 ${fmtTime(t.last_run)} · ${t.last_files||0} 个文件 / ${t.last_size||'0'} · ${t.trigger==='attach' ? (volPresent(t) ? '盘在位，插着就等下一轮' : '盘现在不在位') : '下次 '+nextRunText(t, st)}</div>
       ${progress}
@@ -5528,11 +5556,39 @@ async function clearLog(){
 
 /* ---------- 导航 ---------- */
 const TABS = ['overview','tasks','pair','logs','settings'];
+
+/* ---------- 连接与存储：左树三组 ---------- */
+const CONN_GROUPS = [
+  {id:'pair', ic:'⇄', label:'配对与设备', cap:'连接'},
+  {id:'cloud', ic:'☁️', label:'网盘与 WebDAV', cap:'云与桥接'},
+  {id:'phone', ic:'📱', label:'手机上传', cap:''}
+];
+let CONN_CUR = 'pair';
+function buildConnTree(){
+  const box = $('connTree');
+  if (!box || box.dataset.built) return;
+  box.dataset.built = '1';
+  box.innerHTML = CONN_GROUPS.map(g =>
+    (g.cap ? `<div class="grp">${g.cap}</div>` : '') +
+    `<button data-g="${g.id}" onclick="setConnGroup('${g.id}')"><span>${g.ic}</span>${g.label}</button>`
+  ).join('');
+  setConnGroup(CONN_CUR, true);
+}
+function setConnGroup(gid, noScroll){
+  CONN_CUR = gid;
+  buildConnTree();
+  document.querySelectorAll('#tab-pair .gpane').forEach(g => { g.hidden = (g.id !== 'c-' + gid); });
+  document.querySelectorAll('#connTree button').forEach(b => b.classList.toggle('on', b.dataset.g === gid));
+  if (!noScroll) window.scrollTo({top: Math.max(0, $('tab-pair').getBoundingClientRect().top + window.scrollY - 66), behavior:'smooth'});
+}
+
 function showTab(name){
   // 旧的「安装」页已经并进设置，老链接 #install 自动落到设置里的安装块
   let jumpToId = '';
   if (name === 'install'){ name = 'settings'; jumpToId = 's-install'; }
   if (name === 'settings'){ setTimeout(loadSelfcheck, 60); setTimeout(initSetSpy, 80); setTimeout(loadHub, 90); setTimeout(loadAbout, 100); }
+  if (name === 'pair'){ setTimeout(buildConnTree, 30); }
+  if (name === 'settings'){ setTimeout(()=>setGroup(SET_CUR, true), 120); }
   if (!TABS.includes(name)) name = 'overview';
   document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on', x.dataset.tab===name));
   TABS.forEach(t=>{ $('tab-'+t).hidden = (t!==name); });
