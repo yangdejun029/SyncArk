@@ -44,7 +44,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha141"
+APP_VERSION = "1.6.0-alpha142"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -5237,7 +5237,8 @@ def snapshot():
         "webdav": ({"items": dav_public(),
                     "installed": bool(cloud_mod is not None and cloud_mod.bin_path())}
                    if module_on("webdav") else {"items": [], "installed": False}),
-        "mobile": ({"on": True, **mobile_conf()} if module_on("mobile") else {"on": False}),
+        "mobile": ({"on": True, **mobile_conf(), "recent": mobile_recent(3)}
+                   if module_on("mobile") else {"on": False}),
     }
 
 
