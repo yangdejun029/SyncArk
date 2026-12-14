@@ -75,7 +75,7 @@
   .hinfo.bad .disk .bar i{background:linear-gradient(90deg,var(--red),#f47174)}
   .hinfo.bad .disk b{color:var(--red)}
 
-  .pop{position:absolute;right:0;top:calc(100% + 10px);width:300px;background:var(--card);border:1px solid var(--line);
+  .pop{position:absolute;right:0;top:calc(100% + 10px);width:300px;max-width:calc(100vw - 28px);background:var(--card);border:1px solid var(--line);
     border-radius:14px;padding:14px 16px;box-shadow:0 24px 60px -22px rgba(16,24,40,.4);
     display:none;z-index:40}
   .hinfo:hover .pop,.pop.on{display:block}
@@ -207,8 +207,9 @@
     .tree button{width:auto;white-space:nowrap}
     .tree button.on::before{display:none}
     .tree .n{display:none}
-    .hinfo{gap:9px;padding:4px 10px;order:2;max-width:calc(100vw - 150px)}
-    .hinfo .host{font-size:13.5px;max-width:110px}
+    .hinfo{gap:10px;padding:5px 12px;order:2;width:100%;margin-left:0;justify-content:center;
+      border-radius:11px}
+    .hinfo .host{font-size:13.5px;max-width:150px}
     .hinfo .clock{display:none}
     .hinfo .disk{padding-left:0;border-left:0;gap:6px}
     .hinfo .disk .bar{display:none}
