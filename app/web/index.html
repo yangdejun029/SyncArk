@@ -1318,13 +1318,6 @@
       </select>
     </label>
     <div class="hint" id="dirHint" style="margin:-6px 0 12px"></div>
-    <div id="fExtraWrap" style="display:none">
-      <div class="field"><span>再备份一份到（选填，最多 3 份）</span>
-        <div id="fExtraList"></div>
-        <button class="btn" id="fExtraAdd" onclick="addExtraRow()" style="align-self:flex-start">＋ 再加一份</button>
-      </div>
-      <div class="hint" style="margin:-6px 0 12px">同一次推送会多跑几趟，把这批文件再抄一份到别的设备。只支持推送方向；副本失败不影响主目标，日志里会分开写。开跑前会顺手检查副本那台机器连不连得上、上级目录在不在。</div>
-    </div>
     <div id="fBothWrap" style="display:none">
       <label class="field"><span>两边都改过同一个文件时，听谁的</span>
         <select id="fBothPolicy" onchange="onBothPolicyChange()">
@@ -1359,7 +1352,7 @@
           <option value="pull">从网盘拉回来（网盘 → 本机）</option>
           <option value="push">传到网盘（本机 → 网盘）</option>
         </select></label>
-      <div class="hint" style="margin:-6px 0 12px">网盘这一路走 rclone。只增不删；想镜像删除，勾下面的「删除目标多余文件」。</div>
+      <div class="hint" style="margin:-6px 0 12px">网盘这一路走 rclone，默认只增不删；想连删除一起镜像，到 ③ 高级设置里勾「目标端严格镜像」。</div>
     </div>
     <div id="fDavWrap" style="display:none">
       <label class="field"><span>WebDAV 服务器</span>
@@ -1375,10 +1368,10 @@
           <option value="push">传到 WebDAV（本机 → 服务器）</option>
           <option value="both">双向：两边互相合并（不删除）</option>
         </select></label>
-      <div class="hint" style="margin:-6px 0 12px">WebDAV 是一台给了地址和账号的存储（群晖、飞牛、Alist、Nextcloud 都行）。只增不删；想镜像删除，勾下面的「删除目标多余文件」。</div>
+      <div class="hint" style="margin:-6px 0 12px">WebDAV 是一台给了地址和账号的存储（群晖、飞牛、Alist、Nextcloud 都行），默认只增不删；想连删除一起镜像，到 ③ 高级设置里勾「目标端严格镜像」。</div>
     </div>
     <label class="field" id="fPeerWrap"><span>目标设备</span><select id="fPeer" onchange="onPeerChange()"></select></label>
-    <label class="field" id="fPeerDstWrap" style="display:none"><span>收回来放到哪</span>
+    <label class="field" id="fPeerDstWrap" style="display:none"><span>目标位置（收回到哪里）</span>
       <select id="fPeerDst" onchange="onPeerDstChange()">
         <option value="local">本机目录</option>
         <option value="cloud">网盘</option>
@@ -1425,6 +1418,7 @@
     <label class="field"><span>排除规则（空格分隔）</span><input id="fExc" placeholder=".DS_Store @eaDir ._*"></label>
     <div class="switch" style="margin-bottom:10px"><input type="checkbox" id="fSkipTemp" checked onchange="$('fTempWrap').style.display=this.checked?'':'none'"><label for="fSkipTemp">跳过下载器没写完的文件（同步时不会把半截文件搬走）</label></div>
     <label class="field" id="fTempWrap"><span>不同步的扩展名（空格分隔，可加自己的）</span><input id="fTempPat" placeholder=".!qB .part .tmp .aria2"></label>
+    <div class="hint" style="margin:-6px 0 14px">内置已经挡住：qBittorrent 的 <code>.!qB</code>、uTorrent 的 <code>.!ut</code>、Transmission/Deluge 的 <code>.part</code>、aria2 的 <code>.aria2</code>、群晖 Download Station 的 <code>.downloading</code>，以及 <code>.tmp</code>。上面填的后缀会追加，只写 <code>.xxx</code> 也会自动当成 <code>*.xxx</code>。</div>
     <div class="switch" style="margin-bottom:6px"><input type="checkbox" id="fSkipJunk" checked><label for="fSkipJunk">跳过系统垃圾目录（@eaDir、#recycle、回收站、缩略图缓存等）</label></div>
     <div class="hint" style="margin:-2px 0 14px">群晖每个目录都带一个 <code>@eaDir</code> 缩略图目录，飞牛有 <code>#recycle</code>，Windows 有 <code>System Volume Information</code>。不挡掉的话，从 NAS 往别处同步会把它们一起搬走。默认挡掉，需要原样搬运时可以关。</div>
     <div class="switch" style="margin-bottom:10px"><input type="checkbox" id="fHist"><label for="fHist">记录每轮文件明细（历史里能看具体哪些文件变了）</label></div>
@@ -1433,7 +1427,6 @@
     <div class="hint" style="margin:-2px 0 12px">跨公网或链路不稳时打开，几十 G 的文件断了不用从头再来。半截文件放在 <code>.rsync-partial</code> 目录里，完成才落到正式位置。局域网里开着也没坏处，只是每轮多几次 stat。</div>
     <div class="switch" style="margin-bottom:6px"><input type="checkbox" id="fChecksum"><label for="fChecksum">按文件内容校验（慢一些，但 U 盘、FAT32 盘不出错判）</label></div>
     <div class="hint" style="margin:-2px 0 12px">FAT32 / exFAT 盘的时间戳只有 2 秒精度，经常出现「大小一样、时间差两秒」被判成改过、每轮重传一遍。打开后改成逐文件比对内容，代价是每轮要完整读一遍源和目标，几万个小文件会明显变慢。只在时间戳不可靠的盘上开。</div>
-    <div class="hint" style="margin:-6px 0 14px">内置已经挡住：qBittorrent 的 <code>.!qB</code>、uTorrent 的 <code>.!ut</code>、Transmission/Deluge 的 <code>.part</code>、aria2 的 <code>.aria2</code>、群晖 Download Station 的 <code>.downloading</code>，以及 <code>.tmp</code>。上面填的后缀会追加，只写 <code>.xxx</code> 也会自动当成 <code>*.xxx</code>。</div>
     <label class="field"><span>传输压缩</span>
       <select id="fCompress">
         <option value="">不压缩（局域网推荐，省 CPU）</option>
@@ -1449,7 +1442,7 @@
       </select>
     </label>
     <label class="field"><span>限速（留空不限）</span><input id="fBw" placeholder="填 500 就是 500KB/s，也可以写 10M、1G"></label>
-    <div class="switch" style="margin-bottom:10px"><input type="checkbox" id="fDel"><label for="fDel">目标端严格镜像（源端删除的文件，对方也删）</label></div>
+    <div class="switch" style="margin-bottom:10px"><input type="checkbox" id="fDel"><label for="fDel">严格镜像：源端删掉的文件，目标端也删</label></div>
     <div class="switch" style="margin-bottom:10px"><input type="checkbox" id="fKeep" onchange="onKeepChange()"><label for="fKeep">保留历史版本（被覆盖或删除的文件留档，可随时翻回）</label></div>
     <label class="field" id="fKeepDaysWrap" style="display:none"><span>留档保留天数</span><input id="fKeepDays" value="7"></label>
     <div class="switch" style="margin-bottom:18px"><input type="checkbox" id="fOn" checked><label for="fOn">启用</label></div>
@@ -4067,10 +4060,6 @@ function openTask(id, fromVolume){
   $('fExc').value = t?t.excludes:'.DS_Store @eaDir ._*';
   $('fBw').value = t?(t.bwlimit||''):'';
   $('fDir').value = t ? (t.direction || 'push') : 'push';
-  if ($('fExtraList')){
-    renderExtraRows((t && (t.extra_targets || [])) || []);
-    onExtraChange();
-  }
   $('fBothPolicy').value = (t && t.both_policy) || 'newer';
   $('fConflict').checked = t ? (t.conflict_check !== false) : true;
   $('fWinFrom').value = (t && t.window_from) || '';
@@ -4128,6 +4117,7 @@ function openTask(id, fromVolume){
     onDavDirChange();
   }
   $('fVolWrap').style.display = volMode ? '' : 'none';
+  restoreDirOptions();
   $('fPeerWrap').style.display = '';
   if (volMode){
     const vols = (S.volumes || S.agent_volumes || []);
@@ -4181,13 +4171,29 @@ function openTask(id, fromVolume){
     onPeerChange();
   }
   if (peerMode){
-    // 从对端拉：方向固定「拉取」，用户只需要说清两边目录
-    $('fDir').value = 'pull';
+    // 从对端拉：顺序改成「哪台设备 → 对方目录 → 方向 → 本机目录」
     $('fPeerWrap').querySelector('span').textContent = '从哪台设备上收';
+    var srcLabel = $('fSrc').closest('label');
+    if (srcLabel && $('fPeerWrap').nextElementSibling !== srcLabel)
+      srcLabel.parentNode.insertBefore($('fPeerWrap'), srcLabel);
     onPeerChange();
+    $('fDir').value = 'pull';
+    onDirChange();
+  } else {
+    // 其它模式：设备选择回到「方向」下面，作为目标设备
+    var dstWrap = $('fPeerDstWrap');
+    if (dstWrap && $('fPeerWrap').nextElementSibling !== dstWrap)
+      dstWrap.parentNode.insertBefore($('fPeerWrap'), dstWrap);
+    $('fPeerWrap').querySelector('span').textContent = '目标设备';
   }
   updateTwinBtn();
   validateTask();
+  if (!t){
+    // 新建时别一上来就满屏红字：等用户动手填了再报
+    $('fName').classList.remove('bad');
+    if ($('fErr')){ $('fErr').classList.remove('on'); $('fErr').innerHTML = ''; }
+    if ($('fSave')) $('fSave').disabled = false;
+  }
   $('mask').classList.add('on');
 }
 function closeModal(){ $('mask').classList.remove('on'); }
@@ -5064,6 +5070,18 @@ function onPeerDstChange(){
   validateTask();
 }
 
+/* 「另一台设备当来源」时方向锁成「拉取」；退出这个模式要把三个方向还回去 */
+function restoreDirOptions(){
+  const df = $('fDir');
+  if (!df) return;
+  const want = ['push','pull','both'];
+  const have = [...df.options].map(o=>o.value);
+  if (have.length === 3 && want.every((v,i)=>have[i]===v)) return;
+  df.innerHTML = `<option value="push">推送：本机 → 对方</option>
+    <option value="pull">拉取：对方 → 本机</option>
+    <option value="both">双向：两边都同步</option>`;
+}
+
 function onPeerChange(){
   const dk = dstKind();
   if (window.peerMode){
@@ -5088,6 +5106,16 @@ function onPeerChange(){
       }
     }
     $('fDir').value = 'pull';
+    const dfDir = $('fDir');
+    if (dfDir){
+      if (dfDir.options.length !== 1 || dfDir.options[0].value !== 'pull')
+        dfDir.innerHTML = '<option value="pull">拉取：对方 → 本机（取回到本地）</option>';
+      dfDir.closest('label').style.display = '';
+    }
+    if ($('dirHint')){
+      $('dirHint').style.display = '';
+      $('dirHint').textContent = '对方那台的目录原样拉到本机这个目录；对方删了东西本机不跟着删。';
+    }
     validateTask();
     return;
   }
@@ -5141,7 +5169,7 @@ function onPeerChange(){
   const loc = isLocalTarget();
   const dirField = $('fDir') ? $('fDir').closest('label') : null;
   setDirOptionLabels(isLocalTarget());
-  if (dirField) dirField.style.display = (window.volMode || window.peerMode) ? 'none' : '';   // 盘只有"搬出去"一个方向
+  if (dirField) dirField.style.display = window.volMode ? 'none' : '';   // 盘只有"搬出去"一个方向；对端当来源时方向要露出来（锁成拉取）
   if ($('dirHint')) $('dirHint').style.display = window.volMode ? 'none' : '';
   onDirChange();
   if (window.volMode){
@@ -5286,67 +5314,35 @@ function extraPeerOptions(cur){
     `<option value="${p.id}"${p.id===cur?' selected':''}>${esc(p.name)}</option>`).join('');
 }
 
-/* 一对多：最多 3 行，每行一台设备 + 一个目录 */
-function addExtraRow(peerId, dst){
-  const list = $('fExtraList');
-  if (!list || list.children.length >= 3) return;
-  const row = document.createElement('div');
-  row.className = 'row';
-  row.style.cssText = 'gap:8px;margin-bottom:8px;align-items:center';
-  row.innerHTML = `<select onchange="onExtraRowChange()" style="flex:0 0 34%">${extraPeerOptions(peerId||'')}</select>
-    <input placeholder="对方上的目录，例如 /data/photo-backup" value="${esc(dst||'')}" style="flex:1">
-    <button class="btn danger" onclick="this.parentElement.remove();onExtraRowChange()" style="white-space:nowrap">去掉</button>`;
-  list.appendChild(row);
-  onExtraRowChange();
-}
-
-function renderExtraRows(list){
-  const box = $('fExtraList');
-  if (!box) return;
-  box.innerHTML = '';
-  (list || []).slice(0,3).forEach(x=>addExtraRow(x.peer_id, x.dst));
-}
-
-function collectExtras(){
-  const box = $('fExtraList');
-  if (!box) return [];
-  const out = [];
-  box.querySelectorAll('.row').forEach(r=>{
-    const sel = r.querySelector('select'), inp = r.querySelector('input');
-    const pid = sel ? sel.value : '', dst = inp ? inp.value.trim() : '';
-    if (pid && dst) out.push({peer_id: pid, dst});
-  });
-  return out.slice(0,3);
-}
-
-function onExtraRowChange(){
-  const box = $('fExtraList');
-  if ($('fExtraAdd')) $('fExtraAdd').style.display = (box && box.children.length >= 3) ? 'none' : '';
-}
-
-function onExtraChange(){
-  const wrap = $('fExtraWrap');
-  if (!wrap) return;
-  wrap.style.display = ($('fDir').value === 'push') ? '' : 'none';
-  onExtraRowChange();
-}
-
 function onBothPolicyChange(){
   const p = $('fBothPolicy').value;
   $('fConflict').disabled = (p !== 'newer');
   if (p !== 'newer') $('fConflict').checked = false;
 }
 
+/* 本机当源/本机当目标的普通任务里，设备下拉要么是「目标设备」、要么是「从哪台取」，
+   位置也得跟着走：取回时它在源目录上面，推送/双向时它在方向下面。 */
+function placePeerWrap(srcSide){
+  const w = $('fPeerWrap');
+  if (!w) return;
+  if (window.peerMode || window.cloudMode || window.davMode || window.volMode) return;
+  w.querySelector('span').textContent = srcSide ? '从哪台设备上取' : '目标设备';
+  const srcLab = $('fSrc').closest('label');
+  if (!srcLab) return;
+  const anchor = srcSide ? srcLab : ($('fPeerDstWrap') || $('fDst').closest('label'));
+  if (w.nextElementSibling !== anchor && anchor && anchor.parentNode)
+    anchor.parentNode.insertBefore(w, anchor);
+}
+
 function onDirChange(){
   const d = $('fDir').value;
   if ($('fBothWrap')) $('fBothWrap').style.display = (d === 'both') ? '' : 'none';
-  onExtraChange();
   onBothPolicyChange();
   const del = $('fDel');
   const locDir = isLocalTarget();
   const hints = {
-    push: '本机是源。对方严格跟随本机，本机删了对方也删（只有勾了下面那项才会删）。',
-    pull: '本机是目标，从对方那台把文件取回来；对方保持原样，本机只落盘。',
+    push: '本机是源，只往对方送；对方多出来的文件不动，本机删了对方也不删。要严格镜像，到 ③ 高级设置里勾「目标端严格镜像」。',
+    pull: '对方是源，只往本机取；对方那边保持原样。要严格镜像，到 ③ 高级设置里勾「目标端严格镜像」。',
     both: '两边互相同步：只传更新的版本，绝不删除文件；被覆盖的旧版本自动留档到 .lan-sync-archive/<时间>，默认保留 7 天。'
   };
   if (locDir){
@@ -5354,10 +5350,14 @@ function onDirChange(){
     hints.pull = '本机内部取回：目标目录 → 源目录，方向反过来，把目标里的东西搬回源。';
     hints.both = '本机内部合并：两边只传更新的版本，从不删除；谁新用谁。';
   }
-  $('dirHint').textContent = hints[d] || '';
+  $('dirHint').textContent = window.peerMode
+    ? '对方那台的目录原样拉到本机这个目录；对方删了东西本机不跟着删。'
+    : (hints[d] || '');
   const srcIsPeer = (d === 'pull' && !locDir);
   $('fSrcLabel').textContent = srcIsPeer ? '源目录（对端机器上，「浏览」会连到对方）' : (isWinHost() ? '源目录（本机路径，如 D:\\照片）' : '源目录（本机，容器内路径）');
   $('fDstLabel').textContent = srcIsPeer ? (isWinHost() ? '目标目录（本机路径，如 D:\\备份）' : '目标目录（本机，容器内路径）') : '目标目录（对端机器上，「浏览」会连到对方）';
+  placePeerWrap(srcIsPeer);
+  updateSrcMountHint();
   $('dstHint').textContent = srcIsPeer
     ? '「浏览」列的是本机目录。想按对端路径原样取回，点右边的「在本机建同名目录」。'
     : '「浏览」会连到对端那台机器上列目录，选的是对方的路径。对端没建这个目录时点「在对端建同名目录」。';
@@ -5375,7 +5375,8 @@ function updateSrcMountHint(){
   const el = $('srcMountHint');
   if (!el) return;
   const kind = ($('fSrcKind') || {}).value || 'local';
-  const show = kind === 'local' && !window.volMode && !window.cloudMode && !window.davMode;
+  const srcOnPeer = ($('fDir') || {}).value === 'pull' && !isLocalTarget();  // 取回时源在对端，本机挂载说明放这儿就是错的
+  const show = kind === 'local' && !srcOnPeer && !window.volMode && !window.cloudMode && !window.davMode;
   el.style.display = show ? '' : 'none';
   if (!show) return;
   if (isWinHost()){
@@ -5390,9 +5391,8 @@ function updateSrcMountHint(){
     }
     return;
   }
-  el.innerHTML = '同舟跑在容器里，本机能看到的只有<strong>挂载进容器的目录</strong>。NAS 上默认只挂了一个数据目录：群晖是 <code>/volume1/docker/syncark/data</code>、飞牛是 <code>/vol1/syncark/data</code>，容器里都叫 <code>/data</code>。'
-    + '想把 NAS 上其它共享文件夹也当源，启动容器时再加一个挂载，例如 <code>-v /volume1/photo:/photo</code>，然后这里写 <code>/photo/...</code>。'
-    + '已经挂进来的目录，也可以到设置 →「本机可浏览的目录」里加一行，让它出现在「浏览」里。';
+  el.innerHTML = '同舟在容器里跑，只认<strong>挂载进来的目录</strong>（NAS 上默认就一个，容器里叫 <code>/data</code>）。'
+    + '要同步 NAS 上别的共享文件夹，启动时加一个挂载，例如 <code>-v /volume1/photo:/photo</code>，这里再写 <code>/photo/…</code>。';
 }
 
 function validateTask(){
