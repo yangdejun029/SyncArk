@@ -44,7 +44,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha135"
+APP_VERSION = "1.6.0-alpha136"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -1787,6 +1787,11 @@ def remote_isdir(peer, path):
     # 否则用户会被误导去反复改路径（真机踩过：密钥对不上了还报"对端没有这个目录"）。
     raw = (err or out or "无输出").replace("\n", " ")[:200]
     low = raw.lower()
+    if "host key verification failed" in low or "identification has changed" in low:
+        raise RuntimeError(
+            f"对端 {peer.get('name')} 的 SSH 主机指纹变了（{peer.get('host')}:{peer.get('port')}）。"
+            f"通常是那台机器重装过或容器重建过；确认是自己的机器就点任务卡上的「信任新指纹」。"
+            f"原始报错：{raw}")
     if "permission denied" in low or "publickey" in low or "unable to negotiate" in low:
         raise RuntimeError(
             f"连不上对端 {peer.get('name')}：SSH 密钥被拒绝（{peer.get('host')}:{peer.get('port')}）。"
@@ -2722,6 +2727,11 @@ def mark_failed(task, result, msg):
             task["last_run"] = time.time()
             task["last_result"] = result
             task["last_error"] = msg[:200]
+            if result == "ok":
+                task["last_kind"] = ""
+            else:
+                k, _h = _classify_ssh_error(msg or "")
+                task["last_kind"] = k if k != "other" else ""
             save_config()
     except Exception:
         pass
@@ -3632,6 +3642,7 @@ def run_task(task_id, manual=False):
 
         total_files, total_size, last_code, ok, err = 0, "0", 0, True, ""
         fail_kind = ""
+        tail = ""
         deleted_total = 0
         stats_seen = False
         hist_items = []
@@ -3850,6 +3861,12 @@ def run_task(task_id, manual=False):
             task_cfg["last_files"] = total_files
             task_cfg["last_size"] = total_size
             task_cfg["last_code"] = last_code
+            if ok:
+                fail_kind = ""
+            elif not fail_kind:
+                # 有些失败不是 rsync 返回的 255（比如预检阶段直接抛错），从文字里再认一次
+                _k, _h = _classify_ssh_error((err or "") + "\n" + (tail or ""))
+                fail_kind = _k if _k != "other" else ""
             task_cfg["last_kind"] = "" if ok else fail_kind
             task_cfg["last_error"] = "" if ok else (err or "同步失败")
             save_config()

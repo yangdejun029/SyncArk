@@ -1961,6 +1961,33 @@ function renderModules(){
   renderPresets();
 }
 
+/* 任务卡上的「连不上对端」提示条：指纹变了给一键信任，密钥被拒给重新配对入口 */
+function taskFixBar(t){
+  const err = t.last_error || '';
+  const kind = t.last_kind || (/host key verification failed|identification has changed/i.test(err) ? 'hostkey'
+              : (/密钥被拒绝|permission denied|publickey/i.test(err) ? 'auth' : ''));
+  if (kind === 'hostkey'){
+    return `
+      <div class="fixbar">
+        <span>⚠ 对端主机指纹变了<em>——那台机器多半重装过或容器重建过。确认是你自己的机器，就点右边信任新指纹。</em></span>
+        <span class="row" style="gap:6px;margin-left:auto">
+          <button class="btn primary" onclick="trustNewHostKey('${t.id}','${t.peer_id||''}')">信任新指纹</button>
+          <button class="btn ghost" onclick="diagTask('${t.id}')">看诊断</button>
+        </span>
+      </div>`;
+  }
+  if (kind === 'auth'){
+    return `
+      <div class="fixbar">
+        <span>⚠ 对端不接受本机的密钥<em>——两边密钥对不上了。点诊断，照着里面的提示重新配对一次就能恢复。</em></span>
+        <span class="row" style="gap:6px;margin-left:auto">
+          <button class="btn primary" onclick="diagTask('${t.id}')">去诊断</button>
+        </span>
+      </div>`;
+  }
+  return '';
+}
+
 /* 连接与存储页：WebDAV / 网盘只看状态，管理动作都跳去设置里 */
 function renderConnStorage(){
   const mods = S.modules || {};
@@ -3491,14 +3518,7 @@ async function refresh(){
           </span>
         </span></div>
       <div class="tsum">${t.trigger==='manual' ? '仅手动' : (t.trigger==='attach' ? '等这块盘插上就跑' : '每 '+t.interval+'s')} · 上次 ${fmtTime(t.last_run)} · ${t.last_files||0} 个文件 / ${t.last_size||'0'} · ${t.trigger==='attach' ? (volPresent(t) ? '盘在位，插着就等下一轮' : '盘现在不在位') : '下次 '+nextRunText(t, st)}</div>
-      ${(t.last_kind === 'hostkey' || /host key verification failed|identification has changed/i.test(t.last_error||'')) ? `
-      <div class="fixbar">
-        <span>⚠ 对端的主机指纹和上次不一样了<em>——通常是那台机器重装或容器重建过。确认那台机器是你自己的，就点右边信任新指纹。</em></span>
-        <span class="row" style="gap:6px;margin-left:auto">
-          <button class="btn primary" onclick="trustNewHostKey('${t.id}','${t.peer_id||''}')">信任新指纹</button>
-          <button class="btn ghost" onclick="diagTask('${t.id}')">看诊断</button>
-        </span>
-      </div>` : ''}
+      ${taskFixBar(t)}
       ${progress}
       <div class="tbody ${open ? '' : 'hide'}">
         ${routeHtml(t, peer)}
