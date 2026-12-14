@@ -1818,10 +1818,19 @@ function toggleTheme(){
 applyTheme(localStorage.getItem('ls-theme') || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
 
 let loginFails = 0;
+let authWall = false;   // 卡在登录页时停掉后台轮询，免得每 3 秒重弹一次登录框、抢走打字光标
 function showLogin(nodeName){
-  $('loginMask').classList.add('on');
+  const mask = $('loginMask');
   if (nodeName) $('loginNode').textContent = nodeName + ' · 需要登录';
-  setTimeout(()=>{ const el = $('loginUser').value ? $('loginPass') : $('loginUser'); el && el.focus(); }, 80);
+  if (authWall && mask.classList.contains('on')) return;   // 已经弹着了：只更新机器名，不重建、不抢焦点
+  authWall = true;
+  mask.classList.add('on');
+  // 只在还没人打字的时候给个默认焦点：用户名已填就落到密码，否则落在用户名
+  setTimeout(()=>{
+    if (document.activeElement && mask.contains(document.activeElement)) return;
+    const el = $('loginUser').value ? $('loginPass') : $('loginUser');
+    el && el.focus();
+  }, 80);
 }
 async function doLogin(){
   $('loginErr').textContent = '';
@@ -1837,6 +1846,7 @@ async function doLogin(){
   }
   $('loginPass').value = '';
   loginFails = 0;
+  authWall = false;
   $('loginMask').classList.remove('on');
   refresh();
 }
@@ -3461,6 +3471,7 @@ async function onbGo(where){
 
 /* ---------- 登录/刷新 ---------- */
 async function refresh(){
+  if (authWall) return;          // 没登录就别再打接口了，登录成功后会自己刷一次
   S = await api('/api/state');
   if (!S || S.auth_required) return;
   $('hdrNode').textContent = S.node_name;
