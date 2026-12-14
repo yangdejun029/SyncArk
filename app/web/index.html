@@ -165,6 +165,7 @@
   .iconbtn{margin-left:auto;border:1px solid var(--line);background:var(--card);color:var(--muted);
     width:34px;height:34px;border-radius:10px;cursor:pointer;font-size:15px}
 
+  header .iconbtn{margin-left:0;flex:none}
   /* ===== 顶部横向导航（对齐预览稿） ===== */
   header{gap:16px;padding:10px 22px;align-items:center;flex-wrap:nowrap}
   .hstatus .selfchip{min-width:0}
@@ -457,11 +458,23 @@
     .hinfo{order:1;gap:8px;padding:5px 10px;width:auto;margin-left:auto;justify-content:flex-start;flex:none;min-width:0}
   }
   @media(max-width:560px){
-    .hstatus{flex-wrap:wrap;row-gap:6px;justify-content:flex-end}
-    .selfchip{max-width:46vw}
+    /* 手机端顶栏：品牌+主题钮一行，本机/时间/磁盘合并成一条居中状态条，导航独占一行 */
+    header{display:grid;grid-template-columns:1fr auto;
+      grid-template-areas:"brand theme" "status status" "nav nav";row-gap:8px;column-gap:8px;padding:10px 12px}
+    .navbrand{grid-area:brand;justify-self:start}
+    .iconbtn{grid-area:theme;justify-self:end;margin:0;width:32px;height:32px}
+    nav{grid-area:nav;width:100%;flex-wrap:nowrap;justify-content:space-between;gap:2px;overflow-x:auto}
+    nav button{font-size:13px;padding:7px 6px}
+    .hstatus{grid-area:status;display:flex;flex-wrap:nowrap;align-items:center;justify-content:center;
+      gap:8px;width:100%;margin:0}
+    .selfchip{max-width:none;flex:0 1 auto;min-width:0;padding:5px 10px;gap:8px}
+    .selfchip b{font-size:14.5px}
     .selfchip em{white-space:nowrap}
-    .hinfo{flex:1 1 100%;margin-left:0;justify-content:center;order:4}
-    .hinfo .disk{padding-left:0;border-left:0;gap:6px}
+    .hinfo{flex:0 0 auto;margin-left:0;order:0;justify-content:center;padding:0 2px;gap:9px;
+      border:0;background:transparent;box-shadow:none}
+    .hinfo .clock{font-size:13px}
+    .hinfo .clock em{display:none}
+    .hinfo .disk{padding-left:8px;border-left:1px solid var(--line);gap:6px}
     .hinfo .disk .bar{display:none}
     .hinfo .disk::before{content:"";width:8px;height:8px;border-radius:50%;flex:0 0 auto;
       background:var(--green);box-shadow:0 0 0 3px rgba(37,160,90,.16)}
@@ -469,6 +482,14 @@
     .hinfo.bad .disk::before{background:var(--red);box-shadow:0 0 0 3px rgba(224,71,76,.18)}
     .hinfo .clock{font-size:13.5px}
     .hinfo .disk b{font-size:12px}
+    /* 任务中心工具条：搜索占满一行，两个下拉并排，不再挤掉一行 */
+    #tab-tasks h3{flex-wrap:wrap}
+    #taskActs{width:100%;display:grid;grid-template-columns:1fr 1fr 1.15fr;gap:8px;margin-top:8px}
+    #taskActs .btn{width:100%;padding:8px 6px;font-size:12.5px}
+    #taskActs .btn.primary{order:0;grid-column:auto}
+    #taskBar{display:grid;grid-template-columns:1fr 1fr}
+    #taskBar #taskSearch{grid-column:1/-1;width:100% !important;min-width:0 !important}
+    #taskBar select{width:100% !important;min-width:0 !important}
     .hpop{left:50% !important;right:auto !important;top:50% !important;transform:translate(-50%,-50%);
       width:calc(100vw - 40px);max-width:360px}
   }
@@ -580,8 +601,8 @@
     </div>
   </div>
   <span class="pill gray" id="hdrIp">—</span>
-  <button class="iconbtn" id="themeBtn" onclick="toggleTheme()" title="切换深色 / 浅色">◐</button>
   </div>
+  <button class="iconbtn" id="themeBtn" onclick="toggleTheme()" title="切换深色 / 浅色">◐</button>
 </header>
 <div class="mask hpopmask" id="hMask"></div>
 <div class="hpop" id="hPop">
@@ -657,14 +678,14 @@
     <div class="card">
       <h3 style="justify-content:space-between">
         <span>任务中心</span>
-        <span class="row" style="gap:6px">
+        <span class="row" id="taskActs" style="gap:6px">
           <button class="btn" onclick="exportTasks()">导出配置</button>
           <button class="btn" onclick="$('importFile').click()">导入配置</button>
           <input type="file" id="importFile" accept=".json,application/json" style="display:none" onchange="importTasks(this)">
           <button class="btn primary" onclick="openTask()">+ 新建任务</button>
         </span>
       </h3>
-      <div class="row" style="gap:8px;margin:4px 0 10px">
+      <div class="row" id="taskBar" style="gap:8px;margin:4px 0 10px">
         <input id="taskSearch" placeholder="搜索任务名或路径" oninput="onTaskSearch()" style="flex:1;min-width:160px">
         <select id="taskMedia" onchange="onTaskMedia()" style="width:auto;min-width:120px"></select>
         <select id="taskSort" onchange="onTaskSort()" style="width:auto;min-width:120px" title="任务排序">
