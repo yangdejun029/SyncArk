@@ -90,21 +90,21 @@ docker run -d --name syncark-hub --restart unless-stopped \
 
 前提是路由器把 **80 和 443** 都映射到这台机器，并且域名的 A 记录指向你家公网 IP（动态 IP 用 DDNS 客户端自动更新）。证书签下来了就访问 `https://你的域名`，不用带端口。局域网里照旧用 `http://机器IP:18443`，两条路都能进。
 
-**运营商封了 80/443？**（国内宽带很常见）改用 DNS 验证签证书，只映射一个高端口就行，路由器上把 `8443` 指到这台机器：
+**运营商封了 80/443？**（国内宽带很常见）改用 DNS 验证签证书，不用 80/443、也不用再开口子——沿用已经映射好的 `18443` 给 HTTPS，局域网那一路换到 `18440`：
 
 ```bash
 sudo mkdir -p /opt/syncark-hub/config && \
 docker run -d --name syncark-hub --restart unless-stopped \
-  -p 8443:8443 -p 18443:18443 \
-  -e TZ=Asia/Shanghai -e SYNCARK_ROLE=hub -e WEB_PORT=18443 \
-  -e HUB_PUBLIC=1 -e HUB_TLS=1 -e HUB_TLS_PORT=8443 -e HUB_DOMAIN=home.example.com \
+  -p 18443:18443 -p 18440:18440 \
+  -e TZ=Asia/Shanghai -e SYNCARK_ROLE=hub -e WEB_PORT=18440 -e HUB_PORT=18440 \
+  -e HUB_PUBLIC=1 -e HUB_TLS=1 -e HUB_TLS_PORT=18443 -e HUB_DOMAIN=home.example.com \
   -e HUB_DNS=alidns -e ALIYUN_ACCESS_KEY_ID=你的AK -e ALIYUN_ACCESS_KEY_SECRET=你的SK \
   -e HUB_ADMIN_PASSWORD=改成你的密码 \
   -v /opt/syncark-hub/config:/config \
   ghcr.io/yangdejun029/syncark:latest
 ```
 
-AK/SK 去阿里云「访问控制 RAM」建一个只有 `AliyunDNSFullAccess` 权限的子账号拿，别用主账号的。之后访问 `https://你的域名:8443`。
+AK/SK 去阿里云「访问控制 RAM」建一个只有 `AliyunDNSFullAccess` 权限的子账号拿，别用主账号的。之后外面访问 `https://你的域名:18443`，局域网用 `http://机器IP:18440`。
 
 > 群晖、飞牛的 docker 命令通常要 `sudo`，先 `sudo -i` 再粘。
 

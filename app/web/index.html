@@ -2606,12 +2606,12 @@ function insHubCmdText(){
   const sk = ($('insHubSk') && $('insHubSk').value.trim()) || '';
   const tls = !!domain;
   const dns = tls && !!ak && !!sk;
-  const ports = dns ? '-p 8443:8443 -p 18443:18443'
+  const ports = dns ? '-p 18443:18443 -p 18440:18440'
               : (tls ? '-p 80:80 -p 443:443 -p 18443:18443' : '-p 18443:18443');
   const extra = tls
     ? `  -e HUB_PUBLIC=1 -e HUB_TLS=1 -e HUB_DOMAIN=${domain} \\\n`
       + (dns
-          ? `  -e HUB_TLS_PORT=8443 -e HUB_DNS=alidns \\\n  -e ALIYUN_ACCESS_KEY_ID=${ak} \\\n  -e ALIYUN_ACCESS_KEY_SECRET=${sk} \\\n`
+          ? `  -e WEB_PORT=18440 -e HUB_PORT=18440 -e HUB_TLS_PORT=18443 \\\n  -e HUB_DNS=alidns \\\n  -e ALIYUN_ACCESS_KEY_ID=${ak} \\\n  -e ALIYUN_ACCESS_KEY_SECRET=${sk} \\\n`
           : (mail ? `  -e HUB_ACME_EMAIL=${mail} \\\n` : ''))
     : '';
   return `sudo mkdir -p /opt/syncark-hub/config && \\
