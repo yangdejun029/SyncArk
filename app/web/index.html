@@ -217,6 +217,8 @@
   #scCard h3 .ttl{white-space:nowrap}
   #scCard h3 .acts{display:flex;gap:6px;flex:none}
   #scCard h3 .pill{flex:none}
+  /* 标题里的小灰标：别被 flex 压成圆点，保持胶囊形状 */
+  .card h3 .pill{flex:none;white-space:nowrap;max-width:60%;overflow:hidden;text-overflow:ellipsis}
   @media(max-width:900px){
     #scCard h3{flex-wrap:wrap;row-gap:8px}
     #scCard h3 .ofsum{order:2;width:auto;margin:0;font-size:12px}
@@ -517,10 +519,13 @@
 .tbody-row .act .btn{padding:4px 10px;font-size:12.5px}
 @media (max-width:760px){
   .thead{display:none}
-  .tbody-row{grid-template-columns:1fr auto;grid-template-areas:"nm st" "dr dr" "lst lst" "act act";row-gap:4px}
+  .tbody-row{grid-template-columns:1fr auto;grid-template-areas:"nm st" "dr lst" "act act";
+    row-gap:6px;column-gap:10px;padding:10px 12px}
   .tbody-row .nm{grid-area:nm} .tbody-row .dr{grid-area:dr}
-  .tbody-row .lst{grid-area:lst} .tbody-row .act{grid-area:act;justify-content:flex-start;margin-top:4px}
+  .tbody-row .lst{grid-area:lst;text-align:right}
+  .tbody-row .act{grid-area:act;justify-content:flex-start;margin-top:2px}
   .tbody-row .st{grid-area:st}
+  .tbody-row .nm .name{white-space:normal;line-height:1.35}
 }
 
 
@@ -5783,7 +5788,7 @@ const TABS = ['overview','tasks','pair','logs','settings'];
 /* ---------- 连接与存储：左树三组 ---------- */
 const CONN_GROUPS = [
   {id:'pair', ic:'⇄', label:'配对与设备', cap:'连接'},
-  {id:'disk', ic:'🖴', label:'移动介质', cap:'连接'},
+  {id:'disk', ic:'🖴', label:'移动介质', cap:''},
   {id:'cloud', ic:'☁️', label:'网盘与 WebDAV', cap:'云与桥接'},
   {id:'phone', ic:'📱', label:'手机上传', cap:''}
 ];
