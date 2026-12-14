@@ -86,6 +86,12 @@
          background-size:40px 100%;animation:mv .9s linear infinite}
   @keyframes mv{from{background-position:0 0}to{background-position:40px 0}}
   .empty{color:var(--muted);font-size:13px;padding:16px 0;text-align:center}
+  .sysbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 14px;padding:8px 12px;
+    background:var(--card);border:1px solid var(--line);border-radius:12px;font-size:12.5px;color:var(--muted)}
+  .sysbar b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+  .sysbar .sp{width:1px;height:13px;background:var(--line)}
+  .sysbar .bad{color:var(--red);font-weight:600}
+  .sysbar .warn{color:var(--amber);font-weight:600}
   .mask{position:fixed;inset:0;background:var(--mask);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);
     display:none;place-items:center;z-index:50;padding:28px}
   .mask.on{display:grid}
@@ -410,6 +416,7 @@
 <main>
   <!-- 概览 -->
   <section id="tab-overview">
+    <div class="sysbar" id="sysBar">读取本机状态…</div>
     <div class="card" id="updCard" style="display:none;border-left:3px solid var(--blue)">
       <h3>有新版本 <span class="pill gray" id="updVer" style="margin-left:auto"></span>
         <button class="btn" onclick="checkUpdate(true)">再查一次</button></h3>
@@ -577,6 +584,11 @@
   
 
   <section id="tab-logs" hidden>
+    <div class="subnav" id="logNav">
+      <button class="on" id="ltab-log" onclick="switchLogTab('log')">运行日志</button>
+      <button id="ltab-hist" onclick="switchLogTab('hist')">同步历史</button>
+    </div>
+    <div id="logsPane">
     <div class="card">
       <h3 style="justify-content:space-between">
         <span>运行日志</span>
@@ -597,6 +609,25 @@
       </div>
       <div class="hint" id="logStat" style="margin:0 0 8px">—</div>
       <pre class="log" id="logBox" style="max-height:520px">加载中…</pre>
+    </div>
+    </div>
+    <div id="histPane" hidden>
+      <div class="card">
+        <h3 style="justify-content:space-between">
+          <span>同步历史 <span class="pill gray" id="histAllN" style="margin-left:8px">—</span></span>
+          <span class="row" style="gap:6px">
+            <select id="histAllTask" style="width:auto" onchange="loadHistAll()"></select>
+            <button class="btn" onclick="loadHistAll()">刷新</button>
+          </span>
+        </h3>
+        <div class="logbar">
+          <input id="histAllQ" placeholder="搜任务名、错误、文件名" style="flex:1;min-width:160px" oninput="renderHistAll()">
+          <label class="switch" style="gap:6px"><input type="checkbox" id="histAllFail" onchange="renderHistAll()" style="width:auto"><span>只看失败</span></label>
+          <label class="switch" style="gap:6px"><input type="checkbox" id="histAllFiles" style="width:auto"><span>列出文件</span></label>
+        </div>
+        <div class="hint" id="histAllStat" style="margin:0 0 8px">加载中…</div>
+        <div id="histAllBody"></div>
+      </div>
     </div>
   </section>
 
@@ -2479,6 +2510,67 @@ function insCompose(){
       - ${dir}/ssh:/ssh${insUsbPaths().map(p=>`\n      - ${p}:${p}:rslave`).join('')}`;
 }
 
+let SYS = null, SYS_CLOCK = 0, SYS_TICK = null;
+function sysSize(n){
+  if (!n) return '—';
+  const u = ['B','KB','MB','GB','TB']; let i = 0, v = n;
+  while (v >= 1024 && i < u.length-1){ v /= 1024; i++; }
+  return (i ? v.toFixed(1) : Math.round(v)) + u[i];
+}
+function sysUptime(sec){
+  sec = Math.max(0, sec|0);
+  const d = Math.floor(sec/86400), h = Math.floor(sec%86400/3600), m = Math.floor(sec%3600/60);
+  if (d) return d + ' 天 ' + h + ' 小时';
+  if (h) return h + ' 小时 ' + m + ' 分';
+  return m + ' 分钟';
+}
+async function loadSys(){
+  try { const r = await api('/api/system', {}); if (r && r.ok){ SYS = r; SYS_CLOCK = Date.now() + (r.epoch*1000 + r.tz_offset*1000 - Date.now()); renderSys(); } } catch(e){}
+}
+function renderSys(){
+  const el = $('sysBar'); if (!el || !SYS) return;
+  const r = SYS;
+  const parts = [];
+  parts.push(`<span>主机 <b>${esc(r.host||'—')}</b></span>`);
+  parts.push(`<span>版本 <b>v${esc(r.version||'')}</b></span>`);
+  parts.push(`<span>已运行 <b>${sysUptime(r.uptime)}</b></span>`);
+  parts.push('<span class="sp"></span>');
+  parts.push(`<span>${esc(r.tz||'本地时间')} <b id="sysClock">--:--:--</b></span>`);
+  parts.push('<span class="sp"></span>');
+  if (r.load){ parts.push(`<span>负载 <b>${r.load[0]} / ${r.load[1]} / ${r.load[2]}</b></span>`); }
+  if (r.mem_total){
+    const pct = Math.round(r.mem_used / r.mem_total * 100);
+    const cls = pct >= 90 ? 'bad' : (pct >= 75 ? 'warn' : '');
+    parts.push(`<span>内存 <b class="${cls}">${sysSize(r.mem_used)} / ${sysSize(r.mem_total)}（${pct}%）</b></span>`);
+  }
+  if (r.disk_total){
+    const pct = Math.round(r.disk_used / r.disk_total * 100);
+    const cls = pct >= 92 ? 'bad' : (pct >= 80 ? 'warn' : '');
+    parts.push(`<span>数据盘 <b class="${cls}">剩 ${sysSize(r.disk_free)}（${pct}% 已用）</b></span>`);
+  }
+  el.innerHTML = parts.join('');
+  tickSys(true);
+}
+function tickSys(force){
+  const el = $('sysClock'); if (!el) return;
+  if (force !== true && !SYS) return;
+  const base = new Date(Date.now() + (SYS_CLOCK - Date.now()));
+  const p2 = n => String(n).padStart(2,'0');
+  el.textContent = `${p2(base.getUTCHours())}:${p2(base.getUTCMinutes())}:${p2(base.getUTCSeconds())}`;
+}
+function startSys(){
+  loadSys();
+  if (SYS_TICK) return;
+  SYS_TICK = setInterval(()=>{
+    const ov = $('tab-overview');
+    if (ov && !ov.hidden) tickSys();
+  }, 1000);
+  setInterval(()=>{
+    const ov = $('tab-overview');
+    if (ov && !ov.hidden) loadSys();
+  }, 10000);
+}
+
 function loadAbout(){
   const st = (typeof S === 'object' && S) ? S : {};
   const put = (id, v) => { const el = $(id); if (el) el.textContent = (v === undefined || v === null || v === '') ? '—' : v; };
@@ -3227,6 +3319,82 @@ function renderHistory(){
     </div>`;
   }).join('');
 }
+let histAllEntries = [], histAllOpen = new Set(), histAllLoaded = false;
+function switchLogTab(which){
+  $('logsPane').hidden = (which !== 'log');
+  $('histPane').hidden = (which !== 'hist');
+  $('ltab-log').classList.toggle('on', which === 'log');
+  $('ltab-hist').classList.toggle('on', which === 'hist');
+  if (which === 'hist') loadHistAll();
+}
+async function loadHistAll(){
+  const sel = $('histAllTask');
+  const tasks = S.tasks || [];
+  const sig = tasks.map(t=>t.id).join(',');
+  if (sel.dataset.sig !== sig){
+    sel.dataset.sig = sig;
+    const prev = sel.value || '';
+    sel.innerHTML = '<option value="">全部任务</option>' + tasks.map(t=>`<option value="${t.id}">${esc(t.name||t.id)}</option>`).join('');
+    sel.value = [...sel.options].some(o=>o.value===prev) ? prev : '';
+  }
+  $('histAllBody').innerHTML = '<div class="empty">读取中…</div>';
+  const r = await api('/api/history?limit=200&task=' + encodeURIComponent(sel.value || ''));
+  if (!r.ok){ $('histAllBody').innerHTML = `<div class="empty">${esc(r.error||'读取失败')}</div>`; return; }
+  histAllEntries = r.entries || [];
+  histAllOpen.clear();
+  histAllLoaded = true;
+  renderHistAll();
+}
+function histAllMatch(e, q){
+  if (!q) return true;
+  const hay = [e.task_name||'', e.error||'', e.size||'', e.code||''].join(' ') + ' ' +
+    (e.items||[]).map(x=>(x.path||'') + ' ' + (x.op||'')).join(' ');
+  return hay.toLowerCase().includes(q.toLowerCase());
+}
+function renderHistAll(){
+  const el = $('histAllBody'); if (!el) return;
+  if (!histAllEntries.length){
+    el.innerHTML = `<div class="empty">还没有历史记录。任务跑过一轮，这里就会有账。</div>`;
+    $('histAllStat').textContent = '共 0 轮';
+    return;
+  }
+  const q = ($('histAllQ') ? $('histAllQ').value.trim() : '');
+  const onlyFail = !!($('histAllFail') && $('histAllFail').checked);
+  const withFiles = !!($('histAllFiles') && $('histAllFiles').checked);
+  const list = histAllEntries.map((e,i)=>({e,i}))
+    .filter(({e}) => (!onlyFail || !e.ok) && histAllMatch(e, q));
+  $('histAllStat').textContent = `共 ${histAllEntries.length} 轮` + (q || onlyFail ? `，匹配 ${list.length} 轮` : '');
+  if (q) list.forEach(({i}) => histAllOpen.add(i));
+  if (!list.length){ el.innerHTML = `<div class="empty">没有匹配的记录</div>`; return; }
+  const p2 = n => String(n).padStart(2,'0');
+  el.innerHTML = list.map(({e,i})=>{
+    const t = new Date((e.t0||0)*1000);
+    const when = `${p2(t.getMonth()+1)}-${p2(t.getDate())} ${p2(t.getHours())}:${p2(t.getMinutes())}`;
+    const dur = e.dur >= 60 ? `${Math.floor(e.dur/60)} 分 ${e.dur%60} 秒` : `${e.dur||0} 秒`;
+    const ok = e.ok ? '<span class="badge ok">成功</span>' : '<span class="badge err">失败</span>';
+    const items = e.items || [];
+    const op = histAllOpen.has(i);
+    const more = (e.items_total||0) > items.length ? `<div class="op">…另有 ${e.items_total - items.length} 个未列出</div>` : '';
+    const files = (withFiles || op) && items.length
+      ? `<div class="files">${items.map(x=>`<div><span class="op">${esc(x.op||'')}</span>${esc(x.path||'')}</div>`).join('')}${more}</div>` : '';
+    const head = e.task_name || e.task_id || '—';
+    return `<div class="hrow" onclick="histAllToggle(${i})">
+      <div class="top">${when} ${ok}
+        <span style="font-weight:600">${esc(head)}</span>
+        <span style="font-weight:500;color:var(--muted)">${e.files||0} 个文件 / ${esc(e.size||'0')}${e.deleted?` · 删除 ${e.deleted}`:''} · 用时 ${dur}</span>
+        ${items.length?`<span class="linkbtn" style="margin-left:auto">${op?'收起':'看文件'}</span>`:''}
+      </div>
+      ${e.error?`<div class="meta" style="color:var(--red)">退出码 ${e.code||''} · ${esc(e.error)}</div>`:''}
+      ${e.empty?'<div class="meta">本轮没有文件变化</div>':''}
+      ${op?files:''}
+    </div>`;
+  }).join('');
+}
+function histAllToggle(i){
+  if (histAllOpen.has(i)) histAllOpen.delete(i); else histAllOpen.add(i);
+  renderHistAll();
+}
+
 function closeHistRun(){
   const id = histTask;
   $('histMask').classList.remove('on');
@@ -5122,7 +5290,8 @@ function showTab(name){
   document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on', x.dataset.tab===name));
   TABS.forEach(t=>{ $('tab-'+t).hidden = (t!==name); });
   if (jumpToId){ setTimeout(()=>jumpTo(jumpToId), 60); } else if (name==='settings'){ setTimeout(insHubRebuild, 40); }
-  if (name==='logs'){ loadLogs(); scheduleLogRefresh(); }
+  if (name==='overview'){ startSys(); }
+  if (name==='logs'){ loadLogs(); scheduleLogRefresh(); if ($('histPane') && !$('histPane').hidden) loadHistAll(); }
   if (location.hash.slice(1) !== name) history.replaceState(null,'','#'+name);
 }
 document.querySelectorAll('nav button').forEach(b=>{ b.onclick = ()=>showTab(b.dataset.tab); });

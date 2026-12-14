@@ -44,7 +44,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha127"
+APP_VERSION = "1.6.0-alpha128"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -1055,6 +1055,43 @@ def _usable_ip(ip):
     return not (ip.startswith("127.") or ip.startswith("169.254.") or ip == "0.0.0.0")
 
 
+def system_info():
+    """本机资源快照：给概览顶部那条状态带用。只用标准库，容器里也能跑。"""
+    out = {"ok": True, "host": socket.gethostname(), "version": APP_VERSION,
+           "build": BUILD_TIME, "uptime": int(time.time() - BOOT_TS),
+           "tz": time.tzname[0] if time.tzname else "",
+           "tz_offset": int(-time.timezone if not time.daylight else -time.altzone),
+           "epoch": int(time.time())}
+    # 负载
+    try:
+        out["load"] = [round(x, 2) for x in os.getloadavg()]
+    except Exception:
+        out["load"] = None
+    # 内存
+    try:
+        mem_total = mem_avail = 0
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    mem_total = int(line.split()[1]) * 1024
+                elif line.startswith("MemAvailable:"):
+                    mem_avail = int(line.split()[1]) * 1024
+        out["mem_total"] = mem_total
+        out["mem_used"] = max(0, mem_total - mem_avail)
+    except Exception:
+        out["mem_total"] = out["mem_used"] = 0
+    # 数据盘
+    try:
+        base = str(DATA_DIR) if os.path.isdir(str(DATA_DIR)) else "/"
+        u = shutil.disk_usage(base)
+        out["disk_path"] = base
+        out["disk_total"], out["disk_used"], out["disk_free"] = u.total, u.used, u.free
+    except Exception:
+        out["disk_total"] = out["disk_used"] = out["disk_free"] = 0
+    out["cpu_count"] = os.cpu_count() or 0
+    return out
+
+
 def local_ip():
     try:
         out = subprocess.run(["ip", "route", "get", "1.1.1.1"], capture_output=True, text=True, timeout=5).stdout
@@ -1571,6 +1608,21 @@ def history_read(tid, limit=60):
     except Exception:
         return []
     return list(reversed(out))
+
+
+def history_all(limit=200):
+    """跨任务汇总历史：按 t0 倒序，带上任务名，给「同步历史」页用。"""
+    rows = []
+    for t in cfg.get("tasks", []) or []:
+        for e in history_read(t.get("id"), min(200, limit)):
+            if not isinstance(e, dict):
+                continue
+            e = dict(e)
+            e["task_id"] = t.get("id")
+            e["task_name"] = t.get("name") or t.get("id")
+            rows.append(e)
+    rows.sort(key=lambda x: x.get("t0") or 0, reverse=True)
+    return rows[:max(1, min(400, limit))]
 
 
 def history_clear(tid):
@@ -5815,6 +5867,9 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/webdav/list":
             return self.h_dav_list()
 
+        if p == "/api/system":
+            return self.send_json(system_info())
+
         if p == "/api/state":
             return self.send_json(snapshot())
         if p == "/api/browse":
@@ -5854,6 +5909,9 @@ class Handler(BaseHTTPRequestHandler):
             tid = urllib.parse.unquote(tid.group(1)) if tid else ""
             lm = re.search(r"limit=(\d+)", qs)
             lim = int(lm.group(1)) if lm else 60
+            if not tid:
+                return self.send_json({"ok": True, "task": "", "name": "全部任务",
+                                       "hist_files": True, "entries": history_all(lim)})
             task = next((t for t in cfg.get("tasks", []) if t.get("id") == tid), None)
             return self.send_json({"ok": True, "task": tid, "name": (task or {}).get("name", ""),
                                    "hist_files": bool((task or {}).get("hist_files")),
