@@ -541,13 +541,32 @@
 .tbody-row:hover{background:rgba(75,123,236,.04)}
 .tbody-row .nm{display:flex;align-items:center;justify-content:flex-start;gap:8px;min-width:0;font-weight:650}
 .tbody-row .nm .sel{width:auto;flex:0 0 auto;margin:0}
-.tbody-row .nm .pill{flex:0 0 auto}
+.tbody-row .nm .pill{flex:0 0 auto;max-width:44%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbody-row .nm .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbody-row .dr,.tbody-row .lst{font-size:12.5px;color:var(--muted);min-width:0}
 .tbody-row .lst b{font-weight:600;color:var(--text)}
 .tbody-row .act{display:flex;gap:6px;justify-content:flex-end;flex-wrap:nowrap}
 .cellsub{display:block;font-size:11.5px;color:var(--muted);margin-top:2px}
 .tbody-row .act .btn{padding:4px 10px;font-size:12.5px}
+/* 失败原因不再铺在行里：状态旁一个小感叹号，点开居中浮层看全文 */
+.tbody-row .st{display:flex;align-items:center;gap:5px;min-width:0}
+.errdot{flex:0 0 auto;width:17px;height:17px;border-radius:50%;border:0;background:var(--red);color:#fff;
+  font:800 11px/17px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;text-align:center;
+  padding:0;cursor:pointer;box-shadow:0 0 0 3px rgba(224,71,76,.14)}
+.errdot:hover{filter:brightness(1.08)}
+.errpop{position:fixed;z-index:80;left:50%;top:50%;transform:translate(-50%,-50%);display:none;
+  width:min(520px,calc(100vw - 32px));max-height:min(76vh,600px);overflow:auto;background:var(--card);
+  border:1px solid var(--line);border-radius:16px;padding:16px 18px;box-shadow:0 26px 60px -24px rgba(16,24,40,.45)}
+.errpop.on{display:block}
+.errpop .hd{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:750;margin:0 0 10px;padding-right:26px}
+.errpop .hd .pill{flex:none}
+.errpop .x{margin-left:auto;border:0;background:var(--card-2);color:var(--muted);width:26px;height:26px;
+  border-radius:8px;font-size:15px;line-height:1;cursor:pointer}
+.errpop .x:hover{background:var(--line);color:var(--text)}
+.errpop .msg{font:12.5px/1.7 ui-monospace,Menlo,monospace;background:var(--bg);border:1px solid var(--line);
+  border-radius:10px;padding:10px 12px;color:var(--red);word-break:break-all;white-space:pre-wrap;margin:0 0 12px}
+.errpop .meta{font-size:12px;color:var(--muted);margin:0 0 12px;line-height:1.7}
+.errpop .acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 /* 行内主操作改成描边款，跟预览稿一致：不用整块实心蓝压视觉 */
 .tbody-row .act .btn.primary{background:transparent;border-color:#c7d8ff;color:var(--blue)}
 .tbody-row .act .btn.primary:hover{background:var(--blue-soft);border-color:#a9c4fb}
@@ -562,6 +581,11 @@
   .tbody-row .act{grid-area:act;justify-content:flex-start;margin-top:2px}
   .tbody-row .st{grid-area:st}
   .tbody-row .nm .name{white-space:normal;line-height:1.35}
+  /* 任务名独占一行，来源标签（对端 · 机器名）放到下一行，别把名字挤成两半 */
+  .tbody-row .nm{flex-wrap:wrap;row-gap:3px}
+  .tbody-row .nm .name{flex:1 1 auto;min-width:0}
+  .tbody-row .nm .pill{max-width:100%;font-size:11px}
+  .tbody-row .st{justify-content:flex-end;gap:4px}
 }
 
 
@@ -615,6 +639,18 @@
   <div class="kv">内存<b id="hpMem">—</b></div>
   <div class="kv">负载<b id="hpLoad">—</b></div>
   <div class="kv">局域网<b id="hpNet">—</b></div>
+</div>
+<div class="mask hpopmask" id="errMask"></div>
+<div class="errpop" id="errPop" role="dialog" aria-modal="true">
+  <div class="hd"><span id="errTtl">失败原因</span><span class="pill gray" id="errTask"></span>
+    <button class="x" onclick="closeTaskErr()" aria-label="关闭">×</button></div>
+  <div class="meta" id="errMeta"></div>
+  <pre class="msg" id="errMsg"></pre>
+  <div class="acts">
+    <button class="btn" onclick="copyTaskErr()">复制原因</button>
+    <button class="btn" id="errDiagBtn" onclick="errDiag()">诊断这条任务</button>
+    <button class="btn" onclick="closeTaskErr()">关闭</button>
+  </div>
 </div>
 <div class="banner" id="banner"><span id="bannerText"></span><button onclick="hideBanner()">✕</button></div>
 <main>
@@ -3056,7 +3092,35 @@ function closeHPop(){
   const pop = $('hPop'); if (pop) pop.classList.remove('on');
   const mask = $('hMask'); if (mask) mask.classList.remove('on');
 }
+
+/* 失败原因浮层：行里只留一个小感叹号，点开看全文 */
+let errTaskId = '';
+function showTaskErr(id){
+  const t = (S.tasks||[]).find(x=>x.id===id);
+  if (!t || !t.last_error) return;
+  errTaskId = id;
+  $('errTask').textContent = t.name;
+  $('errMeta').innerHTML = '上次 ' + fmtTime(t.last_run) + ' · ' + (t.last_files||0) + ' 个文件 / ' +
+    esc(t.last_size||'0') + (t.last_code && t.last_code!==0 && t.last_code!==24 ? ' · 退出码 ' + t.last_code : '');
+  $('errMsg').textContent = t.last_error;
+  $('errMask').classList.add('on');
+  $('errPop').classList.add('on');
+}
+function closeTaskErr(){
+  $('errMask').classList.remove('on');
+  $('errPop').classList.remove('on');
+}
+function copyTaskErr(){ copyText($('errMsg').textContent); }
+function errDiag(){ const id = errTaskId; closeTaskErr(); if (id) diagTask(id); }
+function initErrPop(){
+  const mask = $('errMask'), pop = $('errPop');
+  if (!mask || !pop) return;
+  mask.addEventListener('click', closeTaskErr);
+  pop.addEventListener('click', e=>e.stopPropagation());
+  document.addEventListener('keydown', e=>{ if (e.key === 'Escape') closeTaskErr(); });
+}
 function initHPop(){
+  initErrPop();
   const box = $('hinfo'), pop = $('hPop');
   if (!box || !pop) return;
   box.addEventListener('mouseenter', ()=>{ if (window.innerWidth > 760) openHPop(); });
@@ -3666,10 +3730,13 @@ async function refresh(){
         <div class="${scanning?'indet':''}" style="height:100%;width:${scanning?100:pct}%;${scanning?'':'background:linear-gradient(90deg,#4b7bec,#2ecc71);transition:width .4s'}"></div>
       </div>
       <div class="s" style="margin-top:2px">${esc(st.phase||'准备中')}${scanning?'':' · '+pct+'%'}${st.speed?' · '+esc(st.speed):''}${st.eta?' · 剩 '+esc(st.eta):''}${st.files_total?' · 文件 '+st.files_done+'/'+st.files_total:''}${(st.started&&S.now)?' · 已等 '+Math.max(0,Math.round(S.now-st.started))+'s':(st.elapsed?' · 已等 '+st.elapsed+'s':'')}${st.step_total>1?' · 第'+st.step_no+'/'+st.step_total+'步':''}</div>` : '';
+    const errBtn = (t.last_result==='error' && t.last_error)
+      ? `<button class="errdot" title="看失败原因" aria-label="看失败原因"
+           onclick="event.stopPropagation();showTaskErr('${t.id}')">!</button>` : '';
     const open = openCards.has(t.id);
     const kind = taskKind(t);
     const kd = (S.src_kinds || {})[kind] || {label:'', icon:''};
-    const mediaTag = `<span class="pill gray" style="font-weight:600">${kd.icon||''} ${esc(kd.label)}</span>`;
+    const mediaTag = `<span class="pill gray" style="font-weight:600" title="${esc(taskTagText(t))}">${esc(taskTagText(t))}</span>`;
     const trig = t.trigger==='manual' ? '仅手动' : (t.trigger==='attach' ? '插盘就跑' : '每 '+t.interval+'s');
     return `<div class="trowwrap">
       <div class="tbody-row ${selTasks.has(t.id)?'sel':''}">
@@ -3681,7 +3748,7 @@ async function refresh(){
         </div>
         <div class="dr">${dirLabel(t)}<span class="cellsub">${trig}</span></div>
         <div class="lst"><b>${fmtTime(t.last_run)}</b><span class="cellsub">${t.last_files||0} 个文件 / ${t.last_size||'0'}</span></div>
-        <div class="st">${badge}${t.paused?'':''}</div>
+        <div class="st">${badge}${errBtn}</div>
         <div class="act">
           ${key==='running'
             ? `<button class="btn danger" onclick="cancelTask('${t.id}')">停止</button>`
@@ -3700,10 +3767,9 @@ async function refresh(){
           </span>
         </div>
       </div>
-      ${(taskFixBar(t) || progress || t.last_result==='error' && t.last_error) ? `<div style="padding:0 14px 10px 14px">
+      ${(taskFixBar(t) || progress) ? `<div style="padding:0 14px 10px 14px">
         ${taskFixBar(t)}
         ${progress}
-        ${t.last_result==='error' && t.last_error ? `<div class="s" style="color:var(--red)">原因：${esc(t.last_error)} <button class="linkbtn" data-copy="${esc(t.last_error)}">复制</button></div>` : ''}
       </div>` : ''}
       <div class="tbody ${open ? '' : 'hide'}" style="padding:0 14px 10px 14px">
         ${routeHtml(t, peer)}
@@ -4227,6 +4293,26 @@ function routeHtml(t, peer){
         <div class="pth">${esc(t.src)}</div></div>
       <div class="arrow"><i>→</i><span>推送</span></div>
       ${nodePeer}</div>`;
+}
+
+/* 任务行里的小标签：不只写「对端/网盘」，带上具体是哪台机器 / 哪个网盘 */
+function taskTagText(t){
+  const kind = taskKind(t);
+  const kd = (S.src_kinds || {})[kind] || {label:'', icon:''};
+  let extra = '';
+  if (kind === 'ssh'){
+    const p = (S.peers || []).find(x => x.id === t.peer_id);
+    if (p) extra = p.name;
+  } else if (kind === 'cloud'){
+    extra = (t.cloud_remote || t.dst_cloud_remote || '').replace(/^cloud:/, '');
+  } else if (kind === 'webdav'){
+    const d = (((S.webdav || {}).items) || []).find(x => x.id === (t.dav_id || t.dst_dav_id));
+    if (d) extra = d.name || d.remote || '';
+  } else if (kind === 'removable'){
+    extra = t.volume_label || t.volume_key || '';
+  }
+  const head = `${kd.icon ? kd.icon + ' ' : ''}${kd.label || ''}`;
+  return extra ? `${head} · ${extra}` : head;
 }
 
 function taskKind(t){
@@ -5499,9 +5585,14 @@ async function cancelTask(id){
   toast('已停止'); refresh();
 }
 
+// 自检明细：默认收起；有硬问题时只在「新的一次体检」自动摊开一次，
+// 用户手动收起后就不再自己弹回来（原来每轮刷新都 toggleSc(true)，关不掉）
+let scAutoKey = '', scUserPick = '', scLastTime = '';
 function toggleSc(open){
   const b=$('scBody'); if (!b) return;
-  b.hidden = (open === undefined) ? !b.hidden : !open;
+  const willOpen = (open === undefined) ? b.hidden : !!open;
+  b.hidden = !willOpen;
+  if (open === undefined) scUserPick = willOpen ? 'open' : 'closed';
   const t=$('scTog'); if (t) t.textContent = b.hidden ? '明细' : '收起';
 }
 
@@ -5516,6 +5607,7 @@ function renderSelfcheck(sc){
   }
   const list = sc.issues || [];
   const bad = list.filter(x=>x.level==='error');
+  if (sc.time !== scLastTime){ scLastTime = sc.time; scUserPick = ''; }   // 新的一次体检，允许再自动摊开一次
   t.textContent = fmtTime(sc.time) + ' · ' + (sc.checked||0) + ' 条任务';
   if (!list.length){
     if (sum){ sum.className='ofsum ok'; sum.textContent='全部正常'; }
@@ -5526,8 +5618,11 @@ function renderSelfcheck(sc){
   const head = bad.length ? `${bad.length} 个问题、${list.length-bad.length} 个提醒`
                           : `没有硬问题，${list.length} 个提醒`;
   if (sum){ sum.className='ofsum' + (bad.length?' bad':''); sum.textContent = head; }
-  // 有硬问题时自动摊开，平时收着
-  if (bad.length) toggleSc(true);
+  // 有硬问题时自动摊开，但只在新的一次体检时摊开一次；用户收起了就保持收起
+  if (bad.length && scUserPick !== 'closed' && scAutoKey !== sc.time){
+    scAutoKey = sc.time;
+    toggleSc(true);
+  }
   b.className = 'hint';
   b.innerHTML = list.slice(0,6).map(it=>
     `<div style="margin-top:6px;color:${it.level==='error'?'var(--red)':'var(--orange,#c98a1b)'}">· ${esc(it.task||'系统')}：${esc(it.msg)}</div>`
