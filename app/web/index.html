@@ -67,7 +67,7 @@
   label.field{display:block;margin-bottom:12px}
   label.field span{display:block;font-size:12px;color:var(--muted);margin-bottom:5px;font-weight:600}
   .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-  .item{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:10px;background:var(--card)}
+  .item{border:1px solid var(--line);border-radius:12px;padding:11px 14px;margin-bottom:9px;background:var(--card)}
   .item .t{font-weight:650;display:flex;align-items:center;gap:8px}
   .item .s{color:var(--muted);font-size:12.5px;margin-top:3px;word-break:break-all}
   .dot{width:8px;height:8px;border-radius:50%;background:#c4ccd8;display:inline-block}
@@ -358,6 +358,13 @@
   .moremenu .btn{justify-content:flex-start;width:100%;border:0;background:transparent;padding:7px 10px;font-size:12.6px;text-align:left}
   .moremenu .btn:hover{background:var(--bg)}
   .moremenu .btn.danger{color:var(--red)}
+  .foldbox{border:1px solid var(--line);border-radius:11px;padding:2px 12px;background:var(--card-2)}
+  .foldbox>summary{cursor:pointer;font-size:12.8px;font-weight:650;padding:9px 0;list-style:none;
+    display:flex;align-items:center;gap:8px;color:var(--text-2)}
+  .foldbox>summary::-webkit-details-marker{display:none}
+  .foldbox>summary::before{content:"▸";color:var(--muted);font-size:11px;transition:.15s}
+  .foldbox[open]>summary::before{transform:rotate(90deg)}
+  .foldbox[open]{padding-bottom:10px}
   /* 引导 */
   #onbMask .modal{width:min(620px,100%)}
   .onbstep{display:none} .onbstep.on{display:block}
@@ -798,8 +805,14 @@
       <div class="hint" style="margin:-6px 0 12px">关掉的模块不会出现在左侧导航和概览里，后端也不再加载它那部分逻辑；已经建好的任务不会丢，重新打开就回来了。改完立刻生效，不用点保存。</div>
       <div id="modList"></div>
       <div id="agentBox" style="margin-top:4px"></div>
-      <div id="cloudBox" style="margin-top:4px"></div>
-      <div id="davBox" style="margin-top:4px"></div>
+      <details class="foldbox" id="cloudFold" style="margin-top:10px">
+        <summary>网盘明细 <span class="pill gray" id="cloudFoldN">—</span></summary>
+        <div id="cloudBox"></div>
+      </details>
+      <details class="foldbox" id="davFold" style="margin-top:8px">
+        <summary>WebDAV 明细 <span class="pill gray" id="davFoldN">—</span></summary>
+        <div id="davBox"></div>
+      </details>
       <div class="row" style="margin-top:12px;gap:8px">
         <button class="btn" onclick="openOnboard(true)">重新运行引导</button>
       </div>
@@ -1900,6 +1913,20 @@ async function applyPreset(key){
   toast('已切到「' + d.name + '」');
 }
 
+let MENU_OPEN = null;
+function toggleMore(id, el){
+  MENU_OPEN = (MENU_OPEN === id) ? null : id;
+  document.querySelectorAll('.more').forEach(m => m.classList.remove('open'));
+  if (MENU_OPEN){
+    el.parentNode.classList.add('open');
+  }
+}
+function closeMore(){
+  MENU_OPEN = null;
+  document.querySelectorAll('.more').forEach(m => m.classList.remove('open'));
+}
+document.addEventListener('click', e => { if (!e.target.closest('.more')) closeMore(); });
+
 function renderModules(){
   const box = $('modList');
   if (!box) return;
@@ -2200,9 +2227,11 @@ function davBadge(t){
 function renderDav(){
   const box = $('davBox');
   if (!box) return;
-  if (!moduleOn('webdav')){ box.innerHTML = ''; return; }
+  const dn = $('davFoldN');
+  if (!moduleOn('webdav')){ box.innerHTML = ''; if (dn) dn.textContent = '未开启'; return; }
   const w = S.webdav || {};
   const items = w.items || [];
+  if (dn) dn.textContent = items.length + ' 台';
   const head = w.installed
     ? `<span style="color:var(--green);font-weight:650">● rclone ${esc(w.version||'')}</span> · 配了 ${items.length} 台`
     : `<span style="color:var(--red);font-weight:650">● rclone 不可用，WebDAV 这条途径暂时用不了</span>`;
@@ -2307,9 +2336,11 @@ async function dvTest(id){
 function renderCloud(){
   const box = $('cloudBox');
   if (!box) return;
-  if (!moduleOn('cloud')){ box.innerHTML = ''; return; }
+  const nEl = $('cloudFoldN');
+  if (!moduleOn('cloud')){ box.innerHTML = ''; if (nEl) nEl.textContent = '未开启'; return; }
   const c = S.cloud || {};
   const remotes = c.remotes || [];
+  if (nEl) nEl.textContent = remotes.length + ' 个';
   const ok = c.installed && !c.error;
   const head = ok
     ? `<span style="color:var(--green);font-weight:650">● rclone ${esc(c.version || '')}</span> · 配了 ${remotes.length} 个网盘`
@@ -2977,8 +3008,10 @@ function renderAgent(){
       <div class="row" style="margin-top:6px;gap:8px"><button class="btn" onclick="copyText($('agentStatusCmd').textContent)">复制自查命令</button></div>
       <div class="hint">容器要能看到盘的挂载路径（compose 里把 /media 或 /mnt bind 进去），否则代理报得上来、容器搬不动。</div>
     </details>
-    <div style="margin-top:14px;font-size:13px;font-weight:650">认到的卷</div>
-    ${volHtml}`;
+    <details class="foldbox" style="margin-top:10px" ${vols.length ? '' : 'open'}>
+      <summary>认到的卷 <span class="pill gray">${vols.length}</span></summary>
+      ${volHtml}
+    </details>`;
 }
 
 function module_on_removable(){
@@ -3439,14 +3472,15 @@ async function refresh(){
             ? `<button class="btn danger" onclick="cancelTask('${t.id}')">停止</button>`
             : `<button class="btn" onclick="runTask('${t.id}')">立即同步</button>`}
           <button class="btn" onclick="togglePause('${t.id}', ${t.paused?1:0})">${t.paused?'恢复':'暂停'}</button>
-          <span class="more">
-            <button class="btn icon" title="更多" onclick="event.stopPropagation();this.parentNode.classList.toggle('open')">⋯</button>
+          <span class="more ${MENU_OPEN===t.id?'open':''}">
+            <button class="btn icon" title="更多" onclick="event.stopPropagation();toggleMore('${t.id}',this)">⋯</button>
             <span class="moremenu" onclick="event.stopPropagation()">
-              <button class="btn ghost" onclick="this.closest('.more').classList.remove('open');openHistory('${t.id}')">历史</button>
-              <button class="btn ghost diagBtn" onclick="this.closest('.more').classList.remove('open');diagTask('${t.id}')">诊断</button>
-              <button class="btn ghost" onclick="this.closest('.more').classList.remove('open');duplicateTask('${t.id}')">复制</button>
-              <button class="btn ghost" onclick="this.closest('.more').classList.remove('open');openTask('${t.id}')">编辑</button>
-              <button class="btn ghost danger" onclick="this.closest('.more').classList.remove('open');delTask('${t.id}')">删除</button>
+              <button class="btn ghost" onclick="closeMore();toggleDetail('${t.id}')">${open ? '收起详情' : '展开详情'}</button>
+              <button class="btn ghost" onclick="closeMore();openHistory('${t.id}')">历史</button>
+              <button class="btn ghost diagBtn" onclick="closeMore();diagTask('${t.id}')">诊断</button>
+              <button class="btn ghost" onclick="closeMore();duplicateTask('${t.id}')">复制</button>
+              <button class="btn ghost" onclick="closeMore();openTask('${t.id}')">编辑</button>
+              <button class="btn ghost danger" onclick="closeMore();delTask('${t.id}')">删除</button>
             </span>
           </span>
         </span></div>
@@ -3461,7 +3495,6 @@ async function refresh(){
           <div class="s">下次：${nextRunText(t, st)}</div>
         </div>
       </div>
-      <button class="linkbtn" style="margin-top:4px" onclick="toggleDetail('${t.id}')">${open ? '收起 ▲' : '展开 ▾'}</button>
     </div>`;
   }).join('') : emptyHtml();
   document.querySelectorAll('[data-copy]').forEach(b=>{ b.onclick = ()=>copyText(b.dataset.copy); });
