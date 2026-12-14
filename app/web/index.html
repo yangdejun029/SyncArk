@@ -662,7 +662,7 @@
       <div class="hint">粘进来就等于写进 authorized_keys，对方立刻能密钥登录本机（rsync 走的就是这条）。信任过的公钥会出现在下面「允许推数据到本机的设备」里，随时能移除。</div>
     </div>
     <div class="card">
-      <h3>已配对的设备 <span class="pill gray">本机是「${'' }」的一方，下面都是对端</span></h3>
+      <h3>已配对的设备 <span class="pill gray">下面都是本机主动连过的对端</span></h3>
       <div id="peerList2"></div>
       <h3 style="margin-top:22px">允许推数据到本机的设备 <span class="pill gray" id="incomingCount">0</span></h3>
       <div id="incomingList"></div>
@@ -1810,7 +1810,8 @@ function moduleStatusText(k){
   if (k === 'webdav'){
     const w = S.webdav || {};
     const n = st.servers || 0;
-    if (!w.installed) return {cls:'', text:'镜像里没装 rclone，WebDAV 用不了'};
+    const hasRclone = (w.installed !== undefined) ? !!w.installed : !!((S.cloud||{}).installed);
+    if (!hasRclone) return {cls:'', text:'镜像里没装 rclone，WebDAV 用不了'};
     if (n > 0) return {cls:'ok', text:`配了 ${n} 台 WebDAV${st.tasks?` · ${st.tasks} 个任务`:''}`};
     return {cls:'', text:'rclone 在，还没配 WebDAV —— 在设置里加一台就行'};
   }

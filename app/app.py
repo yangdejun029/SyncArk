@@ -5122,7 +5122,9 @@ def snapshot():
         "volumes": agent_volumes if agent_online() else local_volumes,
         "volumes_from": "agent" if agent_online() else "local",
         "cloud": _cloud_status() if module_on("cloud") else {"installed": False, "remotes": []},
-        "webdav": ({"items": dav_public()} if module_on("webdav") else {"items": []}),
+        "webdav": ({"items": dav_public(),
+                    "installed": bool(cloud_mod is not None and cloud_mod.bin_path())}
+                   if module_on("webdav") else {"items": [], "installed": False}),
         "mobile": ({"on": True, **mobile_conf()} if module_on("mobile") else {"on": False}),
     }
 

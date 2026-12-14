@@ -330,27 +330,70 @@
 
 <!-- 设备与存储 -->
 <div class="page" id="p-dev">
-  <div class="grid2">
-    <div class="card"><h3>配对</h3>
-      <div class="hint">自动发现 1 台同局域网设备 · 走控制台配对 · 只开 SSH 时配对</div>
+  <div class="setwrap">
+    <div class="tree" id="tree2">
+      <div class="grp">连接</div>
+      <button class="on" data-g="pair">⇄ 配对与设备 <span class="n">2</span></button>
+      <button data-g="disk">🖴 移动介质 <span class="n">3</span></button>
+      <div class="grp">云与桥接</div>
+      <button data-g="cloud">☁️ 网盘与 WebDAV <span class="n">2</span></button>
+      <button data-g="phone">📱 手机上传 <span class="n">1</span></button>
     </div>
-    <div class="card"><h3>已配对的设备 <span class="pill gray">2</span></h3>
-      <div class="hrow"><div class="top">DSM-test <span class="badge ok">在线</span></div></div>
-      <div class="hrow"><div class="top">4125-FNOS <span class="badge ok">在线</span></div></div>
+    <div class="pane">
+      <div class="gpane2" id="d-pair">
+        <h2>配对与设备</h2>
+        <div class="lead">同局域网的自动发现；跨网段走控制台配对；对方只开 SSH 时用公钥配对。</div>
+        <div class="card"><h3>自动发现 <span class="pill gray">找到 1 台</span></h3>
+          <div class="hint">扫本机所在网段的 18089 端口，只扫一次，不常驻。</div>
+          <div class="row" style="margin-top:8px"><button class="ghost">扫描局域网</button></div>
+        </div>
+        <div class="card"><h3>配对（对方控制台能访问）</h3>
+          <div class="row"><label class="field" style="flex:2"><span>对方 IP / 域名</span><input value="192.168.0.116"></label>
+            <label class="field" style="flex:1"><span>控制台端口</span><input value="18089"></label>
+            <label class="field" style="flex:1"><span>配对码</span><input value="6 位数字"></label></div>
+        </div>
+        <div class="card"><h3>配对（对方只开了 SSH，控制台不通）</h3>
+          <div class="hint">公网上一般只映射 SSH 端口。这边登记地址，那边把公钥粘进来，全程不用开控制台。</div>
+        </div>
+        <div class="card"><h3>已配对的设备 <span class="pill gray">2 台</span></h3>
+          <div class="hrow"><div class="top">DSM-test <span class="badge ok">在线</span><span class="hint">192.168.0.116 · ssh 19722</span><span class="hint" style="margin-left:auto">5 个任务</span></div></div>
+          <div class="hrow"><div class="top">4125-FNOS <span class="badge ok">在线</span><span class="hint">192.168.0.151 · ssh 19722</span><span class="hint" style="margin-left:auto">4 个任务</span></div></div>
+        </div>
+      </div>
+
+      <div class="gpane2" id="d-disk" hidden>
+        <h2>移动介质</h2>
+        <div class="lead">插过的盘都记着，插上按卷标自动认，绑定过的任务跟着跑。</div>
+        <div class="card"><h3>见过的盘 <span class="pill gray">3 块</span></h3>
+          <table>
+            <thead><tr><th>卷标</th><th>UUID</th><th>文件系统</th><th>最近挂载</th><th>绑定任务</th><th>状态</th></tr></thead><tbody>
+            <tr><td><b>CANON_SD</b></td><td>4A21-9C3F</td><td>exFAT</td><td>/volumeUSB1</td><td>相机卡导入</td><td><span class="badge ok">已挂载</span></td></tr>
+            <tr><td><b>BackupSSD</b></td><td>9F2C-11B4</td><td>NTFS</td><td>/volumeUSB2</td><td>—</td><td><span class="badge ok">已挂载</span></td></tr>
+            <tr><td><b>KINGSTON</b></td><td>77E0-2A19</td><td>FAT32</td><td>—</td><td>—</td><td><span class="badge err">已识别未挂载</span></td></tr>
+          </tbody></table>
+        </div>
+      </div>
+
+      <div class="gpane2" id="d-cloud" hidden>
+        <h2>网盘与 WebDAV</h2>
+        <div class="lead">两者都走 rclone，只是地址来源不同：网盘是 rclone 原生后端，WebDAV 是别人给的 dav 地址。</div>
+        <div class="card"><h3>WebDAV 服务器 <span class="pill gray">1 台</span><span class="badge ok" style="margin-left:auto">rclone v1.66.0</span></h3>
+          <div class="hrow"><div class="top">aliyun-dav <span class="badge ok">可连通</span><span class="hint">http://192.168.0.115:5244/dav/aliyun</span></div></div>
+        </div>
+        <div class="card"><h3>网盘 <span class="pill gray">1 个</span></h3>
+          <div class="hrow"><div class="top">aliyun <span class="badge ok">已配置</span><span class="hint">上次同步 09:12</span></div></div>
+        </div>
+      </div>
+
+      <div class="gpane2" id="d-phone" hidden>
+        <h2>手机上传</h2>
+        <div class="lead">扫一次码就能传，不用装 App。落盘位置固定，重名自动加后缀。</div>
+        <div class="card"><h3>上传页 <span class="pill">已开启</span></h3>
+          <div class="hint">落盘：/data/手机照片 · 按日期分文件夹 · 传完只落盘，不自动跑任务</div>
+          <div class="row" style="margin-top:8px"><button class="ghost">重新生成令牌</button><button class="ghost">打开上传页</button></div>
+        </div>
+      </div>
     </div>
-  </div>
-  <div class="card">
-    <h3>可移动介质 <span class="pill gray">3 块见过的盘</span></h3>
-    <table>
-      <thead><tr><th>卷标</th><th>UUID</th><th>文件系统</th><th>最近挂载</th><th>绑定任务</th><th>状态</th></tr></thead><tbody>
-      <tr><td>CANON_SD</td><td>4A21-9C3F</td><td>exFAT</td><td>/volumeUSB1</td><td>相机卡导入</td><td><span class="badge ok">已挂载</span></td></tr>
-      <tr><td>BackupSSD</td><td>9F2C-11B4</td><td>NTFS</td><td>/volumeUSB2</td><td>—</td><td><span class="badge ok">已挂载</span></td></tr>
-      <tr><td>KINGSTON</td><td>77E0-2A19</td><td>FAT32</td><td>—</td><td>—</td><td><span class="badge err">已识别未挂载 · 点这里挂载</span></td></tr>
-    </tbody></table>
-  </div>
-  <div class="grid2">
-    <div class="card"><h3>WebDAV 服务器 <span class="pill gray">1 台</span></h3><div class="hint">http://192.168.0.115:5244/dav/aliyun · 可连通</div></div>
-    <div class="card"><h3>网盘 <span class="pill gray">1 个</span></h3><div class="hint">aliyun（经 OpenList 桥接）· 上次同步 09:12</div></div>
   </div>
 </div>
 
@@ -370,18 +413,20 @@
 <div class="page" id="p-set">
   <div class="setwrap">
     <div class="tree" id="tree">
-      <div class="grp">本机</div>
-      <button class="on" data-g="local">⚙ 本机 <span class="n">3</span></button>
-      <button data-g="sync">⇄ 同步行为 <span class="n">4</span></button>
-      <div class="grp">连接与安全</div>
-      <button data-g="sec">🔒 访问与安全 <span class="n">4</span></button>
+      <div class="grp">基础</div>
+      <button class="on" data-g="local">⚙ 本机 <span class="n">4</span></button>
+      <div class="grp">连接</div>
+      <button data-g="sec">🔒 访问与安全 <span class="n">2</span></button>
+      <button data-g="sync">⇄ 同步行为 <span class="n">3</span></button>
       <button data-g="notify">🔔 通知 <span class="n">4</span></button>
-      <div class="grp">数据与场景</div>
-      <button data-g="data">💾 数据 <span class="n">2</span></button>
-      <button data-g="scene">📱 场景 <span class="n">4</span></button>
+      <div class="grp">移动端</div>
+      <button data-g="scene">📱 移动端 <span class="n">2</span></button>
+      <div class="grp">数据</div>
+      <button data-g="data">💾 数据与密钥 <span class="n">2</span></button>
+      <button data-g="hub">◎ 总舵 <span class="n">3</span></button>
       <div class="grp">安装与维护</div>
       <button data-g="inst">⤓ 安装与向导 <span class="n">7</span></button>
-      <button data-g="maint">🛠 维护 <span class="n">3</span></button>
+      <button data-g="maint">🛠 维护与关于 <span class="n">3</span></button>
     </div>
 
     <div class="pane">
@@ -392,15 +437,15 @@
         <div class="card">
           <h3>常用组合 <span class="pill gray" style="margin-left:auto">点一下批量开开关</span></h3>
           <div class="presets">
-            <div class="preset on"><div class="g">🖥</div><b>就这一台</b><div class="d">本机整理 / 外接盘</div></div>
-            <div class="preset"><div class="g">💻</div><b>两台电脑互备</b><div class="d">PC ↔ PC</div></div>
-            <div class="preset"><div class="g">🗄</div><b>电脑 + NAS</b><div class="d">PC ↔ NAS</div></div>
-            <div class="preset"><div class="g">🗄</div><b>两台 NAS</b><div class="d">NAS ↔ NAS</div></div>
-            <div class="preset"><div class="g">📱</div><b>手机照片进库</b><div class="d">手机 → NAS</div></div>
-            <div class="preset"><div class="g">☁️</div><b>接网盘 / WebDAV</b><div class="d">云端备份</div></div>
-            <div class="preset"><div class="g">🖴</div><b>插上 U 盘就同步</b><div class="d">移动介质</div></div>
-            <div class="preset"><div class="g">✨</div><b>全都有</b><div class="d">全部开启</div></div>
+            <div class="preset"><div class="g">🖥</div><b>就用这一台</b><div class="d">本机整理 / 外接盘</div></div>
+            <div class="preset"><div class="g">⇄</div><b>两台机器互备</b><div class="d">电脑 ↔ 电脑 / NAS</div></div>
+            <div class="preset"><div class="g">📱</div><b>手机照片进库</b><div class="d">手机 → 本机</div></div>
+            <div class="preset"><div class="g">☁️</div><b>接网盘</b><div class="d">rclone 直连网盘</div></div>
+            <div class="preset"><div class="g">🗄</div><b>接 NAS / WebDAV</b><div class="d">群晖、飞牛给的地址</div></div>
+            <div class="preset"><div class="g">🖴</div><b>插上 U 盘就同步</b><div class="d">U 盘 / SD 卡 / 移动硬盘</div></div>
+            <div class="preset on"><div class="g">✨</div><b>全都有</b><div class="d">上面全打开</div></div>
           </div>
+          <div class="hint" style="margin-top:8px">点一下只改下面「功能模块」的开关，<b>不建任务、不碰密钥、不动已有任务</b>；切到会关掉已开模块时先弹确认，并说明"任务不会丢，重新打开就回来"。</div>
           <div class="hint" style="margin-top:8px">预设只是帮你把下面这些开关一次点好，随时能逐个改回来。现在这一档标蓝，你改了任一项就会变成「自定义」。</div>
         </div>
         <div class="card">
@@ -512,8 +557,8 @@
 
       <!-- 场景 -->
       <div class="gpane" id="g-scene" hidden>
-        <h2>场景</h2>
-        <div class="lead">特定用法下的行为预设，按你的实际情况开。</div>
+        <h2>移动端</h2>
+        <div class="lead">插上盘、搬着机器走、手机参与同步——这三类"随时变"的情况都放这里。</div>
         <div class="card"><h3>可移动介质 <span class="pill gray">当前插着 2 块</span></h3>
           <div class="switch"><div class="sw on"></div>插入后自动开始同步</div>
           <div class="switch"><div class="sw on"></div>只同步新文件，不删盘上已有的</div>
@@ -529,6 +574,24 @@
           <div class="hint">手机作为一端参与同步（不只是上传）。接入方式可选局域网直连或经总舵。</div>
           <div class="switch"><div class="sw on"></div>相册自动备份</div>
           <div class="switch"><div class="sw on"></div>只在 Wi-Fi 下备份</div>
+        </div>
+      </div>
+
+      <!-- 总舵 -->
+      <div class="gpane" id="g-hub" hidden>
+        <h2>总舵</h2>
+        <div class="lead">把家里这台变成集中的管理入口：一处看全部船，一处下发任务。</div>
+        <div class="card"><h3>角色 <span class="pill gray">当前：普通节点（船）</span></h3>
+          <div class="hint">总舵只做管理，不搬文件；同一份镜像换个角色就是总舵。</div>
+          <div class="row" style="margin-top:8px"><button class="ghost">切成总舵</button><button class="ghost">改组网地址</button></div>
+        </div>
+        <div class="card"><h3>已接入的船 <span class="pill gray">3 台</span></h3>
+          <div class="hrow"><div class="top">yangdejun-test <span class="badge ok">在线</span><span class="hint" style="margin-left:auto">12 个任务</span></div></div>
+          <div class="hrow"><div class="top">DSM-test <span class="badge ok">在线</span><span class="hint" style="margin-left:auto">5 个任务</span></div></div>
+          <div class="hrow"><div class="top">4125-FNOS <span class="badge warn">2 小时前</span><span class="hint" style="margin-left:auto">4 个任务</span></div></div>
+        </div>
+        <div class="card"><h3>远程管理边界</h3>
+          <div class="hint">总舵能改开关、配对、建/改/删任务；<b>密钥、密码、文件本身不经过总舵</b>。这一条是硬边界，写死在代码里。</div>
         </div>
       </div>
 
@@ -588,6 +651,12 @@ document.querySelectorAll('.top nav button').forEach(b=>{
     document.querySelectorAll('.top nav button').forEach(x=>x.classList.toggle('on', x===b));
     document.querySelectorAll('.page').forEach(p=>p.classList.toggle('on', p.id === 'p-'+b.dataset.p));
     window.scrollTo({top:0});
+  };
+});
+document.querySelectorAll('#tree2 button').forEach(b=>{
+  b.onclick = ()=>{
+    document.querySelectorAll('#tree2 button').forEach(x=>x.classList.toggle('on', x===b));
+    document.querySelectorAll('.gpane2').forEach(g=>g.hidden = (g.id !== 'd-'+b.dataset.g));
   };
 });
 document.querySelectorAll('#tree button').forEach(b=>{
