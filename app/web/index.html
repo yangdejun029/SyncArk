@@ -527,6 +527,11 @@
 .tbody-row .act{display:flex;gap:6px;justify-content:flex-end;flex-wrap:nowrap}
 .cellsub{display:block;font-size:11.5px;color:var(--muted);margin-top:2px}
 .tbody-row .act .btn{padding:4px 10px;font-size:12.5px}
+/* 行内主操作改成描边款，跟预览稿一致：不用整块实心蓝压视觉 */
+.tbody-row .act .btn.primary{background:transparent;border-color:#c7d8ff;color:var(--blue)}
+.tbody-row .act .btn.primary:hover{background:var(--blue-soft);border-color:#a9c4fb}
+[data-theme="dark"] .tbody-row .act .btn.primary{border-color:#2b4a7d;background:transparent}
+[data-theme="dark"] .tbody-row .act .btn.primary:hover{background:rgba(75,123,236,.16)}
 @media (max-width:760px){
   .thead{display:none}
   .tbody-row{grid-template-columns:1fr auto;grid-template-areas:"nm st" "dr lst" "act act";
