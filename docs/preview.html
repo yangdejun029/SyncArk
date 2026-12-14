@@ -82,6 +82,10 @@
   [data-theme="dark"] .pop{box-shadow:0 28px 70px -20px rgba(0,0,0,.8)}
   .pop .kv+.kv{margin-top:9px}
   .pop .kv b .t{float:right;color:var(--muted);font-weight:400;font-size:11px}
+  .pop .x{display:none}
+  .mask{position:fixed;inset:0;background:rgba(10,14,22,.5);
+    -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);z-index:55;display:none}
+  [data-theme="dark"] .mask{background:rgba(0,0,0,.68)}
   .ghost{border:1px solid var(--line);background:var(--card);color:var(--muted);font:inherit;font-size:12.5px;
     padding:6px 12px;border-radius:999px;cursor:pointer;box-shadow:var(--shadow-s);transition:.15s;white-space:nowrap}
   .ghost:hover{color:var(--text)}
@@ -218,6 +222,20 @@
     .hinfo.warn .disk::before{background:var(--amber);box-shadow:0 0 0 3px var(--amber-soft)}
     .hinfo.bad .disk::before{background:var(--red);box-shadow:0 0 0 3px var(--red-soft)}
     .hinfo .disk b{font-size:12px}
+    /* 详情改成屏幕居中的卡片 */
+    .hinfo:hover .pop{display:none}
+    .mask.on{display:block}
+    .pop{position:fixed;left:50%;top:50%;right:auto;transform:translate(-50%,-50%) scale(.97);
+      width:calc(100vw - 40px);max-width:360px;z-index:60;opacity:0;pointer-events:none;
+      border-radius:16px;padding:16px 18px 18px;box-shadow:0 30px 70px -24px rgba(0,0,0,.55);
+      transition:opacity .16s ease, transform .16s ease}
+    .pop.on{display:block;opacity:1;pointer-events:auto;transform:translate(-50%,-50%) scale(1)}
+    .pop .x{display:grid;place-items:center;position:absolute;right:10px;top:10px;width:28px;height:28px;
+      border:0;border-radius:9px;background:var(--card-2);color:var(--muted);font-size:16px;line-height:1;cursor:pointer}
+    .pop .x:active{background:var(--line)}
+    .pop::before{content:"本机状态";display:block;font-size:11px;letter-spacing:.1em;color:var(--muted);
+      margin-bottom:10px;font-weight:600}
+    .pop .kv+.kv{margin-top:11px}
     .stats{grid-template-columns:repeat(2,1fr)}
     .grid2,.presets{grid-template-columns:1fr 1fr}
     .wrap{padding:16px 14px 32px}
@@ -225,6 +243,7 @@
 </style>
 </head>
 <body>
+<div class="mask" id="mask"></div>
 
 <header class="top">
   <div class="logo"><span class="mark">▲</span><b>同舟 SyncArk</b><span>布局预览</span></div>
@@ -243,6 +262,7 @@
       <b id="diskfree">剩 26.2 GB</b>
     </div>
     <div class="pop" id="pop">
+      <button class="x" onclick="closePop(event)" aria-label="关闭">×</button>
       <div class="kv">主机<b>yangdejun-test<span class="t">本机</span></b></div>
       <div class="kv">版本<b>v1.6.0-alpha129<span class="t">alpha129</span></b></div>
       <div class="kv">已运行<b>3 天 4 小时</b></div>
@@ -596,11 +616,16 @@ function paintDisk(usedPct, freeGB, totalGB){
 }
 paintDisk(84, 26.2, 164);
 
-// 触屏：点一下也能展开详情
+// 触屏：点一下展开卡（手机上是居中弹窗 + 遮罩）
+const _pop = document.getElementById('pop'), _mask = document.getElementById('mask');
+function closePop(e){ if(e) e.stopPropagation(); _pop.classList.remove('on'); _mask.classList.remove('on'); }
 document.getElementById('hinfo').addEventListener('click', e=>{
   if(e.target.closest('.pop')) return;
-  document.getElementById('pop').classList.toggle('on');
+  const on = _pop.classList.toggle('on');
+  _mask.classList.toggle('on', on);
 });
+_mask.addEventListener('click', closePop);
+document.addEventListener('keydown', e=>{ if(e.key === 'Escape') closePop(); });
 </script>
 </body>
 </html>
