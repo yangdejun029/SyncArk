@@ -44,7 +44,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha138"
+APP_VERSION = "1.6.0-alpha139"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -55,6 +55,10 @@ try:
 except Exception:
     RUNTIME_DESC = "—"
 IS_WIN = bool(plat and plat.IS_WIN)
+try:   # 在容器里才谈得上「挂载」：原生 Linux 直接跑时目录本来就在盘上
+    IN_CONTAINER = Path("/.dockerenv").exists() or "docker" in Path("/proc/1/cgroup").read_text("utf-8", "ignore")
+except Exception:
+    IN_CONTAINER = False
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
 SSH_KEYGEN_BIN = os.environ.get("SSH_KEYGEN_BIN") or (plat.SSH_KEYGEN_BIN if plat else "ssh-keygen")
@@ -1796,7 +1800,11 @@ def remote_isdir(peer, path):
         raise RuntimeError(
             f"连不上对端 {peer.get('name')}：SSH 密钥被拒绝（{peer.get('host')}:{peer.get('port')}）。"
             f"两边密钥对不上了（换机、重装、容器重建都会这样），"
-            f"到「设备配对」里删掉这台设备、重新配对一次就能恢复。原始报错：{raw}")
+            f"到「设备配对」里删掉这台设备、重新配对一次就能恢复。"
+            + ("" if ssh_dir_mounted() else
+               f"【先看这里】本机的 {SSH_DIR} 不是宿主机挂载点，公钥写进去容器一重启就没，"
+               f"不修这个，重新配对多少次都一样。")
+            + f"原始报错：{raw}")
     raise RuntimeError(
         f"连不上对端 {peer.get('name')}（{peer.get('host')}:{peer.get('port')}）：{raw}")
 
@@ -2895,8 +2903,12 @@ def _classify_ssh_error(text):
         return ("hostkey", "对方的 SSH 主机指纹变了（通常是那台机器重装过容器或没挂载 /ssh 卷）。"
                            "在本机控制台点「重置对方指纹」再同步一次即可。")
     if "permission denied" in t:
-        return ("auth", "密码/密钥被拒：对方没把本机公钥装进去，或者装进去了但没生效。"
-                       "先让对方重启一次容器（旧版本要重启才生效）；重启后还不行，就在「设备配对」里重新配一次。")
+        msg = ("密码/密钥被拒：对方没把本机公钥装进去，或者装进去了但没生效。"
+               "先让对方重启一次容器（旧版本要重启才生效）；重启后还不行，就在「设备配对」里重新配一次。")
+        if not ssh_dir_mounted():
+            msg += (f"另外本机的 {SSH_DIR} 不是宿主机挂载点（多半挂成了 /root/.ssh 或漏写），"
+                    "公钥容器一重启就丢，不修这个重新配对也没用。")
+        return ("auth", msg)
     if "connection refused" in t:
         return ("refused", "端口能到但没人接。对方容器里的 sshd 没起来，或接收端被关掉了——"
                           "去对方控制台的「设置」确认接收端开着，或重启对方容器。")
@@ -2978,6 +2990,12 @@ def diagnose_task(task_id):
     src = task["src"].rstrip("/")
     dst = (task.get("dst") or task["src"]).rstrip("/")
     direction = task.get("direction", "push")
+
+    # 先查本机：/ssh 没挂到数据目录时，后面的「密钥被拒」全是这个引起的
+    add("本机公钥目录能持久保存", ssh_dir_mounted(),
+        f"{SSH_DIR} 已由宿主机挂入" if ssh_dir_mounted()
+        else f"{SSH_DIR} 是容器内部目录，公钥容器一重启就没了（配对显示的「成功」是假的）",
+        "" if ssh_dir_mounted() else ssh_dir_mount_fix())
     add("本机目录存在", Path(src).is_dir(), src)
 
     host, port = peer["host"], int(peer.get("port", SSH_PORT))
@@ -3091,6 +3109,27 @@ def _mount_points():
     return pts
 
 
+def ssh_dir_mounted():
+    """数据目录真的挂到 SSH_DIR（容器里是 /ssh）了吗。
+
+    挂错地方时（比如 compose 里写成 -v ./ssh:/root/.ssh），app 仍然会把公钥写进
+    容器内的 /ssh ——那是个临时目录，容器一重启就清空，于是配对当时显示成功、
+    之后每次同步都报「SSH 密钥被拒绝」，用户怎么重新配对都没用。
+    这里只判断「是不是宿主机挂进来的」，Windows 原生版不涉及容器，永远算通过。"""
+    if IS_WIN or not IN_CONTAINER:
+        return True
+    try:
+        return str(SSH_DIR) in _mount_points()
+    except Exception:
+        return True
+
+
+def ssh_dir_mount_fix():
+    return (f"compose / docker run 里必须是 -v 你的数据目录/ssh:{SSH_DIR}"
+            "（挂成 /root/.ssh 之类的别的路径无效，漏写更不行）；"
+            "改完 docker compose up -d --force-recreate。数据目录里的东西不会丢")
+
+
 def _port_open(port):
     try:
         c = socket.create_connection(("127.0.0.1", int(port)), timeout=1.5)
@@ -3179,13 +3218,15 @@ def selfcheck():
     mp = _mount_points()
     for path, why in (
         (CONFIG_DIR, "任务、配对记录、设置都存在这里，没挂载的话容器一重启就全没了"),
-        (SSH_DIR, "密钥和主机指纹存在这里，没挂载的话每次重启对方都要重新信任本机"),
+        (SSH_DIR, "密钥和主机指纹存在这里；挂错路径（比如挂成 /root/.ssh）会让配对永远失败"),
         (DATA_DIR, "同步数据目录"),
     ):
-        mounted = str(path) in mp
-        add(f"{path} 已挂载到宿主机", mounted,
-            f"宿主路径 {mp.get(str(path))}" if mounted else "容器内部路径，重启后数据会丢",
-            "在 compose 的 volumes 里补上映射后 docker compose up -d")
+        mounted = True if not IN_CONTAINER else (str(path) in mp)
+        if path == SSH_DIR:
+            fix = "" if mounted else ssh_dir_mount_fix()
+        else:
+            fix = "" if mounted else "在 compose 的 volumes 里补上映射后 docker compose up -d"
+        add(f"{path} 已挂载到宿主机", mounted, why if mounted else f"{why}（现在是容器内部路径）", fix)
 
     try:
         n = len([l for l in AUTH_KEYS.read_text("utf-8").splitlines() if l.strip()]) if AUTH_KEYS.exists() else 0
@@ -6865,6 +6906,9 @@ def main():
     KNOWN_HOSTS.touch()
     ensure_sync_account()
     apply_authorized_keys()
+    if not ssh_dir_mounted():
+        log_line("system", f"⚠ {SSH_DIR} 没有挂到宿主机：公钥只存在容器里，重建就没了，"
+                           "配对会显示成功但同步一直报「密钥被拒」。" + ssh_dir_mount_fix())
     threading.Thread(target=scheduler_loop, daemon=True).start()
     threading.Thread(target=monitor_loop, daemon=True).start()
     threading.Thread(target=startup_kick, daemon=True).start()

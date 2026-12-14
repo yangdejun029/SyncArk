@@ -199,6 +199,13 @@ docker run -d --name syncark-hub --restart unless-stopped \
       <div class="body">群晖：控制面板 → 终端机和 SNMP → 勾「启动 SSH 功能」，端口默认 22。<br>飞牛：设置 → 远程访问 → 打开 SSH。<br>Windows 自带 OpenSSH 默认没开，用管理员 PowerShell 执行 <code>Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0</code>。</div></details>
     <details><summary>报端口被占用（port is already allocated）</summary>
       <div class="body">说明 18089 或 19722 被别的程序占了。把上面「控制台端口」改个数字（比如 18090），重新复制命令再跑。已经装过的先执行 <code>docker rm -f syncark</code>。</div></details>
+    <details><summary>配对成功了，同步却报「密钥被拒（Permission denied）」</summary>
+      <div class="body">先看这一条：<b>容器的 <code>/ssh</code> 必须挂到数据目录</b>，也就是 <code>-v /你的目录/ssh:/ssh</code>。<br>
+      挂成别的（最常见的错法是 <code>-v /你的目录/ssh:/root/.ssh</code>，或者干脆没写这一行）时，公钥会写进容器里的临时目录：配对那一刻看着是成功的，容器一重启就全没了，之后怎么重新配对都是「密钥被拒」，而且怎么查都查不出原因。<br>
+      确认办法：控制台「设置 → 维护与关于 → 环境自检」，看「/ssh 已挂载到宿主机」是不是绿的。红的就 <code>docker rm -f syncark</code>，照上面第 2 步的命令原样重跑一遍（数据目录里的东西不会丢）。</div></details>
+    <details><summary>重建过容器 / 重装过系统后，报「主机指纹变了」</summary>
+      <div class="body">正常现象：容器重建会重新生成一对主机密钥，对端记着的是旧的。点任务卡上那条红色提示里的「<b>信任新指纹</b>」，确认一次就好。<br>
+      注意顺序——指纹没信任之前，重新配对、重推公钥全都白做，第一道关就被拦下了。</div></details>
     <details><summary>文件写不进去 / Permission denied</summary>
       <div class="body">数据目录的属主和容器里的 PUID 不一致。在宿主机执行 <code>sudo chown -R 1000:1000 /你的数据目录</code>，数字换成你填的 PUID/PGID。群晖常见 <code>1000:100</code>，飞牛是 <code>1000:1000</code>。</div></details>
     <details><summary>装完页面打不开</summary>

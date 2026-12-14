@@ -1153,7 +1153,7 @@
         ④ 进「用户 → 权限」，勾上「WebDAV 管理 / WebDAV 写入」并保存，再重新登录一次——默认连管理员都只读，不开就是 403。<br>
         ⑤ 回同舟「设置 → WebDAV」添加：地址 <code>http://这台机器的IP:5244/dav/aliyun</code>（<b>要带存储挂载路径</b>，只写 <code>/dav</code> 是根目录，根目录不可写），账号 <code>admin</code>，密码同上。<br>⑥ <b>要下载还得改一个开关</b>：回「存储」点开阿里云盘那条 → 编辑，把「WebDAV 策略」改成<b>使用本机代理</b>（默认 302 重定向会让同舟下载报 403）。同一个 OpenList 可以挂多个网盘，同舟这边只当一条 WebDAV 用。</div></details>
       <details class="tilefold"><summary>怎么升级</summary>
-        <div class="hint">一条命令：<code>docker pull ghcr.io/yangdejun029/syncark:latest && docker rm -f syncark</code>，再把当初那条 <code>docker run</code> 重跑一遍。三个目录（data / config / ssh）不动，任务、配对、密钥都还在。控制台「概览」里出现新版本提示时也是这个流程。</div></details>
+        <div class="hint">一条命令：<code>docker pull ghcr.io/yangdejun029/syncark:latest && docker rm -f syncark</code>，再把当初那条 <code>docker run</code> 重跑一遍。三个目录（data / config / ssh）不动，任务、配对、密钥都还在。控制台「概览」里出现新版本提示时也是这个流程。<br><b>重建容器后顺手做一件事</b>：重建会生成新的主机密钥，别的设备会报「主机指纹变了」，到任务卡上点一次「信任新指纹」就好；这一步没做之前，重新配对、重推公钥都会被指纹拦下。</div></details>
     </div>
       </div>
       </div></div>
