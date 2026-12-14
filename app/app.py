@@ -44,7 +44,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha140"
+APP_VERSION = "1.6.0-alpha141"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -3100,9 +3100,10 @@ def diagnose_task(task_id):
 def _mount_points():
     """挂载点 → 挂载根。
 
-    宿主机目录 bind 进来时根是 "/"；Dockerfile 里 `VOLUME` 自动建出来的匿名卷，
-    根是 /var/lib/docker/volumes/<id>/_data。两者在容器里看起来一样（都能读写、
-    重启同一个容器也还在），但 docker rm 之后就没了——等于没挂，只是把错误藏起来了。
+    宿主机目录 bind 进来时，根是那个宿主路径本身（容器外看不见，但 docker inspect
+    能对上）；Dockerfile 里 `VOLUME` 自动建的匿名卷 / 用 `-v 卷名:/ssh` 起的命名卷，
+    根是 /var/lib/docker/volumes/<id>/_data。两者在容器里看起来一样（都读写正常、
+    重启同一个容器也还在），但 docker rm 重建之后就没了——等于没挂，只是把错藏起来。
     """
     pts = {}
     try:
@@ -3116,11 +3117,14 @@ def _mount_points():
 
 
 def host_mounted(path):
-    """是不是宿主机目录 bind 进来的（匿名卷不算）。"""
+    """是不是宿主机目录 bind 进来的（Docker 自己建的匿名卷 / 命名卷不算）。"""
     try:
-        return _mount_points().get(str(path)) == "/"
+        root = _mount_points().get(str(path))
     except Exception:
         return False
+    if not root:
+        return False
+    return "/var/lib/docker/volumes/" not in root and "/volumes/" not in root.split("/_data")[0]
 
 
 def ssh_dir_mounted():
@@ -3232,7 +3236,7 @@ def selfcheck():
         (SSH_DIR, "密钥和主机指纹存在这里；挂错路径（比如挂成 /root/.ssh）会让配对永远失败"),
         (DATA_DIR, "同步数据目录"),
     ):
-        mounted = True if not IN_CONTAINER else (mp.get(str(path)) == "/")
+        mounted = True if not IN_CONTAINER else host_mounted(path)
         if path == SSH_DIR:
             fix = "" if mounted else ssh_dir_mount_fix()
         else:
