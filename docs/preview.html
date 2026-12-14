@@ -25,7 +25,19 @@
   .top nav{display:flex;gap:4px;margin-left:14px;flex-wrap:wrap}
   .top nav button{border:0;background:transparent;color:var(--muted);font:inherit;padding:7px 12px;border-radius:9px;cursor:pointer}
   .top nav button.on{background:var(--blue-soft);color:var(--blue);font-weight:600}
-  .ghost{margin-left:auto;border:1px solid var(--line);background:var(--card);color:var(--muted);
+  .hstat{display:flex;align-items:center;gap:8px;margin-left:auto;position:relative}
+  .hstat .trigger{border:1px solid var(--line);background:var(--card);color:var(--muted);font:inherit;font-size:12.5px;
+    padding:5px 10px;border-radius:9px;cursor:pointer;display:flex;align-items:center;gap:8px;font-variant-numeric:tabular-nums}
+  .hstat .trigger b{color:var(--text);font-weight:600}
+  .hstat .dot{width:7px;height:7px;border-radius:50%;background:var(--green)}
+  .hstat .dot.warn{background:var(--amber)} .hstat .dot.bad{background:var(--red)}
+  .hstat .sep{width:1px;height:11px;background:var(--line)}
+  .pop{position:absolute;right:0;top:calc(100% + 8px);width:290px;background:var(--card);border:1px solid var(--line);
+    border-radius:13px;padding:12px 14px;box-shadow:0 18px 44px rgba(15,23,36,.18);display:none;z-index:40}
+  .pop.on{display:block}
+  .pop .kv{margin-bottom:7px}
+  @media(max-width:820px){ .hstat .trigger .txt{display:none} }
+  .ghost{border:1px solid var(--line);background:var(--card);color:var(--muted);
     padding:6px 11px;border-radius:9px;cursor:pointer;font:inherit}
   .page{display:none} .page.on{display:block}
   .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-bottom:12px}
@@ -101,6 +113,25 @@
     <button data-p="log">日志与历史</button>
     <button data-p="set">设置</button>
   </nav>
+  <div class="hstat">
+    <button class="trigger" onclick="document.getElementById('pop').classList.toggle('on')">
+      <span class="dot warn"></span>
+      <span class="txt">CST <b>10:26:41</b></span><span class="sep"></span>
+      <span class="txt">内存 <b>48%</b></span><span class="sep"></span>
+      <span class="txt">盘 <b class="warn" style="color:var(--amber)">78%</b></span><span class="sep"></span>
+      <span class="txt">负载 <b>0.16</b></span>
+    </button>
+    <div class="pop" id="pop">
+      <div class="kv">主机<b>yangdejun-test</b></div>
+      <div class="kv">版本<b>v1.6.0-alpha129</b></div>
+      <div class="kv">已运行<b>3 天 4 小时</b></div>
+      <div class="kv">时区<b>CST · 10:26:41</b></div>
+      <div class="kv">负载<b>0.16 / 0.13 / 0.10</b></div>
+      <div class="kv">内存<b>745 MB / 1.5 GB（48%）</b></div>
+      <div class="kv">数据盘<b style="color:var(--amber)">剩 36.1 GB（78% 已用）</b></div>
+      <div class="hint" style="margin-top:4px">点概览页可以看到同一组数据的完整展示。</div>
+    </div>
+  </div>
   <button class="ghost" onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme==='dark'?'light':'dark'">◐ 明暗</button>
 </header>
 
