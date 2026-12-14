@@ -44,7 +44,16 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha126"
+APP_VERSION = "1.6.0-alpha127"
+try:
+    BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
+except Exception:
+    BUILD_TIME = "—"
+try:
+    import platform as _plat_mod
+    RUNTIME_DESC = f"{_plat_mod.system()} {_plat_mod.release()} · Python {_plat_mod.python_version()}"
+except Exception:
+    RUNTIME_DESC = "—"
 IS_WIN = bool(plat and plat.IS_WIN)
 RSYNC_BIN = os.environ.get("RSYNC_BIN") or (plat.RSYNC_BIN if plat else "rsync")
 SSH_BIN = os.environ.get("SSH_BIN") or (plat.SSH_BIN if plat else "ssh")
@@ -4654,6 +4663,9 @@ def federation_payload():
         "node_name": cfg.get("node_name") or "",
         "role": effective_role(),
         "version": APP_VERSION,
+        # 构建时间取镜像里 app.py 的落盘时间：多阶段构建每层都新写文件，等价于镜像构建时刻
+        "build": BUILD_TIME,
+        "runtime": RUNTIME_DESC,
         "platform": "windows" if IS_WIN else ("macos" if (plat and getattr(plat, "IS_MAC", False)) else "linux"),
         "ts": time.time(),
         "uptime": int(time.time() - BOOT_TS),
@@ -4989,6 +5001,8 @@ def snapshot():
         state[t["id"]] = st
     return {
         "version": APP_VERSION,
+        "build": BUILD_TIME,
+        "runtime": RUNTIME_DESC,
         "now": time.time(),
         "node_name": cfg["node_name"],
         "node_id": cfg.get("node_id") or "",

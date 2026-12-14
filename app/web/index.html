@@ -404,7 +404,6 @@
   <button data-tab="overview" class="on"><span class="ico">▤</span>概览</button>
   <button data-tab="tasks"><span class="ico">⇅</span>同步任务<span class="navbadge gray" id="navBadge"></span></button>
   <button data-tab="pair"><span class="ico">⚯</span>连接与存储</button>
-  <button data-tab="install"><span class="ico">⤓</span>安装</button>
   <button data-tab="logs"><span class="ico">☰</span>日志与历史</button>
   <button data-tab="settings"><span class="ico">⚙</span>设置</button>
 </nav>
@@ -575,128 +574,7 @@
 
   <!-- 日志 -->
   <!-- 安装 -->
-  <section id="tab-install" hidden>
-    <div class="card" style="border-left:3px solid var(--blue)">
-      <h3>从零开始装一台 <span class="pill gray" style="margin-left:auto">公开页 · 谁都能打开</span></h3>
-      <div class="hint" style="margin:-4px 0 10px">这个页面不用先装同舟：发给要装的人，他打开选一下设备类型，就能拿到一条可复制的命令。</div>
-      <div class="mono" id="insPub">https://yangdejun029.github.io/SyncArk/</div>
-      <div class="row" style="margin-top:8px">
-        <button class="btn primary" onclick="copyText($('insPub').textContent)">复制这个网址</button>
-        <a class="btn" href="https://yangdejun029.github.io/SyncArk/" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center">打开看看</a>
-      </div>
-    </div>
-    <div class="card">
-      <h3>这台机器已经装好 <span class="pill gray" id="insVer">—</span></h3>
-      <div class="hint" style="margin:-4px 0 12px">别人要访问它，或者你想在另一台机器上再装一套，从这里复制现成的地址和命令，不用自己拼 IP 和端口。</div>
-      <div class="grid">
-        <div class="kv">控制台地址<b id="insUrl">—</b></div>
-        <div class="kv">手机上传地址<b id="insMUrl">—</b></div>
-      </div>
-      <div class="row" style="margin-top:10px">
-        <button class="btn" onclick="copyText($('insUrl').textContent)">复制控制台地址</button>
-        <button class="btn" onclick="copyText($('insMUrl').textContent)">复制手机地址</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <h3>给另一台机器装 <span class="pill gray" style="margin-left:auto">选一台，下面就变成它专用的命令</span></h3>
-      <div class="srctiles" id="insTiles"></div>
-      <div class="hint" style="margin:10px 0 0">不用纠结选哪个：群晖、飞牛、绿联、威联通、极空间这类，本质都是 Docker，选「通用 Linux」也能装，只是数据目录要自己填对。</div>
-    </div>
-
-    <div class="card">
-      <h3>第 1 步 · 一条命令跑起来 <span class="pill gray" id="insPresetName">群晖 DSM</span></h3>
-      <div class="hint" style="margin:-4px 0 8px" id="insStep1">先 SSH 登进那台机器（群晖：控制面板 → 终端机和 SNMP → 勾选启动 SSH），然后把下面整行粘进去回车。要跑几分钟，它自己拉镜像。</div>
-      <div class="mono" id="insCmd" style="white-space:pre-wrap;word-break:break-all"></div>
-      <div class="row" style="margin-top:8px">
-        <button class="btn primary" onclick="copyInsCmd()">复制这条命令</button>
-        <button class="btn" onclick="insShowCompose()">给我 compose 写法</button>
-      </div>
-      <div class="hint" id="insNote"></div>
-      <div class="hint">群晖这类系统如果目录不存在会直接拒绝启动，所以命令第一行先补 <code>mkdir -p</code>；已经是 root 的可以把 <code>sudo</code> 去掉。</div>
-      <div class="hint">最后那几条 <code>-v …:rslave</code> 是给 U 盘留的：宿主机上以后新插的盘会自动出现在容器里，不用重建容器。宿主机上暂时没有这个目录时 Docker 会自己建一个空的，不影响使用。</div>
-    </div>
-
-    <div class="card">
-      <h3>第 2 步 · 打开它 <span class="pill gray">看到登录页就成了</span></h3>
-      <div class="hint" style="margin:-4px 0 10px">命令跑完后，在同一网段的浏览器里打开 <b id="insNewUrl">—</b>。第一次进去会让你设置登录密码，然后按引导开模块、建任务就行。</div>
-      <div class="hint">同一个局域网里，也可以直接在这台机器的「连接与存储 → 扫描局域网」里点一下，会自己找出来。</div>
-    </div>
-
-    <div class="card">
-      <h3>第 3 步（可选）· U 盘插上自动同步 <span class="pill gray">NAS 专用</span></h3>
-      <div class="hint" style="margin:-4px 0 8px">容器看不见宿主机新插进来的盘。在 NAS 本机上再跑一条命令装个小探针，它就能替你盯着 U 盘。群晖、飞牛、普通 Linux 都是同一条命令，装完自动开机自启。</div>
-      <div class="mono" id="insAgent" style="white-space:pre-wrap;word-break:break-all">点下面按钮生成，会自动带上令牌</div>
-      <div class="row" style="margin-top:8px">
-        <button class="btn" onclick="insAgentCmd()">生成安装命令</button>
-        <button class="btn" onclick="copyText($('insAgent').textContent)">复制</button>
-      </div>
-      <div class="hint">用上面第 1 步那条命令装的话，U 盘挂载已经带上了（群晖 <code>/volumeUSB1</code>、飞牛 <code>/vol00</code>、通用 <code>/media</code> 与 <code>/mnt</code>）。自己改过启动参数的，要确认这条还在，否则探针报得上来、容器也搬不动文件。</div>
-    </div>
-
-    <div class="card">
-      <h3>（1.6.0 预览）用一个页面管所有设备 · 起一台总舵 <span class="pill gray">可选</span></h3>
-      <div class="hint" style="margin:-4px 0 8px">总舵单独一台机器跑，只做集中管理：看谁在线、下发任务、远程暂停/运行，不存文件也不做同步，所以不要和同步节点装同一个容器。找一台常开的 NAS，把下面的密码换成自己的，整行复制过去执行。</div>
-      <div class="grid" style="margin-bottom:8px">
-        <label class="field" style="margin:0"><span>总舵登录密码</span><input id="insHubPw" value="改成你的密码" oninput="insHubRebuild()"></label>
-        <label class="field" style="margin:0"><span>公网 HTTPS（可选，填域名才生效）</span><input id="insHubDomain" placeholder="home.example.com" oninput="insHubRebuild()"></label>
-        <label class="field" style="margin:0"><span>证书邮箱（可选）</span><input id="insHubEmail" placeholder="你@example.com" oninput="insHubRebuild()"></label>
-        <label class="field" style="margin:0"><span>阿里云 AK（封 80/443 才填）</span><input id="insHubAk" placeholder="LTAI..." oninput="insHubRebuild()"></label>
-        <label class="field" style="margin:0"><span>阿里云 SK</span><input id="insHubSk" placeholder="只有 AliyunDNSFullAccess" oninput="insHubRebuild()"></label>
-      </div>
-      <div class="mono" id="insHubCmd" style="white-space:pre-wrap;word-break:break-all;margin-top:8px"></div>
-      <div class="row" style="margin-top:8px">
-        <button class="btn primary" onclick="copyText($('insHubCmd').textContent);toast('总舵命令复制好了')">复制这条命令</button>
-      </div>
-      <div class="hint">跑完打开 <code>http://这台机器的IP:18443</code> 登录。进「添加设备」拿 6 位数字码，再到每台设备上开同舟：设置 → 总舵，填地址和码即可。设备只向外出站，总舵不需要连得上设备。</div>
-      <div class="hint">有公网 IP 就把路由器的 18443 映射到这台机器，配一条动态域名，外面用 <code>https://你的域名:18443</code> 打开；证书走 DNS 方式签发，不占 80/443。</div>
-      <div class="hint">填了域名 + AK/SK 时端口是成对的：<b>18443 走 HTTPS 给外面</b>，<b>18440 留给局域网</b>。这时候船端「设置 → 总舵」要填 <code>http://总舵IP:18440</code>——填 18443 会一直显示离线，那个口只认 TLS。</div>
-    </div>
-
-    <div class="card">
-      <h3>自己填参数 <span class="pill gray" style="margin-left:auto">已经装过、只想换端口或目录</span>
-        <span class="acts"><button class="btn" onclick="insRebuild()">按上面重算</button></span></h3>
-      <div class="grid" style="margin-top:6px">
-        <label class="field" style="margin:0"><span>控制台端口</span><input id="insPort" value="18089" oninput="insRebuild(true)"></label>
-        <label class="field" style="margin:0"><span>数据目录（宿主机）</span><input id="insDir" oninput="insRebuild(true)"></label>
-        <label class="field" style="margin:0"><span>文件属主 PUID</span><input id="insPuid" value="1000" oninput="insRebuild(true)"></label>
-        <label class="field" style="margin:0"><span>文件属组 PGID</span><input id="insPgid" value="100" oninput="insRebuild(true)"></label>
-      </div>
-      <div class="mono" id="insYml" style="white-space:pre-wrap;margin-top:12px"></div>
-      <div class="hint">用 compose 的话 <code>mkdir -p</code> 不会自动执行：群晖第一次装先跑一次命令第一行，或者把 compose 里的 U 盘那条注释掉，之后要用再加回来。</div>
-      <div class="row" style="margin-top:8px">
-        <button class="btn" onclick="copyText($('insYml').textContent)">复制 compose</button>
-        <button class="btn" onclick="insDownload()">下载 docker-compose.yml</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <h3>卡住了看这里</h3>
-      <details class="tilefold"><summary>提示找不到 ssh / 连不上 22 端口</summary>
-        <div class="hint">群晖：控制面板 → 终端机和 SNMP → 勾「启动 SSH 功能」，端口默认 22。<br>飞牛：设置 → 远程访问 → 打开 SSH。<br>Windows 自带的 OpenSSH 默认没开，用 PowerShell 管理员执行 <code>Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0</code>。</div></details>
-      <details class="tilefold"><summary>报端口被占用（port is already allocated）</summary>
-        <div class="hint">说明 18089 或 19722 被别的程序占了。把上面「控制台端口」改一个数字（比如 18090），重新生成命令再跑；记得同步改 <code>-p</code> 两边和 <code>-e WEB_PORT</code>，生成器会自动处理。已经装过的，先 <code>docker rm -f syncark</code> 再重跑。</div></details>
-      <details class="tilefold"><summary>文件写不进去 / Permission denied</summary>
-        <div class="hint">数据目录的属主和容器里的 PUID 不一致。在宿主机执行 <code>sudo chown -R 1000:1000 /你的数据目录</code>，数字换成你填的 PUID/PGID。群晖常见是 <code>1000:100</code>，飞牛是 <code>1000:1000</code>。</div></details>
-      <details class="tilefold"><summary>装完打不开页面</summary>
-        <div class="hint">先在本机执行 <code>curl -I http://127.0.0.1:18089</code>：有响应说明是防火墙或网段问题，没响应就 <code>docker logs --tail 50 syncark</code> 看日志。NAS 自带的防火墙、路由器 AP 隔离都会挡住局域网访问。</div></details>
-      <details class="tilefold"><summary>看不到 U 盘 / 插上没反应</summary>
-        <div class="hint">两件事要同时成立：宿主机装了探针（第 3 步），且容器把 U 盘的挂载路径 bind 进去了。只装探针不 bind，探针能报「认到盘」，但同步会失败。</div></details>
-      <details class="tilefold"><summary>插上了，探针却看不到盘（Linux 服务器 / 无桌面环境）</summary>
-        <div class="hint">这类系统插上盘<b>不会自动挂载</b>：<code>lsblk</code> 里能看到 <code>/dev/sdb1</code>，但它没有挂载点，探针只认「已经挂载」的盘，所以什么都不报。手动挂一句：<code>sudo mkdir -p /media/usb && sudo mount /dev/sdb1 /media/usb</code>（盘符按 <code>lsblk</code> 显示的换）。想以后自动挂，装 <code>udisks2</code>（<code>sudo apt install udisks2</code> 或 <code>sudo dnf install udisks2</code>）。群晖、飞牛这类成品 NAS 会自动挂载，不会遇到这个问题。</div></details>
-      <details class="tilefold"><summary>阿里云盘 / 百度网盘 / 115 怎么接？</summary>
-        <div class="hint">rclone 没有这几家的原生支持（rclone 里的「阿里云」是 OSS 对象存储，不是个人网盘）。用 OpenList 中转一次，它给你一个 WebDAV 地址，同舟按 WebDAV 接进来就行。<br>
-        ① 建目录并放开权限（群晖 <code>/volume1/docker/openlist</code>，飞牛换成 <code>/vol1/docker/openlist</code>）：<br>
-        <code>sudo mkdir -p /volume1/docker/openlist && sudo chmod 777 /volume1/docker/openlist</code><br>
-        ② 起容器，<b>密码必须在这里给</b>（这版镜像不带 <code>OPENLIST_ADMIN_PASSWORD</code> 就不会建 admin 账号，事后 <code>admin set</code> 无效）：<br>
-        <code>docker run -d --name openlist --restart unless-stopped -p 5244:5244 -v /volume1/docker/openlist:/opt/openlist/data -e OPENLIST_ADMIN_PASSWORD=改成你自己的密码 openlistteam/openlist:latest</code><br>
-        ③ 浏览器打开 <code>http://这台机器的IP:5244</code>，账号 <code>admin</code> + 你设的密码 → 存储 → 添加 → 选「阿里云盘 Open」→ 扫码授权（扫码在这一步，不在同舟里），记住挂载路径（如 <code>/aliyun</code>）。<br>
-        ④ 进「用户 → 权限」，勾上「WebDAV 管理 / WebDAV 写入」并保存，再重新登录一次——默认连管理员都只读，不开就是 403。<br>
-        ⑤ 回同舟「设置 → WebDAV」添加：地址 <code>http://这台机器的IP:5244/dav/aliyun</code>（<b>要带存储挂载路径</b>，只写 <code>/dav</code> 是根目录，根目录不可写），账号 <code>admin</code>，密码同上。<br>⑥ <b>要下载还得改一个开关</b>：回「存储」点开阿里云盘那条 → 编辑，把「WebDAV 策略」改成<b>使用本机代理</b>（默认 302 重定向会让同舟下载报 403）。同一个 OpenList 可以挂多个网盘，同舟这边只当一条 WebDAV 用。</div></details>
-      <details class="tilefold"><summary>怎么升级</summary>
-        <div class="hint">一条命令：<code>docker pull ghcr.io/yangdejun029/syncark:latest && docker rm -f syncark</code>，再把当初那条 <code>docker run</code> 重跑一遍。三个目录（data / config / ssh）不动，任务、配对、密钥都还在。控制台「概览」里出现新版本提示时也是这个流程。</div></details>
-    </div>
-  </section>
+  
 
   <section id="tab-logs" hidden>
     <div class="card">
@@ -740,8 +618,11 @@
       <button data-go="s-key" onclick="jumpTo('s-key')">本机公钥</button>
       <span class="grp">总舵</span>
       <button data-go="s-hub" onclick="jumpTo('s-hub')">连到总舵</button>
+      <span class="grp">安装与使用</span>
+      <button data-go="s-install" onclick="jumpTo('s-install')">安装与向导</button>
       <span class="grp">维护</span>
       <button data-go="s-env" onclick="jumpTo('s-env')">运行环境</button>
+      <button data-go="s-about" onclick="jumpTo('s-about')">关于</button>
     </div>
     <div class="hint" style="margin:0 0 12px">这里除了「任务」和「通知渠道」（填表类的），其余设置都是<strong>改完立刻生效</strong>，不用再点保存。</div>
     <div class="card" id="s-basic">
@@ -925,10 +806,22 @@
       <div class="hint">重新生成后，已配对的设备需要重新配对一次。</div>
       <div class="hint">对方刚配对完却提示 Permission denied 时，让对方点一下「刷新已配对公钥」，公钥即时生效，不用重启容器。</div>
     </div>
-    <div class="card">
+    <div class="card" id="s-about">
       <h3>关于</h3>
-      <div class="kv">版本<b id="setVer">—</b></div>
-      <div class="hint">数据目录 /data，配置文件与日志在 compose 的 ./config 目录下。</div>
+      <div class="grid">
+        <div class="kv">版本<b id="setVer">—</b></div>
+        <div class="kv">构建<b id="aboutBuild">—</b></div>
+        <div class="kv">控制台端口<b id="aboutPort">—</b></div>
+        <div class="kv">本机地址<b id="aboutIp">—</b></div>
+        <div class="kv">运行系统<b id="aboutOs">—</b></div>
+        <div class="kv">节点编号<b id="aboutNode">—</b></div>
+      </div>
+      <div class="hint">数据目录 /data，配置、密钥与日志在 compose 的 ./config 目录下；升级只换镜像，这两个目录不动。</div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" onclick="loadAbout()">刷新信息</button>
+        <a class="btn" href="https://github.com/yangdejun029/SyncArk" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center">项目主页</a>
+        <button class="btn" onclick="jumpTo('s-env')">运行环境自检</button>
+      </div>
     </div>
     <div class="card" id="s-hub">
       <h3>总舵 <span class="saved" id="svHub"></span></h3>
@@ -966,6 +859,128 @@
       </div>
       <div class="hint">主要看三个目录有没有真的挂到宿主机上——没挂的话容器一重建，配对记录和任务就没了。</div>
     </div>
+      <div id="s-install" style="scroll-margin-top:90px">
+    <div class="card" style="border-left:3px solid var(--blue)">
+      <h3>从零开始装一台 <span class="pill gray" style="margin-left:auto">公开页 · 谁都能打开</span></h3>
+      <div class="hint" style="margin:-4px 0 10px">这个页面不用先装同舟：发给要装的人，他打开选一下设备类型，就能拿到一条可复制的命令。</div>
+      <div class="mono" id="insPub">https://yangdejun029.github.io/SyncArk/</div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn primary" onclick="copyText($('insPub').textContent)">复制这个网址</button>
+        <a class="btn" href="https://yangdejun029.github.io/SyncArk/" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center">打开看看</a>
+      </div>
+    </div>
+    <div class="card">
+      <h3>这台机器已经装好 <span class="pill gray" id="insVer">—</span></h3>
+      <div class="hint" style="margin:-4px 0 12px">别人要访问它，或者你想在另一台机器上再装一套，从这里复制现成的地址和命令，不用自己拼 IP 和端口。</div>
+      <div class="grid">
+        <div class="kv">控制台地址<b id="insUrl">—</b></div>
+        <div class="kv">手机上传地址<b id="insMUrl">—</b></div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" onclick="copyText($('insUrl').textContent)">复制控制台地址</button>
+        <button class="btn" onclick="copyText($('insMUrl').textContent)">复制手机地址</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>给另一台机器装 <span class="pill gray" style="margin-left:auto">选一台，下面就变成它专用的命令</span></h3>
+      <div class="srctiles" id="insTiles"></div>
+      <div class="hint" style="margin:10px 0 0">不用纠结选哪个：群晖、飞牛、绿联、威联通、极空间这类，本质都是 Docker，选「通用 Linux」也能装，只是数据目录要自己填对。</div>
+    </div>
+
+    <div class="card">
+      <h3>第 1 步 · 一条命令跑起来 <span class="pill gray" id="insPresetName">群晖 DSM</span></h3>
+      <div class="hint" style="margin:-4px 0 8px" id="insStep1">先 SSH 登进那台机器（群晖：控制面板 → 终端机和 SNMP → 勾选启动 SSH），然后把下面整行粘进去回车。要跑几分钟，它自己拉镜像。</div>
+      <div class="mono" id="insCmd" style="white-space:pre-wrap;word-break:break-all"></div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn primary" onclick="copyInsCmd()">复制这条命令</button>
+        <button class="btn" onclick="insShowCompose()">给我 compose 写法</button>
+      </div>
+      <div class="hint" id="insNote"></div>
+      <div class="hint">群晖这类系统如果目录不存在会直接拒绝启动，所以命令第一行先补 <code>mkdir -p</code>；已经是 root 的可以把 <code>sudo</code> 去掉。</div>
+      <div class="hint">最后那几条 <code>-v …:rslave</code> 是给 U 盘留的：宿主机上以后新插的盘会自动出现在容器里，不用重建容器。宿主机上暂时没有这个目录时 Docker 会自己建一个空的，不影响使用。</div>
+    </div>
+
+    <div class="card">
+      <h3>第 2 步 · 打开它 <span class="pill gray">看到登录页就成了</span></h3>
+      <div class="hint" style="margin:-4px 0 10px">命令跑完后，在同一网段的浏览器里打开 <b id="insNewUrl">—</b>。第一次进去会让你设置登录密码，然后按引导开模块、建任务就行。</div>
+      <div class="hint">同一个局域网里，也可以直接在这台机器的「连接与存储 → 扫描局域网」里点一下，会自己找出来。</div>
+    </div>
+
+    <div class="card">
+      <h3>第 3 步（可选）· U 盘插上自动同步 <span class="pill gray">NAS 专用</span></h3>
+      <div class="hint" style="margin:-4px 0 8px">容器看不见宿主机新插进来的盘。在 NAS 本机上再跑一条命令装个小探针，它就能替你盯着 U 盘。群晖、飞牛、普通 Linux 都是同一条命令，装完自动开机自启。</div>
+      <div class="mono" id="insAgent" style="white-space:pre-wrap;word-break:break-all">点下面按钮生成，会自动带上令牌</div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" onclick="insAgentCmd()">生成安装命令</button>
+        <button class="btn" onclick="copyText($('insAgent').textContent)">复制</button>
+      </div>
+      <div class="hint">用上面第 1 步那条命令装的话，U 盘挂载已经带上了（群晖 <code>/volumeUSB1</code>、飞牛 <code>/vol00</code>、通用 <code>/media</code> 与 <code>/mnt</code>）。自己改过启动参数的，要确认这条还在，否则探针报得上来、容器也搬不动文件。</div>
+    </div>
+
+    <div class="card">
+      <h3>（1.6.0 预览）用一个页面管所有设备 · 起一台总舵 <span class="pill gray">可选</span></h3>
+      <div class="hint" style="margin:-4px 0 8px">总舵单独一台机器跑，只做集中管理：看谁在线、下发任务、远程暂停/运行，不存文件也不做同步，所以不要和同步节点装同一个容器。找一台常开的 NAS，把下面的密码换成自己的，整行复制过去执行。</div>
+      <div class="grid" style="margin-bottom:8px">
+        <label class="field" style="margin:0"><span>总舵登录密码</span><input id="insHubPw" value="改成你的密码" oninput="insHubRebuild()"></label>
+        <label class="field" style="margin:0"><span>公网 HTTPS（可选，填域名才生效）</span><input id="insHubDomain" placeholder="home.example.com" oninput="insHubRebuild()"></label>
+        <label class="field" style="margin:0"><span>证书邮箱（可选）</span><input id="insHubEmail" placeholder="你@example.com" oninput="insHubRebuild()"></label>
+        <label class="field" style="margin:0"><span>阿里云 AK（封 80/443 才填）</span><input id="insHubAk" placeholder="LTAI..." oninput="insHubRebuild()"></label>
+        <label class="field" style="margin:0"><span>阿里云 SK</span><input id="insHubSk" placeholder="只有 AliyunDNSFullAccess" oninput="insHubRebuild()"></label>
+      </div>
+      <div class="mono" id="insHubCmd" style="white-space:pre-wrap;word-break:break-all;margin-top:8px"></div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn primary" onclick="copyText($('insHubCmd').textContent);toast('总舵命令复制好了')">复制这条命令</button>
+      </div>
+      <div class="hint">跑完打开 <code>http://这台机器的IP:18443</code> 登录。进「添加设备」拿 6 位数字码，再到每台设备上开同舟：设置 → 总舵，填地址和码即可。设备只向外出站，总舵不需要连得上设备。</div>
+      <div class="hint">有公网 IP 就把路由器的 18443 映射到这台机器，配一条动态域名，外面用 <code>https://你的域名:18443</code> 打开；证书走 DNS 方式签发，不占 80/443。</div>
+      <div class="hint">填了域名 + AK/SK 时端口是成对的：<b>18443 走 HTTPS 给外面</b>，<b>18440 留给局域网</b>。这时候船端「设置 → 总舵」要填 <code>http://总舵IP:18440</code>——填 18443 会一直显示离线，那个口只认 TLS。</div>
+    </div>
+
+    <div class="card">
+      <h3>自己填参数 <span class="pill gray" style="margin-left:auto">已经装过、只想换端口或目录</span>
+        <span class="acts"><button class="btn" onclick="insRebuild()">按上面重算</button></span></h3>
+      <div class="grid" style="margin-top:6px">
+        <label class="field" style="margin:0"><span>控制台端口</span><input id="insPort" value="18089" oninput="insRebuild(true)"></label>
+        <label class="field" style="margin:0"><span>数据目录（宿主机）</span><input id="insDir" oninput="insRebuild(true)"></label>
+        <label class="field" style="margin:0"><span>文件属主 PUID</span><input id="insPuid" value="1000" oninput="insRebuild(true)"></label>
+        <label class="field" style="margin:0"><span>文件属组 PGID</span><input id="insPgid" value="100" oninput="insRebuild(true)"></label>
+      </div>
+      <div class="mono" id="insYml" style="white-space:pre-wrap;margin-top:12px"></div>
+      <div class="hint">用 compose 的话 <code>mkdir -p</code> 不会自动执行：群晖第一次装先跑一次命令第一行，或者把 compose 里的 U 盘那条注释掉，之后要用再加回来。</div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" onclick="copyText($('insYml').textContent)">复制 compose</button>
+        <button class="btn" onclick="insDownload()">下载 docker-compose.yml</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>卡住了看这里</h3>
+      <details class="tilefold"><summary>提示找不到 ssh / 连不上 22 端口</summary>
+        <div class="hint">群晖：控制面板 → 终端机和 SNMP → 勾「启动 SSH 功能」，端口默认 22。<br>飞牛：设置 → 远程访问 → 打开 SSH。<br>Windows 自带的 OpenSSH 默认没开，用 PowerShell 管理员执行 <code>Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0</code>。</div></details>
+      <details class="tilefold"><summary>报端口被占用（port is already allocated）</summary>
+        <div class="hint">说明 18089 或 19722 被别的程序占了。把上面「控制台端口」改一个数字（比如 18090），重新生成命令再跑；记得同步改 <code>-p</code> 两边和 <code>-e WEB_PORT</code>，生成器会自动处理。已经装过的，先 <code>docker rm -f syncark</code> 再重跑。</div></details>
+      <details class="tilefold"><summary>文件写不进去 / Permission denied</summary>
+        <div class="hint">数据目录的属主和容器里的 PUID 不一致。在宿主机执行 <code>sudo chown -R 1000:1000 /你的数据目录</code>，数字换成你填的 PUID/PGID。群晖常见是 <code>1000:100</code>，飞牛是 <code>1000:1000</code>。</div></details>
+      <details class="tilefold"><summary>装完打不开页面</summary>
+        <div class="hint">先在本机执行 <code>curl -I http://127.0.0.1:18089</code>：有响应说明是防火墙或网段问题，没响应就 <code>docker logs --tail 50 syncark</code> 看日志。NAS 自带的防火墙、路由器 AP 隔离都会挡住局域网访问。</div></details>
+      <details class="tilefold"><summary>看不到 U 盘 / 插上没反应</summary>
+        <div class="hint">两件事要同时成立：宿主机装了探针（第 3 步），且容器把 U 盘的挂载路径 bind 进去了。只装探针不 bind，探针能报「认到盘」，但同步会失败。</div></details>
+      <details class="tilefold"><summary>插上了，探针却看不到盘（Linux 服务器 / 无桌面环境）</summary>
+        <div class="hint">这类系统插上盘<b>不会自动挂载</b>：<code>lsblk</code> 里能看到 <code>/dev/sdb1</code>，但它没有挂载点，探针只认「已经挂载」的盘，所以什么都不报。手动挂一句：<code>sudo mkdir -p /media/usb && sudo mount /dev/sdb1 /media/usb</code>（盘符按 <code>lsblk</code> 显示的换）。想以后自动挂，装 <code>udisks2</code>（<code>sudo apt install udisks2</code> 或 <code>sudo dnf install udisks2</code>）。群晖、飞牛这类成品 NAS 会自动挂载，不会遇到这个问题。</div></details>
+      <details class="tilefold"><summary>阿里云盘 / 百度网盘 / 115 怎么接？</summary>
+        <div class="hint">rclone 没有这几家的原生支持（rclone 里的「阿里云」是 OSS 对象存储，不是个人网盘）。用 OpenList 中转一次，它给你一个 WebDAV 地址，同舟按 WebDAV 接进来就行。<br>
+        ① 建目录并放开权限（群晖 <code>/volume1/docker/openlist</code>，飞牛换成 <code>/vol1/docker/openlist</code>）：<br>
+        <code>sudo mkdir -p /volume1/docker/openlist && sudo chmod 777 /volume1/docker/openlist</code><br>
+        ② 起容器，<b>密码必须在这里给</b>（这版镜像不带 <code>OPENLIST_ADMIN_PASSWORD</code> 就不会建 admin 账号，事后 <code>admin set</code> 无效）：<br>
+        <code>docker run -d --name openlist --restart unless-stopped -p 5244:5244 -v /volume1/docker/openlist:/opt/openlist/data -e OPENLIST_ADMIN_PASSWORD=改成你自己的密码 openlistteam/openlist:latest</code><br>
+        ③ 浏览器打开 <code>http://这台机器的IP:5244</code>，账号 <code>admin</code> + 你设的密码 → 存储 → 添加 → 选「阿里云盘 Open」→ 扫码授权（扫码在这一步，不在同舟里），记住挂载路径（如 <code>/aliyun</code>）。<br>
+        ④ 进「用户 → 权限」，勾上「WebDAV 管理 / WebDAV 写入」并保存，再重新登录一次——默认连管理员都只读，不开就是 403。<br>
+        ⑤ 回同舟「设置 → WebDAV」添加：地址 <code>http://这台机器的IP:5244/dav/aliyun</code>（<b>要带存储挂载路径</b>，只写 <code>/dav</code> 是根目录，根目录不可写），账号 <code>admin</code>，密码同上。<br>⑥ <b>要下载还得改一个开关</b>：回「存储」点开阿里云盘那条 → 编辑，把「WebDAV 策略」改成<b>使用本机代理</b>（默认 302 重定向会让同舟下载报 403）。同一个 OpenList 可以挂多个网盘，同舟这边只当一条 WebDAV 用。</div></details>
+      <details class="tilefold"><summary>怎么升级</summary>
+        <div class="hint">一条命令：<code>docker pull ghcr.io/yangdejun029/syncark:latest && docker rm -f syncark</code>，再把当初那条 <code>docker run</code> 重跑一遍。三个目录（data / config / ssh）不动，任务、配对、密钥都还在。控制台「概览」里出现新版本提示时也是这个流程。</div></details>
+    </div>
+      </div>
   </section>
 </main>
 
@@ -2464,6 +2479,16 @@ function insCompose(){
       - ${dir}/ssh:/ssh${insUsbPaths().map(p=>`\n      - ${p}:${p}:rslave`).join('')}`;
 }
 
+function loadAbout(){
+  const st = (typeof S === 'object' && S) ? S : {};
+  const put = (id, v) => { const el = $(id); if (el) el.textContent = (v === undefined || v === null || v === '') ? '—' : v; };
+  put('aboutBuild', st.build);
+  put('aboutPort', st.web_port);
+  put('aboutIp', st.ip || location.hostname);
+  put('aboutOs', st.runtime || st.platform);
+  put('aboutNode', st.node_id);
+}
+
 function insRebuild(silent){
   const run = $('insCmd'), yml = $('insYml');
   if (run) run.textContent = insRunCmd();
@@ -2472,7 +2497,7 @@ function insRebuild(silent){
 }
 
 function renderInstall(){
-  if (!$('tab-install')) return;
+  if (!$('s-install')) return;
   const ip = S.ip || location.hostname;
   const port = S.web_port || 18089;
   const base = `http://${ip}:${port}`;
@@ -2782,6 +2807,7 @@ async function refresh(){
   $('ovCode').textContent = S.pair_code;
   $('ovRecv').textContent = S.allow_receive ? '已开启（端口 ' + S.ssh_port + '）' : '已关闭';
   $('setVer').textContent = 'v' + S.version;
+  loadAbout();
   renderUpdate(S.update || {});
   if ($('setUpdateCheck')) {
     const uc = S.update || {};
@@ -5086,13 +5112,16 @@ async function clearLog(){
 }
 
 /* ---------- 导航 ---------- */
-const TABS = ['overview','tasks','pair','install','logs','settings'];
+const TABS = ['overview','tasks','pair','logs','settings'];
 function showTab(name){
-  if (name === 'settings'){ setTimeout(loadSelfcheck, 60); setTimeout(initSetSpy, 80); setTimeout(loadHub, 90); }
+  // 旧的「安装」页已经并进设置，老链接 #install 自动落到设置里的安装块
+  let jumpToId = '';
+  if (name === 'install'){ name = 'settings'; jumpToId = 's-install'; }
+  if (name === 'settings'){ setTimeout(loadSelfcheck, 60); setTimeout(initSetSpy, 80); setTimeout(loadHub, 90); setTimeout(loadAbout, 100); }
   if (!TABS.includes(name)) name = 'overview';
   document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on', x.dataset.tab===name));
   TABS.forEach(t=>{ $('tab-'+t).hidden = (t!==name); });
-  if (name==='install'){ setTimeout(insHubRebuild, 30); }
+  if (jumpToId){ setTimeout(()=>jumpTo(jumpToId), 60); } else if (name==='settings'){ setTimeout(insHubRebuild, 40); }
   if (name==='logs'){ loadLogs(); scheduleLogRefresh(); }
   if (location.hash.slice(1) !== name) history.replaceState(null,'','#'+name);
 }
