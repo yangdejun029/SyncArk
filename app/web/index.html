@@ -1312,9 +1312,9 @@
     <div class="hint" id="srcMountHint" style="margin:-6px 0 12px;display:none"></div>
     <label class="field"><span>同步方向</span>
       <select id="fDir" onchange="onDirChange()">
-        <option value="push">推送：本机 → 对方（备份过去）</option>
-        <option value="pull">拉取：对方 → 本机（取回到本地）</option>
-        <option value="both">双向：两边互相合并（不删除文件）</option>
+        <option value="push">单向：本机 → 目标（只送过去）</option>
+        <option value="pull">单向：源 → 本机（只收回来）</option>
+        <option value="both">同步：两边互相对齐（只增不删）</option>
       </select>
     </label>
     <div class="hint" id="dirHint" style="margin:-6px 0 12px"></div>
@@ -1331,13 +1331,13 @@
     <div id="fVolWrap" style="display:none">
       <label class="field"><span>哪块盘（插上就自动同步这块）</span>
         <select id="fVolume" onchange="validateTask()"></select></label>
-      <label class="field"><span>盘里从哪个目录开始收（留空表示整块盘）</span>
+      <label class="field" id="fSubLab"><span>盘里从哪个目录开始收（留空表示整块盘）</span>
         <div class="row" style="gap:8px">
           <input id="fSub" placeholder="点右边浏览选，或直接填 DCIM" style="flex:1" oninput="validateTask()">
           <button class="btn browseBtn" onclick="openVolPicker()" style="white-space:nowrap">浏览盘里</button>
           <button class="btn" onclick="$('fSub').value='';validateTask()" style="white-space:nowrap">整块盘</button>
         </div></label>
-      <div class="hint" style="margin:-6px 0 12px">这块盘插到本机后，同舟会自动从盘上这个目录搬到下面填的目标目录。</div>
+      <div class="hint" id="volHint" style="margin:-6px 0 12px">这块盘插到本机后，同舟会自动从盘上这个目录搬到下面填的目标目录。</div>
     </div>
     <div id="fCloudWrap" style="display:none">
       <label class="field"><span>网盘（远端）</span>
@@ -1350,9 +1350,9 @@
       <label class="field"><span>方向</span>
         <select id="fCloudDir" onchange="onCloudDirChange()">
           <option value="pull">从网盘拉回来（网盘 → 本机）</option>
-          <option value="push">传到网盘（本机 → 网盘）</option>
+          <option value="push">单向：本机 → 网盘</option>
         </select></label>
-      <div class="hint" style="margin:-6px 0 12px">网盘这一路走 rclone，默认只增不删；想连删除一起镜像，到 ③ 高级设置里勾「目标端严格镜像」。</div>
+      <div class="hint" id="cloudHint" style="margin:-6px 0 12px">网盘这一路走 rclone，默认只增不删；想连删除一起镜像，到 ③ 高级设置里勾「目标端严格镜像」。</div>
     </div>
     <div id="fDavWrap" style="display:none">
       <label class="field"><span>WebDAV 服务器</span>
@@ -1365,10 +1365,10 @@
       <label class="field"><span>方向</span>
         <select id="fDavDir" onchange="onDavDirChange()">
           <option value="pull">从 WebDAV 拉回来（服务器 → 本机）</option>
-          <option value="push">传到 WebDAV（本机 → 服务器）</option>
-          <option value="both">双向：两边互相合并（不删除）</option>
+          <option value="push">单向：本机 → WebDAV</option>
+          <option value="both">同步：两边互相对齐（只增不删）</option>
         </select></label>
-      <div class="hint" style="margin:-6px 0 12px">WebDAV 是一台给了地址和账号的存储（群晖、飞牛、Alist、Nextcloud 都行），默认只增不删；想连删除一起镜像，到 ③ 高级设置里勾「目标端严格镜像」。</div>
+      <div class="hint" id="davHint" style="margin:-6px 0 12px">WebDAV 是一台给了地址和账号的存储（群晖、飞牛、Alist、Nextcloud 都行），默认只增不删；想连删除一起镜像，到 ③ 高级设置里勾「目标端严格镜像」。</div>
     </div>
     <label class="field" id="fPeerWrap"><span>目标设备</span><select id="fPeer" onchange="onPeerChange()"></select></label>
     <label class="field" id="fPeerDstWrap" style="display:none"><span>目标位置（收回到哪里）</span>
@@ -1376,6 +1376,7 @@
         <option value="local">本机目录</option>
         <option value="cloud">网盘</option>
         <option value="webdav">WebDAV</option>
+        <option value="removable">U 盘、移动硬盘</option>
       </select></label>
     <label class="field"><span id="fDstLabel">目标目录（对端机器上，留空则与源目录相同）</span>
       <div class="row" style="gap:8px"><input id="fDst" placeholder="/data/photos" style="flex:1" oninput="updateTwinBtn();updatePeerDstHint()">
@@ -1383,6 +1384,16 @@
         <button class="btn" id="mkTwinBtn" onclick="mkTwinDir()" style="white-space:nowrap;display:none">在这边建同名目录</button></div>
       <div class="hint" style="margin-top:6px" id="dstHint">「浏览」会连到对端那台机器上列目录，选的是对方的路径。</div>
     </label>
+    <div id="fDstVolWrap" style="display:none">
+      <label class="field"><span>哪块盘（现在就插着的）</span>
+        <select id="fDstVolKey" onchange="validateTask()"></select></label>
+      <label class="field"><span>盘里放到哪个目录（留空就是盘的根目录）</span>
+        <div class="row" style="gap:8px">
+          <input id="fDstVolSub" placeholder="例如 备份/照片" style="flex:1" oninput="validateTask()">
+          <button class="btn" onclick="$('fDstVolSub').value='';validateTask()" style="white-space:nowrap">整块盘</button>
+        </div></label>
+      <div class="hint" style="margin:-6px 0 12px">留空就放到盘的最外层。</div>
+    </div>
     <div id="fDstRemoteWrap" style="display:none">
       <label class="field"><span>搬到哪个远端</span>
         <select id="fDstRemote" onchange="onDstRemote()"></select></label>
@@ -4039,12 +4050,20 @@ function openTask(id, fromVolume){
   $('mTitle').textContent = id ? '编辑任务' : '新建同步任务';
   $('fSrcKind').value = volMode ? 'removable'
     : (cloudMode ? 'cloud' : (davMode ? 'webdav' : (peerMode ? 'peer' : 'local')));
-  $('fPeer').innerHTML = `<option value="${LOCAL_PEER}">本机 · 同一台机器内的另一个目录</option>` +
-    peers.map(p=>`<option value="${p.id}">${esc(p.name)}（${esc(p.host)}）</option>`).join('') +
-    (((S.cloud||{}).remotes||[]).length
-      ? `<option value="${CLOUD_TARGET}">网盘 · 直接传到网盘</option>` : '') +
-    ((((S.webdav||{}).items)||[]).length
-      ? `<option value="${DAV_TARGET}">WebDAV · 直接传到某台 WebDAV</option>` : '');
+  const srcRemote = (cloudMode || davMode);
+  const peerLabel = srcRemote ? '本机 · 先落到本机' : '本机 · 同一台机器内的另一个目录';
+  let peerOpts = `<option value="${LOCAL_PEER}">${peerLabel}</option>`;
+  peerOpts += peers.map(p => srcRemote
+      ? `<option value="${esc(p.id)}">对端 · ${esc(p.name)}（经本机中转）</option>`
+      : `<option value="${esc(p.id)}">${esc(p.name)}（${esc(p.host)}）</option>`).join('');
+  // 来源已经是网盘/WebDAV 时，目标再选同类就是"网盘传网盘"，不给这个选项
+  if (!cloudMode && ((S.cloud||{}).remotes||[]).length)
+    peerOpts += `<option value="${CLOUD_TARGET}">网盘 · 直接传到网盘</option>`;
+  if (!davMode && (((S.webdav||{}).items)||[]).length)
+    peerOpts += `<option value="${DAV_TARGET}">WebDAV · 直接传到某台 WebDAV</option>`;
+  if (!volMode) peerOpts += volTargetOpts();
+  $('fPeer').innerHTML = peerOpts;
+  if ((cloudMode || davMode) && !id) $('fPeer').value = LOCAL_PEER;   // 新建默认"先落到本机"
   if (peerMode){
     // 「另一台设备」当来源：源就是那台机器，只列已配对的对端
     $('fPeer').innerHTML = peers.length
@@ -4129,14 +4148,28 @@ function openTask(id, fromVolume){
       $('fVolume').insertAdjacentHTML('afterbegin', `<option value="${esc(cur)}">${esc(cur)}（不在位）</option>`);
     if (cur) $('fVolume').value = cur;
     $('fSub').value = t ? (t.src_sub || '') : '';
-    $('fDir').closest('label').style.display = 'none';
+    $('fDir').closest('label').style.display = '';
+    // 盘的顺序：先选哪块盘、盘里哪个目录，再说方向，最后才是目标目录
+    moveDirGroup($('fVolWrap'));
     $('fSrcLabel').textContent = '源：见上方「哪块盘」';
     $('fSrc').closest('label').style.display = 'none';
-    $('fDstLabel').textContent = '搬到哪个目录';
     $('fDst').value = t ? t.dst : localExample();
-    if ($('dstHint')){ $('dstHint').style.display=''; $('dstHint').textContent = '这块盘插到本机后自动搬到这个目录；目标目录不存在会先建好。'; }
+    applyFormRules();
   } else {
     $('fSrc').closest('label').style.display = '';
+    moveDirGroup($('srcMountHint'));
+  }
+  if (t && t.dst_kind === 'removable'){
+    $('fPeer').value = VOL_TARGET;
+    if ($('fPeerDst')) $('fPeerDst').value = 'removable';
+    showDstVol(true);
+    $('fDstVolSub').value = t.dst_vol_sub || '';
+    if ($('fDstVolKey') && t.dst_vol_key){
+      if (![...$('fDstVolKey').options].some(o=>o.value===t.dst_vol_key))
+        $('fDstVolKey').insertAdjacentHTML('afterbegin',
+          `<option value="${esc(t.dst_vol_key)}">${esc(t.dst_vol_key)}（不在位）</option>`);
+      $('fDstVolKey').value = t.dst_vol_key;
+    }
   }
   if (t && (t.dst_kind === 'cloud' || t.dst_kind === 'webdav')){
     if (!cloudMode && !davMode) $('fPeer').value = (t.dst_kind === 'cloud') ? CLOUD_TARGET : DAV_TARGET;
@@ -4147,6 +4180,7 @@ function openTask(id, fromVolume){
     $('fPeerDst').value = (t && (t.dst_kind === 'cloud' || t.dst_kind === 'webdav')) ? t.dst_kind : 'local';
   }
   if (volMode && !t) $('fPeer').value = LOCAL_PEER;   // 盘搬到自己电脑是最常见用法
+  else if ((cloudMode || davMode) && !t) $('fPeer').value = LOCAL_PEER;  // 网盘/WebDAV 默认先拉回本机
   else if (!peers.length) $('fPeer').value = LOCAL_PEER;   // 还没配设备时，默认从本机内部试起
   else $('fPeer').value = peers[0].id;   // 有设备就默认选它，否则"方向"会被本机搬运的表单藏起来
   onDirChange();
@@ -4525,8 +4559,17 @@ let pkVolBase = '';
 const LOCAL_PEER = '__local__';   // 目标设备下拉里"本机"那一项的取值
 const CLOUD_TARGET = '__cloud__'; // 目标 = 某个网盘
 const DAV_TARGET = '__dav__';     // 目标 = 某台 WebDAV
+const VOL_TARGET = '__vol__';     // 目标 = 一块 U 盘 / 移动硬盘
 
 /* 这一单的目标落在哪儿：local / peer / cloud / webdav */
+/* 目标下拉里的「U 盘」那几项：只列此刻插着的盘 */
+function volTargetOpts(){
+  const have = ((S.volumes)||[]).filter(v => v && v.mountpoint);
+  if (!have.length) return '';
+  const names = have.map(v => v.label || v.name || v.mountpoint).join('、');
+  return `<option value="${VOL_TARGET}">U 盘、移动硬盘（${esc(names)}）</option>`;
+}
+
 /* 源本身在网盘/WebDAV 上时，目标只能是「本机」或另一个远端 */
 function setRemoteTargets(t){
   const opts = [`<option value="${LOCAL_PEER}">本机 · 先拉回本机</option>`];
@@ -4534,12 +4577,19 @@ function setRemoteTargets(t){
   (S.peers || []).forEach(p=>{
     opts.push(`<option value="${esc(p.id)}">对端 · ${esc(p.name)}（经本机中转）</option>`);
   });
-  (((S.cloud||{}).remotes)||[]).forEach(r=>{
-    opts.push(`<option value="${CLOUD_TARGET}:${esc(r)}">网盘 · ${esc(r)}</option>`);
-  });
-  ((((S.webdav||{}).items)||[])).forEach(x=>{
-    opts.push(`<option value="${DAV_TARGET}:${esc(x.id)}">WebDAV · ${esc(x.name || x.remote)}</option>`);
-  });
+  // 目标也可以是一块插着的盘：数据先落到本机，再拷进盘里
+  opts.push(volTargetOpts());
+  // 源已经是网盘/WebDAV 时，目标不再给同类远端——
+  // 「网盘 → 网盘」「网盘 → WebDAV」都要绕本机中转，跟「拉回本机」是一回事，
+  // 摆在目标里只会让人以为能直连。
+  if (!window.cloudMode && !window.davMode && !window.peerMode){
+    (((S.cloud||{}).remotes)||[]).forEach(r=>{
+      opts.push(`<option value="${CLOUD_TARGET}:${esc(r)}">网盘 · ${esc(String(r))}</option>`);
+    });
+    (((S.webdav||{}).items)||[]).forEach(x=>{
+      opts.push(`<option value="${DAV_TARGET}:${esc(x.id)}">WebDAV · ${esc(x.name || x.remote)}</option>`);
+    });
+  }
   $('fPeer').innerHTML = opts.join('');
   const dk = t ? (t.dst_kind || '') : '';
   $('fPeer').value = (dk === 'cloud' || dk === 'webdav') ? (dk === 'cloud' ? CLOUD_TARGET : DAV_TARGET) : LOCAL_PEER;
@@ -4548,11 +4598,13 @@ function setRemoteTargets(t){
 function dstKind(){
   if (window.peerMode){
     const w = ($('fPeerDst') && $('fPeerDst').value) || 'local';
-    return (w === 'cloud' || w === 'webdav') ? w : 'local';
+    return (w === 'cloud' || w === 'webdav') ? w : (w === 'removable' ? 'removable' : 'local');
   }
   const v = ($('fPeer') && $('fPeer').value) || '';
+  if (v === VOL_TARGET || v.indexOf(VOL_TARGET + ':') === 0) return 'removable';
   if (v === CLOUD_TARGET || v.indexOf(CLOUD_TARGET + ':') === 0) return 'cloud';
   if (v === DAV_TARGET || v.indexOf(DAV_TARGET + ':') === 0) return 'webdav';
+  if (v.indexOf(VOL_TARGET + ':') === 0) return 'removable';
   if (v === LOCAL_PEER || !v) return 'local';
   return 'peer';
 }
@@ -5078,9 +5130,9 @@ function onPeerDstChange(){
 function setDirOptions(allowPull){
   const df = $('fDir');
   if (!df) return;
-  let html = '<option value="push">推送：本机 → 对方（备份过去）</option>';
-  if (allowPull) html += '<option value="pull">拉取：对方 → 本机（取回到本地）</option>';
-  html += '<option value="both">双向：两边互相合并（不删除文件）</option>';
+  let html = '<option value="push">单向：本机 → 目标（只送过去）</option>';
+  if (allowPull) html += '<option value="pull">单向：源 → 本机（只收回来）</option>';
+  html += '<option value="both">同步：两边互相对齐（只增不删）</option>';
   const have = [...df.options].map(o=>o.value);
   const want = allowPull ? ['push','pull','both'] : ['push','both'];
   if (have.length === want.length && want.every((v,i)=>have[i]===v)) return;
@@ -5091,8 +5143,10 @@ function setDirOptions(allowPull){
    之前散在 openTask / onPeerChange / onCloudDirChange / onDavDirChange 里，互相覆盖，
    才出现「来源选了本机、方向里还有拉取」这种自打脸的组合。 */
 let _ruleBusy = false;
+document.addEventListener('DOMContentLoaded', ()=>{
+  ['cloudHint','davHint'].forEach(id=>{ const el=$(id); if (el) el.dataset.base = el.textContent; });
+});
 function effDirection(){
-  if (window.volMode) return '';
   if (window.peerMode) return ($('fDir') || {}).value || 'pull';
   if (window.cloudMode) return ($('fCloudDir') || {}).value || 'pull';
   if (window.davMode) return ($('fDavDir') || {}).value || 'pull';
@@ -5116,24 +5170,56 @@ function applyFormRules(){
     const remoteDst = (rk === 'cloud' || rk === 'webdav');
 
     // ① 方向：来源决定能怎么流，别让用户选出自相矛盾的一单
-    if (window.peerMode){
+    if (rk === 'removable' && !window.volMode){
+      // 目标是一块盘：源在本机就往外拷，源在远端就往盘里收，只有这一档
+      const srcFar = window.peerMode || window.cloudMode || window.davMode;
+      if (window.cloudMode || window.davMode){
+        $('fDir').closest('label').style.display = 'none';
+        if ($('dirHint')) $('dirHint').style.display = 'none';
+        const selV = window.cloudMode ? $('fCloudDir') : $('fDavDir');
+        const nm = window.cloudMode ? '网盘' : 'WebDAV';
+        if (selV) lockSelect(selV, [
+          ['pull', `单向：${nm} → U 盘（经本机落到盘里）`],
+          ['both', `同步：${nm} ↔ U 盘（只增不删，旧的留档）`]
+        ]);
+        const hEl2 = window.cloudMode ? $('cloudHint') : $('davHint');
+        if (hEl2) hEl2.textContent = `${nm}上的东西会直接写进这块盘的这一层；盘里已有的同名文件默认不动。`;
+      } else {
+        lockSelect($('fDir'), [
+          [srcFar ? 'pull' : 'push',
+           srcFar ? '单向：远端 → U 盘（经本机落到盘里）' : '单向：本机 → U 盘（拷进盘里）'],
+          ['both', srcFar ? '同步：远端 ↔ U 盘（只增不删，旧的留档）'
+                          : '同步：本机 ↔ U 盘（只增不删，旧的留档）']
+        ]);
+        $('fDir').closest('label').style.display = '';
+      }
+    } else if (window.peerMode){
       if (remoteDst){
         const mid = rk === 'cloud' ? '网盘' : 'WebDAV';
         lockSelect($('fDir'), [['pull', `单向：对方 → ${mid}（经本机中转）`]]);
       } else {
         lockSelect($('fDir'), [
           ['pull', '单向：对方 → 本机（取回，本机不往回写）'],
-          ['both', '双向：两边互相同步（不删除，旧的留档）']
+          ['both', '同步：两边互相对齐（只增不删，旧的留档）']
         ]);
       }
-    } else if (window.cloudMode){
-      lockSelect($('fCloudDir'), [[ 'pull',
-        rk === 'peer' ? '单向：网盘 → 对端（经本机中转）' : '单向：网盘 → 本机' ]]);
-    } else if (window.davMode){
-      lockSelect($('fDavDir'), [[ 'pull',
-        rk === 'peer' ? '单向：WebDAV → 对端（经本机中转）' : '单向：WebDAV → 本机' ]]);
+    } else if (window.cloudMode || window.davMode){
+      const nm = window.cloudMode ? '网盘' : 'WebDAV';
+      const sel = window.cloudMode ? $('fCloudDir') : $('fDavDir');
+      if (rk === 'peer'){
+        // 中间夹一台对端：只能单向，经本机中转
+        lockSelect(sel, [['pull', `单向：${nm} → 对端（经本机中转）`]]);
+      } else {
+        lockSelect(sel, [
+          ['pull', `单向：${nm} → 本机（取回，本机不往回写）`],
+          ['both', `同步：${nm} ↔ 本机（只增不删，旧的留档）`]
+        ]);
+      }
     } else if (window.volMode){
-      // 盘没有方向
+      lockSelect($('fDir'), [
+        ['push', '单向：盘 → 本机（盘里的搬到这个目录）'],
+        ['both', '同步：盘 ↔ 本机（只增不删，旧的留档）']
+      ]);
     } else if (remoteDst){
       // 本机当源、目标是网盘/WebDAV：只能推上去，双向远端不支持
       lockSelect($('fDir'), [['push', `单向：本机 → ${rk === 'cloud' ? '网盘' : 'WebDAV'}`]]);
@@ -5155,8 +5241,90 @@ function applyFormRules(){
       if (both) $('fKeepDaysWrap').style.display = 'none';
     }
 
+    // ②.3 盘：标签跟着方向换，别一直写"搬到哪个目录"
+    if (window.volMode && $('fDstLabel')){
+      const dvol = ($('fDir') || {}).value || 'push';
+      $('fDstLabel').textContent = dvol === 'pull' ? '本机这个目录（要搬进盘的那一份）'
+        : (dvol === 'both' ? '和盘里互相同步的本机目录' : '本机这个目录（盘里的要搬到这里）');
+      if ($('dstHint')){
+        $('dstHint').style.display = '';
+        $('dstHint').textContent = dvol === 'pull'
+          ? '这块盘插上后，把这个目录里的东西搬进盘里；盘里已有的同名文件不会被删。'
+          : (dvol === 'both'
+              ? '盘插上后两边对齐：只传更新或新增的，从不删除；被覆盖的旧版本留在 .lan-sync-archive 里。'
+              : '这块盘插上后自动搬到这个目录；目标目录不存在会先建好。盘里删了的文件这里不跟着删。');
+      }
+      if ($('dirHint')){ $('dirHint').style.display = 'none'; $('dirHint').textContent = ''; }
+      // 盘里那一格：盘当源时在上（"从哪收"），盘当目标时挪到方向后面（"放到哪"）
+      const subLab = $('fSubLab'), volHint = $('volHint');
+      const dirLab = $('fDir') && $('fDir').closest('label');
+      const dstLab = $('fDst') && $('fDst').closest('label');
+      const place = (el, after) => { if (el && after) after.parentNode.insertBefore(el, after.nextSibling); };
+      if (subLab && dirLab && dstLab){
+        if (dvol === 'pull'){
+          subLab.querySelector('span').textContent = '盘里放到哪个目录（留空就是盘的根目录）';
+          place(dirLab, $('fVolume') && $('fVolume').closest('label'));
+          place(dstLab, dirLab);
+          place(subLab, dstLab);
+          place(volHint, subLab);
+          if (volHint) volHint.textContent = '留空就放到盘的最外层。';
+        } else if (dvol === 'both'){
+          subLab.querySelector('span').textContent = '盘里和本机对齐的那一层（留空表示整块盘）';
+          place(subLab, $('fVolume') && $('fVolume').closest('label'));
+          place(volHint, subLab);
+          place(dirLab, volHint);
+          place(dstLab, dirLab);
+          if (volHint) volHint.textContent = '盘上这一层，和下面填的本机目录互相对齐。';
+        } else {
+          subLab.querySelector('span').textContent = '盘里从哪个目录开始收（留空表示整块盘）';
+          place(subLab, $('fVolume') && $('fVolume').closest('label'));
+          place(volHint, subLab);
+          place(dirLab, volHint);
+          place(dstLab, dirLab);
+          if (volHint) volHint.textContent = '这块盘插到本机后，同舟会自动把盘上这个目录搬到下面填的本机目录。';
+        }
+      }
+      const subHint = volHint;
+      /* 提示文案上面已按方向写好，这里不再覆盖 */
+    }
+
+    // ②.34 盘任务：另一头永远是本机，不用再让人挑"目标设备"
+    if (window.volMode && $('fPeerWrap')) $('fPeerWrap').style.display = 'none';
+
+    // ②.35 网盘/WebDAV 双向：顺序摆成「远端 → 方向 → 本机这一侧」
+    if ((window.cloudMode || window.davMode)){
+      const wrap = window.cloudMode ? $('fCloudWrap') : $('fDavWrap');
+      const srcLabC = $('fSrc') && $('fSrc').closest('label');
+      if (rk === 'removable' && srcLabC){
+        srcLabC.style.display = 'none';   // 本机这一侧就是那块盘，不用再填本机目录
+        if ($('fBothWrap') && wrap){
+          const dirLabV = $('fDir') && $('fDir').closest('label');
+          if (dirLabV) $('fBothWrap').parentNode.insertBefore($('fBothWrap'), wrap.nextSibling);
+        }
+      } else if (both && wrap && srcLabC){
+        moveDirGroup(wrap);
+        if (srcLabC.previousElementSibling !== $('fBothWrap') && $('fBothWrap'))
+          $('fBothWrap').parentNode.insertBefore(srcLabC, $('fBothWrap').nextSibling);
+      }
+      if (both){
+        $('fPeerWrap').style.display = 'none';     // 双向时目标固定是本机这一侧
+        $('fPeerDstWrap').style.display = 'none';
+        if ($('fDst')) $('fDst').closest('label').style.display = 'none';
+      }
+      const hintEl = window.cloudMode ? $('cloudHint') : $('davHint');
+      if (hintEl && rk !== 'removable') hintEl.textContent = both
+        ? '双向这一趟走两遍 rclone：先拉回来、再把新的传上去，全程只增不删，「严格镜像」在这个方向下不生效。'
+        : hintEl.dataset.base;
+    }
+
+    // ②.4 网盘/WebDAV/盘 这几种来源，方向在各自那一段里已经说清，别留着"本机是源"的旧说明
+    if ($('dirHint') && (window.cloudMode || window.davMode || window.volMode) && !both){
+      $('dirHint').style.display = 'none';
+      $('dirHint').textContent = '';
+    }
+
     // ②.5 对端来源的方向说明跟着当前选择走
-    if (window.peerMode && $('dirHint')){
+    if (window.peerMode && $('dirHint') && dstKind() !== 'removable'){
       $('dirHint').style.display = '';
       $('dirHint').textContent = both
         ? '两边互相同步：只传更新的版本、从不删除；被覆盖的旧版本留在 .lan-sync-archive 里。'
@@ -5184,6 +5352,34 @@ function applyFormRules(){
   } finally { _ruleBusy = false; }
 }
 
+/* 目标是一块盘时：只留「盘里放到哪个目录」，其余目标框全收起 */
+function showDstVol(on){
+  if ($('fDstVolWrap')) $('fDstVolWrap').style.display = on ? '' : 'none';
+  if (!on) return;
+  const sel = $('fDstVolKey');
+  if (sel){
+    const vols = ((S.volumes || S.agent_volumes) || []).filter(v => v && v.mountpoint);
+    const keep = sel.value;
+    sel.innerHTML = vols.length
+      ? vols.map(v=>`<option value="${esc(v.key || v.uuid || v.label || v.mountpoint)}">${esc(v.label||v.name||v.mountpoint)} · ${esc(v.mountpoint)}</option>`).join('')
+      : '<option value="">（现在没插盘，插上再存）</option>';
+    if (keep && [...sel.options].some(o=>o.value===keep)) sel.value = keep;
+  }
+  if ($('fDst')) $('fDst').closest('label').style.display = 'none';
+  if ($('fDstRemoteWrap')) $('fDstRemoteWrap').style.display = 'none';
+  if ($('dstHint')) $('dstHint').style.display = 'none';
+}
+
+/* 方向是"一组"：下拉、下面那行说明、还有双向才出现的"听谁的"。搬到哪都要一起搬，
+   不然会出现"听谁的"孤零零留在别的字段上面。 */
+function moveDirGroup(afterEl){
+  const lab = $('fDir') && $('fDir').closest('label');
+  if (!lab || !afterEl) return;
+  const group = [lab, $('dirHint'), $('fBothWrap')].filter(Boolean);
+  let anchor = afterEl;
+  group.forEach(el => { anchor.parentNode.insertBefore(el, anchor.nextSibling); anchor = el; });
+}
+
 function restoreDirOptions(dir){
   if ($('fDir')) $('fDir').disabled = false;
   if (window.peerMode || window.cloudMode || window.davMode || window.volMode) return;
@@ -5196,6 +5392,43 @@ function onPeerChange(){
 
 function onPeerChangeCore(){
   const dk = dstKind();
+  if (dk === 'removable'){
+    // 目标是一块插着的盘：数据往盘里去
+    showDstVol(true);
+    const srcFar = window.peerMode || window.cloudMode || window.davMode;
+    $('fPeerWrap').style.display = '';
+    if ($('fPeerDstWrap')) $('fPeerDstWrap').style.display = window.peerMode ? '' : 'none';
+    const farName = window.cloudMode ? '网盘' : (window.davMode ? 'WebDAV' : '对方');
+    if (window.cloudMode || window.davMode){
+      // 远端来源的方向归它自己那个下拉管，这里不要再摆一个"同步方向"
+      $('fDir').closest('label').style.display = 'none';
+      const selV = window.cloudMode ? $('fCloudDir') : $('fDavDir');
+      if (selV){
+        lockSelect(selV, [
+          ['pull', `单向：${farName} → U 盘（经本机落到盘里）`],
+          ['both', `同步：${farName} ↔ U 盘（只增不删，旧的留档）`]
+        ]);
+        selV.closest('label').style.display = '';
+      }
+    } else {
+      lockSelect($('fDir'), [
+        [srcFar ? 'pull' : 'push',
+         srcFar ? '单向：远端 → U 盘（经本机落到盘里）' : '单向：本机 → U 盘（拷进盘里）'],
+        ['both', srcFar ? '同步：远端 ↔ U 盘（只增不删，旧的留档）'
+                        : '同步：本机 ↔ U 盘（只增不删，旧的留档）']
+      ]);
+      $('fDir').closest('label').style.display = '';
+    }
+    if ($('dirHint')){
+      $('dirHint').style.display = '';
+      $('dirHint').textContent = srcFar
+        ? '先把远端/对方那边的目录拿下来，再写进这块盘；盘里已有的同名文件默认不动。'
+        : '本机这个目录会被拷进这块盘；盘里多出来的文件不动，本机删了盘里也不删。';
+    }
+    validateTask();
+    return;
+  }
+  showDstVol(false);
   if (window.peerMode){
     // 「另一台设备」当来源：目标可以是本机、网盘或 WebDAV
     $('fPeerDstWrap').style.display = '';
@@ -5232,7 +5465,7 @@ function onPeerChangeCore(){
         dfDir.disabled = true;
       } else {
         const html = '<option value="pull">单向：对方 → 本机（取回，本机不往回写）</option>'
-          + '<option value="both">双向：两边互相同步（不删除，旧的留档）</option>';
+          + '<option value="both">同步：两边互相对齐（只增不删，旧的留档）</option>';
         const have = [...dfDir.options].map(o => o.value).join('|');
         if (have !== 'pull|both') dfDir.innerHTML = html;
         dfDir.value = keep;
@@ -5300,7 +5533,7 @@ function onPeerChangeCore(){
   const loc = isLocalTarget();
   const dirField = $('fDir') ? $('fDir').closest('label') : null;
   setDirOptionLabels(isLocalTarget());
-  if (dirField) dirField.style.display = window.volMode ? 'none' : '';   // 盘只有"搬出去"一个方向；对端当来源时方向要露出来（锁成拉取）
+  if (dirField) dirField.style.display = '';   // 盘原来只有"搬出去"，现在也支持取回/双向
   if ($('dirHint')) $('dirHint').style.display = window.volMode ? 'none' : '';
   onDirChange();
   if (window.volMode){
@@ -5370,7 +5603,19 @@ function onCloudDirChange(){
 
 function onCloudDirChangeCore(){
   if (!cloudMode) return;
+  const both = $('fCloudDir').value === 'both';
   const pull = $('fCloudDir').value === 'pull';
+  if (both){
+    // 双向：本机这一侧两趟都要用，源目录框就是它
+    $('fSrc').closest('label').style.display = '';
+    $('fDst').closest('label').style.display = 'none';
+    if ($('fSrcLabel')) $('fSrcLabel').textContent = isWinHost() ? '本机这个目录（如 D:\\照片）' : '本机这个目录（容器内路径）';
+    if ($('dstHint')) $('dstHint').style.display = 'none';
+    if ($('dirHint')){ $('dirHint').style.display='none'; $('dirHint').textContent=''; }
+    if (!$('fSrc').value) $('fSrc').value = '/data';
+    validateTask();
+    return;
+  }
   $('fSrc').closest('label').style.display = pull ? 'none' : '';
   $('fDst').closest('label').style.display = pull ? '' : 'none';
   if ($('fSrcLabel')) $('fSrcLabel').textContent = isWinHost() ? '本机源目录（如 D:\\照片）' : '本机源目录（容器内路径）';
@@ -5395,8 +5640,8 @@ function onDavDirChangeCore(){
   const dv = $('fDavDir').value;
   const pull = dv === 'pull';
   const both = dv === 'both';
-  $('fSrc').closest('label').style.display = pull ? 'none' : '';
-  $('fDst').closest('label').style.display = pull ? '' : 'none';
+  $('fSrc').closest('label').style.display = (pull && !both) ? 'none' : '';
+  $('fDst').closest('label').style.display = (pull && !both) ? '' : 'none';
   if ($('fSrcLabel')) $('fSrcLabel').textContent = both
     ? (isWinHost() ? '本机这个目录（如 D:\\照片）' : '本机这个目录（容器内路径）')
     : (isWinHost() ? '本机源目录（如 D:\\照片）' : '本机源目录（容器内路径）');
@@ -5407,11 +5652,13 @@ function onDavDirChangeCore(){
       ? 'WebDAV 上的文件会拉到这个目录；目录不存在会先建好。'
       : '本机这个目录会传到上面选的 WebDAV 目录里。';
   }
-  if ($('dirHint')){
-    $('dirHint').style.display = both ? '' : 'none';
-    $('dirHint').textContent = both
-      ? '两边互相同步：只传更新的版本，从不删除；WebDAV 上没有的传上去，本机没有的拉下来。'
-      : '';
+  if ($('dirHint')){   // 方向下面那句已经讲过双向怎么跑了，这里别再说一遍
+    $('dirHint').style.display = 'none';
+    $('dirHint').textContent = '';
+  }
+  if (both){
+    $('fDst').closest('label').style.display = 'none';
+    if ($('dstHint')) $('dstHint').style.display = 'none';
   }
   if ($('fBothWrap')) $('fBothWrap').style.display = both ? '' : 'none';
   if ($('fConflict')) $('fConflict').parentElement.style.display = both ? '' : 'none';
@@ -5436,12 +5683,12 @@ function setDirOptionLabels(loc){
   const sel = $('fDir');
   if (!sel) return;
   const texts = loc
-    ? { push: '推送：源目录 → 目标目录（搬过去）',
-        pull: '取回：目标目录 → 源目录（搬回来）',
-        both: '合并：两边互相同步（不删除）' }
-    : { push: '推送：本机 → 对方（备份过去）',
-        pull: '拉取：对方 → 本机（取回到本地）',
-        both: '双向：两边互相合并（不删除文件）' };
+    ? { push: '单向：源目录 → 目标目录（搬过去）',
+        pull: '单向：目标目录 → 源目录（搬回来）',
+        both: '同步：两边互相对齐（只增不删）' }
+    : { push: '单向：本机 → 目标（只送过去）',
+        pull: '单向：源 → 本机（只收回来）',
+        both: '同步：两边互相对齐（只增不删）' };
   [...sel.options].forEach(o => { if (texts[o.value]) o.textContent = texts[o.value]; });
 }
 
@@ -5564,6 +5811,27 @@ function validateTask(){
     const dup = (S.tasks||[]).find(t => t.name === name && t.id !== editing);
     if (dup){ errs.push('已经有一个叫「' + name + '」的任务了'); bad.add('fName'); }
   }
+  if (!volMode && dstKind() === 'removable'){
+    const _kv = $('fDstVolKey') ? $('fDstVolKey').value : '';
+    const _have = ((S.volumes || S.agent_volumes) || []).some(v => v && v.mountpoint &&
+      (v.key || v.uuid || v.label || v.mountpoint) === _kv);
+    if (!_kv || !_have) errs.push('这块盘现在没插着：插上再保存，不然目标盘选不准');
+    if (peerMode){
+      if (!(S.peers || []).length) errs.push('还没配对任何设备：先去「设备配对」连上那台 NAS/电脑');
+      if (!src) errs.push('要填对端上的哪个目录');
+    } else if (cloudMode || davMode){
+      if (cloudMode && !$('fCloudRemote').value) errs.push('要选一个网盘');
+      if (davMode && !$('fDavServer').value) errs.push('要选一台 WebDAV 服务器');
+    } else if (!src){
+      errs.push('要填本机哪个目录要拷进盘');
+    }
+    const boxV = $('fErr');
+    boxV.classList.toggle('on', errs.length > 0);
+    boxV.innerHTML = errs.length ? ('⚠ ' + errs.join('<br>⚠ ')) : '';
+    if ($('fSave')) $('fSave').disabled = errs.length > 0;
+    return errs.length === 0;
+  }
+
   if ((cloudMode || davMode) && (dstKind() === 'cloud' || dstKind() === 'webdav')){
     if (!$('fDstRemote').value) errs.push('要选一个目标' + (dstKind() === 'cloud' ? '网盘' : ' WebDAV'));
     const boxX = $('fErr');
@@ -5691,7 +5959,9 @@ async function saveTask(){
               : $('fSrc').value.trim())))),
     dst: (dkSave === 'cloud' || dkSave === 'webdav')
            ? (dstLabel || '(远端根目录)')
-           : $('fDst').value.trim(),
+           : (dkSave === 'removable' ? '' : $('fDst').value.trim()),
+    dst_vol_key: (dkSave === 'removable') ? ($('fDstVolKey').value || '') : '',
+    dst_vol_sub: (dkSave === 'removable') ? ($('fDstVolSub').value.trim().replace(/^\/+/,'')) : '',
     peer_id: (cloudMode || davMode)
              ? (dkSave === 'peer' ? $('fPeer').value : '')
              : (peerMode ? $('fPeer').value : (dkSave === 'peer' ? $('fPeer').value : '')),
@@ -5702,7 +5972,9 @@ async function saveTask(){
     dst_dav_path: (dkSave === 'webdav') ? dstRemotePath : '',
     src_kind: davMode ? 'webdav' : (cloudMode ? 'cloud' : (volMode ? 'removable' : ((peerMode || !isLocalTarget()) ? 'ssh' : 'local'))),
     trigger: $('fTrigger').value,
-    direction: peerSrcRemote ? 'push'
+    direction: (dkSave === 'removable' && !volMode)
+             ? ((peerMode || cloudMode || davMode) ? 'pull' : 'push')
+             : peerSrcRemote ? 'push'
              : (peerDst ? 'pull'
                : (dstRemoteMode && !peerMode ? 'push'
                  : (davMode ? $('fDavDir').value

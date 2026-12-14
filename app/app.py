@@ -44,7 +44,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha151"
+APP_VERSION = "1.6.0-alpha152"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -605,6 +605,8 @@ def _endpoint_label(task, side, peer=None):
                 ent = dav_find(task.get("dst_dav_id" if which == "dst" else "dav_id")) or {}
                 return (ent.get("name") or "WebDAV") + ":" + path
             return (task.get("dst_cloud_remote" if which == "dst" else "cloud_remote") or "网盘:") + path
+    if kind == "removable":
+        return f"U盘:{path}"
     if kind in ("peer", "ssh") or (not kind and task.get("peer_id")):
         return f"{(peer or {}).get('name') or '对端'}:{path}"
     if not kind and (task.get("cloud_remote") or task.get("dst_cloud_remote")):
@@ -804,6 +806,24 @@ def build_cloud_cmds(task, direction):
         excludes += TEMP_PATTERNS
     mode = "sync" if task.get("delete") else "copy"
     bw = _bw_value(task.get("bwlimit"))
+    if direction == "both":
+        # 网盘也支持双向：和 WebDAV 一样两趟走（先拉后推），全程只增不删。
+        # 双向时本机这一侧记在 src 里，拉取那趟要把它当目标用。
+        policy = (task.get("both_policy") or "newer")
+        t2 = dict(task)
+        t2["delete"] = False
+        # 本机这一侧：目标是块盘时它就是盘上的路径，否则记在 src 里。
+        # 拉取那趟拿 dst 当落点，推送那趟拿 src 当来源，两边都得指到同一处。
+        _local_side = (task.get("dst") if (task.get("dst_kind") or "") == "removable"
+                       else (task.get("src") or ""))
+        t2["dst"] = _local_side
+        t2["src"] = _local_side
+        if policy == "local":
+            return build_cloud_cmds(t2, "push")
+        if policy == "remote":
+            return build_cloud_cmds(t2, "pull")
+        t2["_dav_update"] = True       # 谁新听谁的，别来回翻烧饼
+        return build_cloud_cmds(t2, "pull") + build_cloud_cmds(t2, "push")
     if direction == "pull":
         dst = (task.get("dst") or "").rstrip("/")
         if not dst:
@@ -932,8 +952,11 @@ def build_dav_cmds(task, direction):
     if direction == "both":
         policy = (task.get("both_policy") or "newer")
         fake["delete"] = False
-        # 双向时本机目录记在 src 里，拉取那趟要把它当目标用
-        fake["dst"] = task.get("src") or ""
+        # 双向时本机这一侧：目标是块盘时它就是盘上的路径，否则记在 src 里
+        _ls = (task.get("dst") if (task.get("dst_kind") or "") == "removable"
+               else (task.get("src") or ""))
+        fake["dst"] = _ls
+        fake["src"] = _ls
         if policy == "local":
             return build_cloud_cmds(fake, "push")
         if policy == "remote":
@@ -1377,6 +1400,14 @@ def preflight(task, peer=None):
         pd = os.path.dirname((task.get("dst") or "").rstrip("/")) or "/"
         if _peer_dir_exists(peer, pd) is False:
             add("error", f"对端上目标目录的上级不存在：{peer.get('name')}:{pd}", "no_remote_parent")
+    elif dst_kind == "removable":
+        mp0 = volume_mount(task.get("dst_vol_key"))
+        if not mp0:
+            add("error", "目标那块盘现在不在位，插上再跑", "no_dst_volume")
+        else:
+            parent = os.path.dirname((task.get("dst") or mp0).rstrip("/")) or mp0
+            if not os.path.isdir(parent):
+                add("error", f"盘里这个目录的上级不存在：{parent}", "no_dst_parent")
     elif not wants_peer and dst_kind in ("", "local"):
         parent = os.path.dirname((task.get("dst") or "").rstrip("/"))
         if parent and not os.path.isdir(parent):
@@ -1394,11 +1425,14 @@ def preflight(task, peer=None):
 
     target_side = "local" if d == "pull" else "remote"
     free = None
-    if target_side == "local":
+    if dst_kind == "removable":
+        # 目标是一块盘：空间看盘，不看对端那台机器
+        free = _free_bytes_local((task.get("dst") or "").rstrip("/"))
+    elif target_side == "local":
         free = _free_bytes_local(local_path)
     elif wants_peer and peer:
         free = _peer_free_bytes(peer, (task.get("dst") or "").rstrip("/") or "/")[0]
-    elif (dst_kind in ("", "local")):
+    elif (dst_kind in ("", "local", "removable")):
         # 本机到本机：目标也在本机，空间得看目标目录那一侧
         free = _free_bytes_local((task.get("dst") or "").rstrip("/"))
     # 网盘 / WebDAV 拿不到可靠剩余空间，跳过
@@ -2517,7 +2551,8 @@ def build_commands(task, peer):
             o.append("--delete")
         o += (["--update", "--backup", f"--backup-dir={rp(dst)}/{ARCHIVE_NAME}/{stamp}"] if eff == "both"
               else (["--backup", f"--backup-dir={rp(dst)}/{ARCHIVE_NAME}/{stamp}"] if task.get("keep_versions") else []))
-        cmds.append((f"拉取 {who}:{src} → 本机 {dst}",
+        _to_disk2 = (task.get("dst_kind") or "") == "removable"
+        cmds.append((f"收进盘 {who}:{src} → {dst}" if _to_disk2 else f"拉取 {who}:{src} → 本机 {dst}",
                      o + ["-e", ssh_cmd, f"{SYNC_USER}@{peer['host']}:{src}/", f"{rp(dst)}/"]))
         if eff == "both":
             o2 = _opts(task) + ["--update", "--backup", f"--backup-dir={ARCHIVE_NAME}/{stamp}"]
@@ -2535,7 +2570,9 @@ def build_commands(task, peer):
             o += ["--update", "--backup", f"--backup-dir={ARCHIVE_NAME}/{stamp}"]
         elif task.get("keep_versions"):
             o += ["--backup", f"--backup-dir={ARCHIVE_NAME}/{stamp}"]
-        label = f"推送 {src} → {dst}" if local else f"推送 {src} → {who}:{dst}"
+        _to_disk = (task.get("dst_kind") or "") == "removable"
+        label = (f"搬运 {src} → {dst}" if task.get("src_kind") == "removable"
+                 else (f"拷进盘 {src} → {dst}" if _to_disk else f"推送 {src} → {dst}")) if local else f"推送 {src} → {who}:{dst}"
         if local:
             cmds.append((label, o + [f"{rp(src)}/", f"{rp(dst)}/"]))
         else:
@@ -3557,6 +3594,13 @@ def run_task(task_id, manual=False):
         return {"ok": False, "error": "任务或目标节点不存在"}
     if local:
         peer = None
+    if (task.get("dst_kind") or "") == "removable":
+        _mpd = volume_mount(task.get("dst_vol_key"))
+        if not _mpd:
+            log_line(task["id"], "目标那块盘现在不在位，等它插回来再跑")
+            return {"ok": False, "error": "目标那块盘现在不在位，等它插回来再跑"}
+        _subd = (task.get("dst_vol_sub") or "").strip("/")
+        task["dst"] = os.path.join(_mpd, _subd) if _subd else _mpd
     if task.get("src_kind") == "removable":
         mp = volume_mount(task.get("volume_key"))
         if not mp:
@@ -5304,10 +5348,17 @@ def api_task_save(task):
     # 拉取（网盘 / WebDAV）时本机这一侧是"目标"，界面上源目录框是藏起来的，
     # 这里再要求 src 必填就自相矛盾了：报错还让用户写「网盘名:目录」，可那个输入框根本不存在。
     _pull_style = (t.get("direction") == "pull" and kind in ("cloud", "webdav"))
+    if t.get("direction") == "both" and kind in ("cloud", "webdav"):
+        _pull_style = False     # 双向时本机目录是必填的（就是那一侧的本地路径）
+    if (t.get("dst_kind") or "") == "removable":
+        _pull_style = True      # 本机这一侧是块盘，盘上的路径由卷算出来，不用填 src
     if kind not in ("removable", "webdav") and not _pull_style and not t.get("src"):
         if kind == "cloud":
             return self.send_json({"ok": False,
-                                   "error": "传到网盘要填本机源目录；如果是从网盘拉回来，选好网盘和网盘上的目录就行"})
+                                   "error": "双向要填本机这一侧的目录；只是一趟拉回来的话，填网盘和网盘上的目录就行"})
+        if kind == "webdav":
+            return self.send_json({"ok": False,
+                                   "error": "双向要填本机这一侧的目录；只是一趟拉回来的话，填服务器和目录就行"})
         return self.send_json({"ok": False, "error": "同步目录必须填"})
     if kind == "removable" and not t.get("volume_key"):
         return self.send_json({"ok": False, "error": "要选一个卷（插着的盘）"})
@@ -5321,10 +5372,12 @@ def api_task_save(task):
             return self.send_json({"ok": False, "error": "先到设置里把「网盘」模块打开"})
         if not (t.get("cloud_remote") or "").strip():
             return self.send_json({"ok": False, "error": "要选一个网盘（远端）"})
-        if t.get("direction") not in ("push", "pull"):
-            return self.send_json({"ok": False, "error": "网盘只支持「传到网盘」或「从网盘拉回来」"})
-        if (t.get("direction") == "pull") and not (t.get("dst") or "").strip():
+        if t.get("direction") not in ("push", "pull", "both"):
+            return self.send_json({"ok": False, "error": "网盘支持「传到网盘」「从网盘拉回来」和「双向」"})
+        if t.get("direction") == "pull" and not (t.get("dst") or "").strip():
             return self.send_json({"ok": False, "error": "从网盘拉取要填本机目标目录"})
+        if t.get("direction") == "both" and not (t.get("src") or "").strip():
+            return self.send_json({"ok": False, "error": "网盘双向要填本机这一侧的目录"})
         if (t.get("direction") == "push") and not (t.get("src") or "").strip() \
                 and (t.get("dst_kind") or "") not in ("cloud", "webdav"):
             return self.send_json({"ok": False, "error": "传到网盘要填本机源目录"})
@@ -5352,6 +5405,13 @@ def api_task_save(task):
         return self.send_json({"ok": False,
                                "error": "从对端拉取要填本机目标目录：源目录填对端路径，目标目录填拉回本机放在哪"})
     _dk = (t.get("dst_kind") or "").strip()
+    if _dk == "removable":
+        if not module_on("removable"):
+            return self.send_json({"ok": False, "error": "先到设置里把「可移动介质」模块打开"})
+        if not (t.get("dst_vol_key") or "").strip():
+            return self.send_json({"ok": False, "error": "目标选了 U 盘，得先挑是哪一块盘"})
+        if not volume_mount(t.get("dst_vol_key")):
+            return self.send_json({"ok": False, "error": "这块盘现在没插着：插上再保存，不然目标盘选不准"})
     if _dk in ("cloud", "webdav"):
         if not module_on(_dk):
             return self.send_json({"ok": False, "error": "先去设置里把「%s」模块打开" % ("网盘" if _dk == "cloud" else "WebDAV")})
@@ -5372,11 +5432,18 @@ def api_task_save(task):
         if not (t.get("dst") or "").strip():
             return self.send_json({"ok": False, "error": "要填对端上的目标目录"})
         t["direction"] = "pull"
-    if kind == "local" and _dk not in ("cloud", "webdav"):
+    if kind == "local" and _dk not in ("cloud", "webdav", "removable"):
         if not (t.get("dst") or "").strip():
             return self.send_json({"ok": False, "error": "本机内部同步要填目标目录"})
         if (t.get("dst") or "").rstrip("/") == t["src"].rstrip("/"):
             return self.send_json({"ok": False, "error": "源目录和目标目录不能是同一个"})
+    if _dk == "removable":
+        _mpd0 = volume_mount(t.get("dst_vol_key"))
+        _subd0 = (t.get("dst_vol_sub") or "").strip("/")
+        if _mpd0:
+            t["dst"] = os.path.join(_mpd0, _subd0) if _subd0 else _mpd0
+        else:
+            t["dst"] = "U盘:" + (_subd0 or "/")
     trigger = t.get("trigger") if t.get("trigger") in TRIGGERS else "interval"
     if trigger == "attach" and kind != "removable":
         trigger = "interval"
@@ -5388,7 +5455,7 @@ def api_task_save(task):
                 return self.send_json({"ok": False, "error": "任务不存在"})
             old.update({k: t[k] for k in ("name", "src", "dst", "peer_id", "direction", "interval",
                                           "dst_kind", "dst_cloud_remote", "dst_cloud_path",
-                                          "dst_dav_id", "dst_dav_path",
+                                          "dst_dav_id", "dst_dav_path", "dst_vol_key", "dst_vol_sub",
                                           "excludes", "delete", "enabled", "bwlimit", "extra",
                                           "keep_versions", "keep_days", "skip_temp", "temp_patterns", "skip_sysjunk", "resume",
                                           "dav_id", "dav_path",
@@ -5428,7 +5495,9 @@ def api_task_save(task):
             if kind == "removable":
                 old["volume_key"] = t.get("volume_key") or ""
                 old["src_sub"] = (t.get("src_sub") or "").strip("/")
-                old["direction"] = "push"
+                # 盘也能双向：盘里删不了，但两边新增/更新的可以互相补
+                if (t.get("direction") or "") not in ("push", "pull", "both"):
+                    old["direction"] = old.get("direction") or "push"
                 # U 盘也可以搬到对端：只有目标不是对端时才清 peer_id
                 if (t.get("dst_kind") or "") != "peer":
                     old["peer_id"] = ""
@@ -5454,7 +5523,9 @@ def api_task_save(task):
                 "cloud_path": (t.get("cloud_path") or "").strip().strip("/") if kind == "cloud" else "",
                 "dav_id": (t.get("dav_id") or "").strip() if kind == "webdav" else "",
                 "dav_path": (t.get("dav_path") or "").strip().strip("/") if kind == "webdav" else "",
-                "dst_kind": (t.get("dst_kind") or "").strip() if (t.get("dst_kind") or "").strip() in ("local", "peer", "cloud", "webdav") else "",
+                "dst_kind": (t.get("dst_kind") or "").strip() if (t.get("dst_kind") or "").strip() in ("local", "peer", "cloud", "webdav", "removable") else "",
+                "dst_vol_key": (t.get("dst_vol_key") or "").strip() if (t.get("dst_kind") or "") == "removable" else "",
+                "dst_vol_sub": (t.get("dst_vol_sub") or "").strip("/") if (t.get("dst_kind") or "") == "removable" else "",
                 "dst_cloud_remote": (t.get("dst_cloud_remote") or "").strip(),
                 "dst_cloud_path": (t.get("dst_cloud_path") or "").strip().strip("/"),
                 "dst_dav_id": (t.get("dst_dav_id") or "").strip(),
