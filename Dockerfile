@@ -43,7 +43,10 @@ ENV WEB_PORT=18089 \
     PGID=1000 \
     TZ=Asia/Shanghai
 
-VOLUME ["/data", "/ssh", "/config"]
+# 故意不声明 VOLUME：声明了之后，用户漏写 -v 时 Docker 会悄悄建一个匿名卷，
+# 表面上一切正常（同一个容器重启数据还在），docker rm 重建后才丢，
+# 表现出来就是「配对成功但一直密钥被拒」，极难查。不声明的话漏挂能被自检直接发现。
+
 # rclone 的配置默认放 /config/rclone/rclone.conf，和容器一起走，重启不丢
 ENV RCLONE_CONFIG=/config/rclone/rclone.conf
 EXPOSE 18089 19722 18443 80 443
