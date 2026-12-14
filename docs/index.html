@@ -218,6 +218,12 @@ docker run -d --name syncark-hub --restart unless-stopped \
       ⑤ 同舟「设置 → WebDAV」添加：地址 <code>http://这台机器的IP:5244/dav/aliyun</code>（<b>要带存储挂载路径</b>，只写 <code>/dav</code> 是根目录，根目录不可写），账号 <code>admin</code>，密码同上。<br>⑥ <b>要下载还得改一个开关</b>：回「存储」点开阿里云盘那条 → 编辑，把「WebDAV 策略」改成<b>使用本机代理</b>（默认 302 重定向会让同舟下载报 403）。</div></details>
     <details><summary>怎么升级</summary>
       <div class="body">一条命令：<code>docker pull ghcr.io/yangdejun029/syncark:latest && docker rm -f syncark</code>，再把当初那条 <code>docker run</code> 重跑一遍。data / config / ssh 三个目录不动，任务、配对、密钥都还在。</div></details>
+    <details><summary>总舵公网 HTTPS 起不来（日志里有 Caddy 没起来）</summary>
+      <div class="body">先 <code>docker logs --tail 30 syncark-hub</code>。如果看到 <code>wrong argument count … after '{env.ALIYUN_ACCESS_KEY_ID}'</code> 或 <code>AccessKeyID or AccessKeySecret is empty</code>，说明镜像太旧（DNS 验证模式的配置写法在新版才修好），升到 <code>1.6.0-alpha124</code> 或更新的版本重跑命令即可。这种失败下总舵会退回明文 HTTP，浏览器访问 <code>https://</code> 会连不上。</div></details>
+    <details><summary>船加进来了，一直显示离线</summary>
+      <div class="body">船端「设置 → 总舵」里的地址要用<b>内部端口</b> <code>http://总舵机器IP:18440</code>。用了 <code>18443</code> 不行——那个口现在只走 HTTPS，是给浏览器看的，程序连过去会被直接断开。改完地址点保存，30 秒内船队页就会变在线。</div></details>
+    <details><summary>18443 被别的程序占了</summary>
+      <div class="body">总舵那套端口是成对的：对外 HTTPS 一个、局域网一个。把命令里两处 <code>18443</code> 换成没被占用的数字（比如 <code>18543</code>），<code>18440</code> 也可以顺手换掉，保持 <code>-p</code>、<code>WEB_PORT</code>、<code>HUB_PORT</code>、<code>HUB_TLS_PORT</code> 四处一致即可，然后在路由器上把新端口映射出去。</div></details>
     <details><summary>装完怎么删干净</summary>
       <div class="body"><code>docker rm -f syncark && docker rmi ghcr.io/yangdejun029/syncark:latest</code>，再删掉你填的数据目录。删之前确认里面没有还要留的文件。</div></details>
   </div>

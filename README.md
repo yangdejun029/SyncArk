@@ -108,6 +108,14 @@ AK/SK 去阿里云「访问控制 RAM」建一个只有 `AliyunDNSFullAccess` �
 
 > 群晖、飞牛的 docker 命令通常要 `sudo`，先 `sudo -i` 再粘。
 
+**总舵部署后最常踩的三个坑**
+
+1. **船加进来一直「离线」**：船端填的总舵地址必须是内部端口 `http://机器IP:18440`。`18443` 那个口只认 TLS、是给浏览器用的，程序去连会被直接掐断。
+2. **日志里 `Caddy 没起来` + `wrong argument count … after '{env.ALIYUN_ACCESS_KEY_ID}'` 或 `AccessKeyID or AccessKeySecret is empty`**：这是 DNS 验证模式的配置写法问题（新版 `caddy-dns/alidns` 只吃 `dns alidns { access_key_id … }` 配置块）。升到 `1.6.0-alpha124` 及以后即可，旧镜像会静默退回明文 HTTP。
+3. **改完端口/参数没生效**：容器参数不落地在磁盘上，重跑 `docker run` 必须照抄新参数；不确定旧参数时先 `docker inspect syncark-hub` 看一眼。data/config 目录不动，改参数不丢设备、不丢入网码。
+
+证书续期是 Caddy 自己做的（有效期前 30 天自动重签），不用定时任务；`/config/caddy` 目录别删，里面是证书和 ACME 账号。
+
 单容器运行，自带 Web 控制台、SSH 接收端和 rsync 调度器，两端配对后按设定的间隔持续把目录镜像到对端，只传新增和改动。
 
 - 三种方向：从本机推、从对端拉、双向（不删除、旧版本留档）

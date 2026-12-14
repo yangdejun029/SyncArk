@@ -442,3 +442,4 @@ Windows 上跑 Docker Desktop 是反着的：要开 Hyper-V / WSL2、要 `--netw
 | 1.6.0-alpha122 | 80/443 被运营商封住的解法：镜像改成多阶段构建，用 xcaddy 编一个带 `caddy-dns/alidns` 的 Caddy；总舵加 `HUB_DNS=alidns + ALIYUN_ACCESS_KEY_ID/SECRET` 时走 DNS 验证签证书，`HUB_TLS_PORT` 可指定 HTTPS 端口（默认 8443），路由器只映射一个高端口即可，不再依赖 80/443。Caddy 起不来时把日志尾巴打到容器日志里，不用进容器翻。README / 安装向导 / 控制台安装页都补了这条命令（填 AK/SK 自动切 DNS 版本） | 已发 |
 | 1.6.0-alpha123 | 公网 HTTPS 不再要求新端口：DNS 验证模式改成「沿用 18443 给 Caddy、总舵自己退到 18440」，路由器上已经映射好的 18443 直接复用，家里用 http://机器IP:18440 照旧能进。README / 安装向导 / 控制台安装页三处的命令同步改了 | 已发 |
 | 1.6.0-alpha124 | 修 DNS 验证模式的 Caddyfile 写法：新版 caddy-dns/alidns 不再吃「dns alidns KEY SECRET」两个位置参数，改写成 `dns alidns { access_key_id … access_key_secret … }` 块，否则 Caddy 适配失败、总舵退回明文 | 已发 |
+| 1.6.0-alpha125 | 部署坑同步进文档：README 与安装向导新增「Caddy 起不来怎么判断镜像太旧」「船一直离线是地址填了 18443」「18443 被占用怎么改端口」，并修安装页总舵生成器在 DNS 模式下会重复输出 `-e WEB_PORT`、把船端该填 18440 的提示写进卡片 | 已发 |

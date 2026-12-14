@@ -642,6 +642,7 @@
       </div>
       <div class="hint">跑完打开 <code>http://这台机器的IP:18443</code> 登录。进「添加设备」拿 6 位数字码，再到每台设备上开同舟：设置 → 总舵，填地址和码即可。设备只向外出站，总舵不需要连得上设备。</div>
       <div class="hint">有公网 IP 就把路由器的 18443 映射到这台机器，配一条动态域名，外面用 <code>https://你的域名:18443</code> 打开；证书走 DNS 方式签发，不占 80/443。</div>
+      <div class="hint">填了域名 + AK/SK 时端口是成对的：<b>18443 走 HTTPS 给外面</b>，<b>18440 留给局域网</b>。这时候船端「设置 → 总舵」要填 <code>http://总舵IP:18440</code>——填 18443 会一直显示离线，那个口只认 TLS。</div>
     </div>
 
     <div class="card">
@@ -2608,16 +2609,18 @@ function insHubCmdText(){
   const dns = tls && !!ak && !!sk;
   const ports = dns ? '-p 18443:18443 -p 18440:18440'
               : (tls ? '-p 80:80 -p 443:443 -p 18443:18443' : '-p 18443:18443');
+  // 明文/80-443 模式：总舵自己监听 18443；DNS 模式：Caddy 占 18443，总舵退到 18440 供局域网
+  const base = dns ? '  -e WEB_PORT=18440 -e HUB_PORT=18440 \\\n' : '  -e WEB_PORT=18443 \\\n';
   const extra = tls
     ? `  -e HUB_PUBLIC=1 -e HUB_TLS=1 -e HUB_DOMAIN=${domain} \\\n`
       + (dns
-          ? `  -e WEB_PORT=18440 -e HUB_PORT=18440 -e HUB_TLS_PORT=18443 \\\n  -e HUB_DNS=alidns \\\n  -e ALIYUN_ACCESS_KEY_ID=${ak} \\\n  -e ALIYUN_ACCESS_KEY_SECRET=${sk} \\\n`
+          ? `  -e HUB_TLS_PORT=18443 -e HUB_DNS=alidns \\\n  -e ALIYUN_ACCESS_KEY_ID=${ak} \\\n  -e ALIYUN_ACCESS_KEY_SECRET=${sk} \\\n`
           : (mail ? `  -e HUB_ACME_EMAIL=${mail} \\\n` : ''))
     : '';
   return `sudo mkdir -p /opt/syncark-hub/config && \\
 docker run -d --name syncark-hub --restart unless-stopped \\
-  ${ports} -e TZ=Asia/Shanghai -e SYNCARK_ROLE=hub -e WEB_PORT=18443 \\
-${extra}  -e HUB_ADMIN_PASSWORD=${pw} \\
+  ${ports} -e TZ=Asia/Shanghai -e SYNCARK_ROLE=hub \\
+${base}${extra}  -e HUB_ADMIN_PASSWORD=${pw} \\
   -v /opt/syncark-hub/config:/config \\
   ghcr.io/yangdejun029/syncark:latest`;
 }
