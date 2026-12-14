@@ -408,6 +408,7 @@
   .hpop{position:fixed;z-index:70;width:302px;display:none;background:var(--card);border:1px solid var(--line);
     border-radius:15px;padding:14px 16px;box-shadow:0 26px 60px -24px rgba(16,24,40,.45)}
   .hpop.on{display:block}
+  .hpopmask{z-index:65}
   .hpop .hd{display:flex;align-items:center;font-size:11px;font-weight:800;letter-spacing:.1em;
     color:var(--muted);margin:0 0 11px;padding-right:26px}
   .hpop .x{margin-left:auto;border:0;background:var(--card-2);color:var(--muted);width:26px;height:26px;
@@ -488,6 +489,7 @@
   <span class="pill gray" id="hdrIp">—</span>
   <button class="iconbtn" id="themeBtn" onclick="toggleTheme()" title="切换深色 / 浅色">◐</button>
 </header>
+<div class="mask hpopmask" id="hMask"></div>
 <div class="hpop" id="hPop">
   <div class="hd">本机状态<button class="x" onclick="closeHPop()" aria-label="关闭">×</button></div>
   <div class="kv">主机<b id="hpHost">—<span class="t">本机</span></b></div>
@@ -2706,18 +2708,21 @@ function placeHPop(){
 function openHPop(){
   const pop = $('hPop'); if (!pop) return;
   placeHPop(); pop.classList.add('on');
-  const mask = $('mask'); if (mask && window.innerWidth <= 760) mask.classList.add('on');
+  const mask = $('hMask'); if (mask && window.innerWidth <= 760) mask.classList.add('on');
 }
 function closeHPop(){
   const pop = $('hPop'); if (pop) pop.classList.remove('on');
-  const mask = $('mask'); if (mask) mask.classList.remove('on');
+  const mask = $('hMask'); if (mask) mask.classList.remove('on');
 }
 function initHPop(){
   const box = $('hinfo'), pop = $('hPop');
   if (!box || !pop) return;
   box.addEventListener('mouseenter', ()=>{ if (window.innerWidth > 760) openHPop(); });
   box.addEventListener('mouseleave', ()=>{ if (window.innerWidth > 760) closeHPop(); });
-  box.addEventListener('click', ()=>{ pop.classList.contains('on') ? closeHPop() : openHPop(); });
+  box.addEventListener('click', ()=>{
+    if (window.innerWidth > 760) return;   // 桌面靠悬停，点击不再反手关掉
+    pop.classList.contains('on') ? closeHPop() : openHPop();
+  });
   pop.addEventListener('click', e=>e.stopPropagation());
   document.addEventListener('click', e=>{
     if (!pop.classList.contains('on')) return;
@@ -2726,7 +2731,7 @@ function initHPop(){
   });
   document.addEventListener('keydown', e=>{ if (e.key === 'Escape') closeHPop(); });
   window.addEventListener('resize', ()=>{ closeHPop(); });
-  const mask = $('mask'); if (mask) mask.addEventListener('click', closeHPop);
+  const mask = $('hMask'); if (mask) mask.addEventListener('click', closeHPop);
 }
 
 function loadAbout(){
