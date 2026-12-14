@@ -4059,6 +4059,7 @@ function openTask(id, fromVolume){
   $('fInt').value = t?t.interval:300;
   $('fExc').value = t?t.excludes:'.DS_Store @eaDir ._*';
   $('fBw').value = t?(t.bwlimit||''):'';
+  restoreDirOptions(t ? (t.direction || 'push') : 'push');
   $('fDir').value = t ? (t.direction || 'push') : 'push';
   $('fBothPolicy').value = (t && t.both_policy) || 'newer';
   $('fConflict').checked = t ? (t.conflict_check !== false) : true;
@@ -4117,7 +4118,6 @@ function openTask(id, fromVolume){
     onDavDirChange();
   }
   $('fVolWrap').style.display = volMode ? '' : 'none';
-  restoreDirOptions();
   $('fPeerWrap').style.display = '';
   if (volMode){
     const vols = (S.volumes || S.agent_volumes || []);
@@ -4187,6 +4187,8 @@ function openTask(id, fromVolume){
     $('fPeerWrap').querySelector('span').textContent = '目标设备';
   }
   updateTwinBtn();
+  validateTask();
+  applyFormRules();
   validateTask();
   if (!t){
     // 新建时别一上来就满屏红字：等用户动手填了再报
@@ -4790,7 +4792,7 @@ function updateTwinBtn(){
   const dst = $('fDst').value.trim();
   const show = !!src && !dst;
   btn.style.display = show ? '' : 'none';
-  if (show) btn.textContent = (dir === 'pull' || isLocalTarget()) ? '在本机建同名目录' : '在对端建同名目录';
+  if (show) btn.textContent = (window.peerMode || dir === 'pull' || isLocalTarget()) ? '在本机建同名目录' : '在对端建同名目录';
 }
 
 function onKeepChange(){
@@ -5070,19 +5072,129 @@ function onPeerDstChange(){
   validateTask();
 }
 
-/* 「另一台设备当来源」时方向锁成「拉取」；退出这个模式要把三个方向还回去 */
-function restoreDirOptions(){
+/* 方向选项按模式给：本机当来源时没有「拉取」——那是「另一台设备当来源」那条路，
+   放这儿会变成「来源选本机、又从本机里选台对方机器取」，语义打架。
+   allowPull 只留给老任务（以前存成 src=本机 + pull 的那种），编辑时要能显示出来。 */
+function setDirOptions(allowPull){
   const df = $('fDir');
   if (!df) return;
-  const want = ['push','pull','both'];
+  let html = '<option value="push">推送：本机 → 对方（备份过去）</option>';
+  if (allowPull) html += '<option value="pull">拉取：对方 → 本机（取回到本地）</option>';
+  html += '<option value="both">双向：两边互相合并（不删除文件）</option>';
   const have = [...df.options].map(o=>o.value);
-  if (have.length === 3 && want.every((v,i)=>have[i]===v)) return;
-  df.innerHTML = `<option value="push">推送：本机 → 对方</option>
-    <option value="pull">拉取：对方 → 本机</option>
-    <option value="both">双向：两边都同步</option>`;
+  const want = allowPull ? ['push','pull','both'] : ['push','both'];
+  if (have.length === want.length && want.every((v,i)=>have[i]===v)) return;
+  df.innerHTML = html;
+}
+
+/* 弹窗里所有「互斥/该不该出现」的规矩，集中在这一个函数里，各分支改完都调它一遍。
+   之前散在 openTask / onPeerChange / onCloudDirChange / onDavDirChange 里，互相覆盖，
+   才出现「来源选了本机、方向里还有拉取」这种自打脸的组合。 */
+let _ruleBusy = false;
+function effDirection(){
+  if (window.volMode) return '';
+  if (window.peerMode) return ($('fDir') || {}).value || 'pull';
+  if (window.cloudMode) return ($('fCloudDir') || {}).value || 'pull';
+  if (window.davMode) return ($('fDavDir') || {}).value || 'pull';
+  return ($('fDir') || {}).value || 'push';
+}
+
+function lockSelect(sel, opts){
+  if (!sel || !opts.length) return;
+  const have = [...sel.options].map(o => o.value + '\u0001' + o.textContent);
+  const want = opts.map(([v, t]) => v + '\u0001' + t);
+  if (have.join('|') !== want.join('|')) sel.innerHTML = opts.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('');
+  sel.value = opts.length === 1 ? opts[0][0] : (sel.value || opts[0][0]);
+  sel.disabled = (opts.length === 1);
+}
+
+function applyFormRules(){
+  if (_ruleBusy) return;
+  _ruleBusy = true;
+  try {
+    const rk = dstKind();
+    const remoteDst = (rk === 'cloud' || rk === 'webdav');
+
+    // ① 方向：来源决定能怎么流，别让用户选出自相矛盾的一单
+    if (window.peerMode){
+      if (remoteDst){
+        const mid = rk === 'cloud' ? '网盘' : 'WebDAV';
+        lockSelect($('fDir'), [['pull', `单向：对方 → ${mid}（经本机中转）`]]);
+      } else {
+        lockSelect($('fDir'), [
+          ['pull', '单向：对方 → 本机（取回，本机不往回写）'],
+          ['both', '双向：两边互相同步（不删除，旧的留档）']
+        ]);
+      }
+    } else if (window.cloudMode){
+      lockSelect($('fCloudDir'), [[ 'pull',
+        rk === 'peer' ? '单向：网盘 → 对端（经本机中转）' : '单向：网盘 → 本机' ]]);
+    } else if (window.davMode){
+      lockSelect($('fDavDir'), [[ 'pull',
+        rk === 'peer' ? '单向：WebDAV → 对端（经本机中转）' : '单向：WebDAV → 本机' ]]);
+    } else if (window.volMode){
+      // 盘没有方向
+    } else if (remoteDst){
+      // 本机当源、目标是网盘/WebDAV：只能推上去，双向远端不支持
+      lockSelect($('fDir'), [['push', `单向：本机 → ${rk === 'cloud' ? '网盘' : 'WebDAV'}`]]);
+    }
+
+    // ② 只有真双向才需要「听谁的 / 先查冲突 / 留档版本」
+    const d = effDirection();
+    const both = (d === 'both');
+    if ($('fBothWrap')) $('fBothWrap').style.display = both ? '' : 'none';
+    if ($('fBothPolicy')) $('fBothPolicy').closest('label').style.display = both ? '' : 'none';
+    if ($('fConflict')) $('fConflict').parentElement.style.display = both ? '' : 'none';
+    if ($('fDel')){
+      $('fDel').disabled = both;
+      $('fDel').parentElement.style.opacity = both ? .45 : 1;
+    }
+    if ($('fKeep')){
+      $('fKeep').disabled = both;      // 双向本来就逐次留档
+      $('fKeep').parentElement.style.opacity = both ? .45 : 1;
+      if (both) $('fKeepDaysWrap').style.display = 'none';
+    }
+
+    // ②.5 对端来源的方向说明跟着当前选择走
+    if (window.peerMode && $('dirHint')){
+      $('dirHint').style.display = '';
+      $('dirHint').textContent = both
+        ? '两边互相同步：只传更新的版本、从不删除；被覆盖的旧版本留在 .lan-sync-archive 里。'
+        : (remoteDst
+            ? '先把对方那个目录拉下来，再推上目标远端；对方那台保持原样。'
+            : '对方那台的目录原样拉到本机这个目录；对方删了东西本机不跟着删。');
+    }
+
+    // ③ 「插上就跑」只对 U 盘/移动硬盘成立
+    const tg = $('fTrigger');
+    if (tg){
+      if (!tg.dataset.all){
+        tg.dataset.all = [...tg.options].map(o => `<option value="${o.value}">${esc(o.textContent)}</option>`).join('');
+      }
+      const needAttach = !!window.volMode;
+      const hasAttach = !![...tg.options].some(o => o.value === 'attach');
+      if (needAttach && !hasAttach){ tg.innerHTML = tg.dataset.all; }
+      if (!needAttach && hasAttach){
+        tg.innerHTML = tg.dataset.all;
+        const opt = tg.querySelector('option[value="attach"]');
+        if (opt) opt.remove();
+        if (tg.value === 'attach') tg.value = 'interval';
+      }
+    }
+  } finally { _ruleBusy = false; }
+}
+
+function restoreDirOptions(dir){
+  if ($('fDir')) $('fDir').disabled = false;
+  if (window.peerMode || window.cloudMode || window.davMode || window.volMode) return;
+  setDirOptions(dir === 'pull');   // 只有正在编辑的老 pull 任务才需要这一项
 }
 
 function onPeerChange(){
+  try { onPeerChangeCore(); } finally { applyFormRules(); }
+}
+
+function onPeerChangeCore(){
   const dk = dstKind();
   if (window.peerMode){
     // 「另一台设备」当来源：目标可以是本机、网盘或 WebDAV
@@ -5108,14 +5220,33 @@ function onPeerChange(){
     $('fDir').value = 'pull';
     const dfDir = $('fDir');
     if (dfDir){
-      if (dfDir.options.length !== 1 || dfDir.options[0].value !== 'pull')
-        dfDir.innerHTML = '<option value="pull">拉取：对方 → 本机（取回到本地）</option>';
+      // 数据本来就是从那台机器来的，方向只能是「取回来」，没得选——做成固定项，
+      // 措辞跟着目标位置走：回本机 / 回网盘 / 回 WebDAV。
+      const keep = dfDir.value === 'both' && !remote ? 'both' : 'pull';
+      if (remote){
+        // 中间夹一层网盘/WebDAV：只能单向，双向要两边都直连
+        const only = '单向：对方 → ' + (dk === 'cloud' ? '网盘' : 'WebDAV') + '（经本机中转）';
+        if (dfDir.options.length !== 1 || dfDir.options[0].textContent !== only)
+          dfDir.innerHTML = `<option value="pull">${esc(only)}</option>`;
+        dfDir.value = 'pull';
+        dfDir.disabled = true;
+      } else {
+        const html = '<option value="pull">单向：对方 → 本机（取回，本机不往回写）</option>'
+          + '<option value="both">双向：两边互相同步（不删除，旧的留档）</option>';
+        const have = [...dfDir.options].map(o => o.value).join('|');
+        if (have !== 'pull|both') dfDir.innerHTML = html;
+        dfDir.value = keep;
+        dfDir.disabled = false;
+      }
       dfDir.closest('label').style.display = '';
     }
     if ($('dirHint')){
       $('dirHint').style.display = '';
-      $('dirHint').textContent = '对方那台的目录原样拉到本机这个目录；对方删了东西本机不跟着删。';
+      $('dirHint').textContent = ($('fDir').value === 'both')
+        ? '两边互相同步：只传更新的版本、从不删除；被覆盖的旧版本留在 .lan-sync-archive 里。'
+        : '对方那台的目录原样拉到本机这个目录；对方删了东西本机不跟着删。';
     }
+    applyFormRules();
     validateTask();
     return;
   }
@@ -5234,6 +5365,10 @@ function updatePeerDstHint(){
 
 /* 网盘任务：方向决定要的是「本机源目录」还是「本机目标目录」 */
 function onCloudDirChange(){
+  try { onCloudDirChangeCore(); } finally { applyFormRules(); }
+}
+
+function onCloudDirChangeCore(){
   if (!cloudMode) return;
   const pull = $('fCloudDir').value === 'pull';
   $('fSrc').closest('label').style.display = pull ? 'none' : '';
@@ -5252,6 +5387,10 @@ function onCloudDirChange(){
 }
 
 function onDavDirChange(){
+  try { onDavDirChangeCore(); } finally { applyFormRules(); }
+}
+
+function onDavDirChangeCore(){
   if (!window.davMode) return;
   const dv = $('fDavDir').value;
   const pull = dv === 'pull';
@@ -5275,10 +5414,7 @@ function onDavDirChange(){
       : '';
   }
   if ($('fBothWrap')) $('fBothWrap').style.display = both ? '' : 'none';
-  if ($('fConflict')){
-    $('fConflict').parentElement.style.display = both ? 'none' : '';
-    if (both) $('fConflict').checked = false;
-  }
+  if ($('fConflict')) $('fConflict').parentElement.style.display = both ? '' : 'none';
   $('mkTwinBtn').style.display = 'none';
   if (pull && !$('fDst').value) $('fDst').value = '/data/来自WebDAV';
   if (!pull && !$('fSrc').value) $('fSrc').value = '/data';
@@ -5335,8 +5471,13 @@ function placePeerWrap(srcSide){
 }
 
 function onDirChange(){
+  try { onDirChangeCore(); } finally { applyFormRules(); }
+}
+
+function onDirChangeCore(){
   const d = $('fDir').value;
   if ($('fBothWrap')) $('fBothWrap').style.display = (d === 'both') ? '' : 'none';
+  if ($('fConflict')) $('fConflict').parentElement.style.display = (d === 'both') ? '' : 'none';
   onBothPolicyChange();
   const del = $('fDel');
   const locDir = isLocalTarget();
@@ -5349,6 +5490,22 @@ function onDirChange(){
     hints.push = '本机内部搬：源目录 → 目标目录；勾了「严格镜像」时，源里删掉的文件目标里也删。';
     hints.pull = '本机内部取回：目标目录 → 源目录，方向反过来，把目标里的东西搬回源。';
     hints.both = '本机内部合并：两边只传更新的版本，从不删除；谁新用谁。';
+  }
+  if (window.peerMode){
+    // 对端当来源时，源在对端、目标在本机；这段别让下面的"本机当源"逻辑把标签翻回去
+    $('dirHint').textContent = (d === 'both')
+      ? '两边互相同步：只传更新的版本、从不删除；被覆盖的旧版本留在 .lan-sync-archive 里。'
+      : '对方那台的目录原样拉到本机这个目录；对方删了东西本机不跟着删。';
+    $('fSrcLabel').textContent = '源目录（对端机器上，「浏览」会连到对方）';
+    $('fDstLabel').textContent = isWinHost() ? '目标目录（本机路径）' : '目标目录（本机，容器内路径）';
+    if ($('dstHint')){
+      $('dstHint').style.display = '';
+      $('dstHint').textContent = '「浏览」列的是本机目录；想按对端路径原样取回，点右边的「在本机建同名目录」。';
+    }
+    updateTwinBtn();
+    applyFormRules();
+    validateTask();
+    return;
   }
   $('dirHint').textContent = window.peerMode
     ? '对方那台的目录原样拉到本机这个目录；对方删了东西本机不跟着删。'
@@ -5550,7 +5707,7 @@ async function saveTask(){
                : (dstRemoteMode && !peerMode ? 'push'
                  : (davMode ? $('fDavDir').value
                    : (cloudMode ? $('fCloudDir').value
-                     : (peerMode ? 'pull' : $('fDir').value))))),
+                     : ($('fDir').value || 'push'))))),
     dav_id: davMode ? ((window._davItems||[]).find(x=>x.remote===$('fDavServer').value)||{}).id || '' : '',
     dav_path: davMode ? $('fDavPath').value.trim().replace(/^\/+/,'') : '',
     volume_key: volMode ? $('fVolume').value : '',
@@ -5573,6 +5730,7 @@ async function saveTask(){
     window_to: $('fWinTo').value.trim(),
     both_policy: $('fBothPolicy').value,
     conflict_check: $('fConflict').checked,
+    src_remote: peerMode ? true : false,
     extra_targets: collectExtras(),
   };
   const r = await api('/api/tasks/save', {task});

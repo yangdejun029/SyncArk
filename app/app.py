@@ -44,7 +44,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha150"
+APP_VERSION = "1.6.0-alpha151"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -2484,10 +2484,48 @@ def build_commands(task, peer):
     policy = (task.get("both_policy") or "newer") if direction == "both" else "newer"
     eff = {"local": "push", "remote": "pull"}.get(policy, direction) if direction == "both" else direction
     local = peer is None
+    peer_src = bool(task.get("src_remote"))   # 源在对端（「从另一台设备来」那种任务）
     ssh_cmd = "" if local else " ".join(ssh_prefix(peer))
     stamp = time.strftime("%Y-%m-%d_%H%M%S")
     cmds = []
     who = "本机" if local else peer["name"]
+
+    if peer_src:
+        # 双向冲突策略：以本机为准 = 本机覆盖对端（回传一趟）；以对端为准 = 只取回
+        if eff == "both":
+            _pol = task.get("both_policy") or "newer"
+            if _pol == "local":
+                eff = "pushback"
+            elif _pol == "remote":
+                eff = "pull"
+        if eff == "push":
+            eff = "pushback"      # 源在对端时，"推送"只能是本机覆盖对端
+        if eff == "pushback":
+            o = _opts(task)
+            if task.get("delete"):
+                o.append("--delete")
+            o += ["--backup", f"--backup-dir={ARCHIVE_NAME}/{stamp}"]
+            cmds.append((f"覆盖 {who}:{src}（以本机为准）",
+                         o + ["-e", ssh_cmd, f"{rp(dst)}/", f"{SYNC_USER}@{peer['host']}:{src}/"]))
+            if IS_WIN:
+                return [(label, None) for label, _ in cmds]
+            return cmds
+    if peer_src and eff in ("pull", "both"):
+        # 源在对端：先取回来；双向就再回传一趟。src 始终是对端那条路径，dst 始终是本机。
+        o = _opts(task)
+        if eff == "pull" and task.get("delete"):
+            o.append("--delete")
+        o += (["--update", "--backup", f"--backup-dir={rp(dst)}/{ARCHIVE_NAME}/{stamp}"] if eff == "both"
+              else (["--backup", f"--backup-dir={rp(dst)}/{ARCHIVE_NAME}/{stamp}"] if task.get("keep_versions") else []))
+        cmds.append((f"拉取 {who}:{src} → 本机 {dst}",
+                     o + ["-e", ssh_cmd, f"{SYNC_USER}@{peer['host']}:{src}/", f"{rp(dst)}/"]))
+        if eff == "both":
+            o2 = _opts(task) + ["--update", "--backup", f"--backup-dir={ARCHIVE_NAME}/{stamp}"]
+            cmds.append((f"回传 本机 {dst} → {who}:{src}",
+                         o2 + ["-e", ssh_cmd, f"{rp(dst)}/", f"{SYNC_USER}@{peer['host']}:{src}/"]))
+        if IS_WIN:
+            return [(label, None) for label, _ in cmds]
+        return cmds
 
     if eff in ("push", "both"):
         o = _opts(task)
@@ -2548,7 +2586,11 @@ def _conflict_scan(task, peer):
         base.append("--exclude=" + pat)
     src = str(task.get("src") or "").rstrip("/")
     dst = str(task.get("dst") or task.get("src") or "").rstrip("/")
-    if peer is None:
+    if peer is not None and task.get("src_remote"):
+        sshc0 = " ".join(ssh_prefix(peer))
+        a = base + ["-e", sshc0, f"{SYNC_USER}@{peer['host']}:{src}/", dst + "/"]
+        b = base + ["-e", sshc0, dst + "/", f"{SYNC_USER}@{peer['host']}:{src}/"]
+    elif peer is None:
         a = base + [src + "/", dst + "/"]
         b = base + [dst + "/", src + "/"]
     else:
@@ -5395,6 +5437,7 @@ def api_task_save(task):
                 old["direction"] = "push"
             if old["direction"] == "both":
                 old["delete"] = False
+            old["src_remote"] = bool(t.get("src_remote")) if kind in ("ssh", "peer") else False
             task = old
         else:
             _src = t.get("src") or "/" if kind == "removable" else t.get("src") or ""
@@ -5417,6 +5460,8 @@ def api_task_save(task):
                 "dst_dav_id": (t.get("dst_dav_id") or "").strip(),
                 "dst_dav_path": (t.get("dst_dav_path") or "").strip().strip("/"),
                 "direction": t.get("direction") if t.get("direction") in DIRECTIONS else "push",
+                # 源在对端（「从另一台设备来」）：双向时命令方向要反过来拼
+                "src_remote": bool(t.get("src_remote")) if kind in ("ssh", "peer") else False,
                 "interval": int(t.get("interval") or 300), "excludes": t.get("excludes", ""),
                 "delete": bool(t.get("delete")), "enabled": bool(t.get("enabled", True)),
                 "keep_versions": bool(t.get("keep_versions")),
