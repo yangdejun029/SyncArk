@@ -498,6 +498,32 @@
   .preset b{display:block;font-size:12.9px;margin:5px 0 1px}
   .preset .d{font-size:11.4px;color:var(--muted);line-height:1.45}
   @media(max-width:760px){ .presets{grid-template-columns:1fr 1fr} }
+/* ---------- 任务中心：表格式紧凑行（对齐预览稿） ---------- */
+.ttable{width:100%}
+.thead{display:grid;grid-template-columns:minmax(150px,2.1fr) 92px minmax(150px,1.5fr) 92px auto;
+  gap:10px;padding:6px 14px 8px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line)}
+.tbody-row{display:grid;grid-template-columns:minmax(150px,2.1fr) 92px minmax(150px,1.5fr) 92px auto;
+  gap:10px;align-items:center;padding:9px 14px 9px 14px;border-bottom:1px solid var(--line)}
+.tbody-row:last-child{border-bottom:0}
+.tbody-row:hover{background:rgba(75,123,236,.04)}
+.tbody-row .nm{display:flex;align-items:center;justify-content:flex-start;gap:8px;min-width:0;font-weight:650}
+.tbody-row .nm .sel{width:auto;flex:0 0 auto;margin:0}
+.tbody-row .nm .pill{flex:0 0 auto}
+.tbody-row .nm .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbody-row .dr,.tbody-row .lst{font-size:12.5px;color:var(--muted);min-width:0}
+.tbody-row .lst b{font-weight:600;color:var(--text)}
+.tbody-row .act{display:flex;gap:6px;justify-content:flex-end;flex-wrap:nowrap}
+.cellsub{display:block;font-size:11.5px;color:var(--muted);margin-top:2px}
+.tbody-row .act .btn{padding:4px 10px;font-size:12.5px}
+@media (max-width:760px){
+  .thead{display:none}
+  .tbody-row{grid-template-columns:1fr auto;grid-template-areas:"nm st" "dr dr" "lst lst" "act act";row-gap:4px}
+  .tbody-row .nm{grid-area:nm} .tbody-row .dr{grid-area:dr}
+  .tbody-row .lst{grid-area:lst} .tbody-row .act{grid-area:act;justify-content:flex-start;margin-top:4px}
+  .tbody-row .st{grid-area:st}
+}
+
+
 </style>
 </head>
 <body>
@@ -643,7 +669,8 @@
           <button class="btn ghost" onclick="clearSel()">取消选择</button>
         </span>
       </div>
-      <div id="taskList"></div>
+      <div class="thead"><span>任务</span><span>方向</span><span>上次</span><span>状态</span><span style="text-align:right">操作</span></div>
+      <div id="taskList" class="ttable"></div>
     </div>
 
     <div class="card" id="tcPhoneCard" hidden>
@@ -3600,13 +3627,22 @@ async function refresh(){
     const kind = taskKind(t);
     const kd = (S.src_kinds || {})[kind] || {label:'', icon:''};
     const mediaTag = `<span class="pill gray" style="font-weight:600">${kd.icon||''} ${esc(kd.label)}</span>`;
-    return `<div class="item ${selTasks.has(t.id)?'sel':''}">
-      <div class="t"><input class="sel" type="checkbox" ${selTasks.has(t.id)?'checked':''}
-          onclick="event.stopPropagation();toggleSel('${t.id}', this.checked)" title="选中后可批量操作">${esc(t.name)} ${mediaTag} ${badge}
-        <span style="margin-left:auto" class="row tacts">
+    const trig = t.trigger==='manual' ? '仅手动' : (t.trigger==='attach' ? '插盘就跑' : '每 '+t.interval+'s');
+    return `<div class="trowwrap">
+      <div class="tbody-row ${selTasks.has(t.id)?'sel':''}">
+        <div class="nm">
+          <input class="sel" type="checkbox" ${selTasks.has(t.id)?'checked':''}
+            onclick="event.stopPropagation();toggleSel('${t.id}', this.checked)" title="选中后可批量操作">
+          <span class="name" title="${esc(t.name)}">${esc(t.name)}</span>
+          ${mediaTag}
+        </div>
+        <div class="dr">${dirLabel(t)}<span class="cellsub">${trig}</span></div>
+        <div class="lst"><b>${fmtTime(t.last_run)}</b><span class="cellsub">${t.last_files||0} 个文件 / ${t.last_size||'0'}</span></div>
+        <div class="st">${badge}${t.paused?'':''}</div>
+        <div class="act">
           ${key==='running'
             ? `<button class="btn danger" onclick="cancelTask('${t.id}')">停止</button>`
-            : `<button class="btn" onclick="runTask('${t.id}')">立即同步</button>`}
+            : `<button class="btn primary" onclick="runTask('${t.id}')">立即同步</button>`}
           <button class="btn" onclick="togglePause('${t.id}', ${t.paused?1:0})">${t.paused?'恢复':'暂停'}</button>
           <span class="more ${MENU_OPEN===t.id?'open':''}">
             <button class="btn icon" title="更多" onclick="event.stopPropagation();toggleMore('${t.id}',this)">⋯</button>
@@ -3619,13 +3655,15 @@ async function refresh(){
               <button class="btn ghost danger" onclick="closeMore();delTask('${t.id}')">删除</button>
             </span>
           </span>
-        </span></div>
-      <div class="tsum">${t.trigger==='manual' ? '仅手动' : (t.trigger==='attach' ? '等这块盘插上就跑' : '每 '+t.interval+'s')} · 上次 ${fmtTime(t.last_run)} · ${t.last_files||0} 个文件 / ${t.last_size||'0'} · ${t.trigger==='attach' ? (volPresent(t) ? '盘在位，插着就等下一轮' : '盘现在不在位') : '下次 '+nextRunText(t, st)}</div>
-      ${taskFixBar(t)}
-      ${progress}
-      <div class="tbody ${open ? '' : 'hide'}">
-        ${routeHtml(t, peer)}
+        </div>
+      </div>
+      ${(taskFixBar(t) || progress || t.last_result==='error' && t.last_error) ? `<div style="padding:0 14px 10px 14px">
+        ${taskFixBar(t)}
+        ${progress}
         ${t.last_result==='error' && t.last_error ? `<div class="s" style="color:var(--red)">原因：${esc(t.last_error)} <button class="linkbtn" data-copy="${esc(t.last_error)}">复制</button></div>` : ''}
+      </div>` : ''}
+      <div class="tbody ${open ? '' : 'hide'}" style="padding:0 14px 10px 14px">
+        ${routeHtml(t, peer)}
         <div class="detail">
           <div class="s">方向：${dirLabel(t)}${t.keep_versions?' · 留档 '+ (t.keep_days||7) +' 天':''}${t.hist_files?' · 记录文件明细':''}</div>
           <div class="s">上次：${fmtTime(t.last_run)} · ${t.last_files||0} 个文件 / ${t.last_size||'0'}${t.last_code && t.last_code!==0 && t.last_code!==24 ? ' · 退出码 '+t.last_code : ''}</div>
