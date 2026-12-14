@@ -44,7 +44,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha134"
+APP_VERSION = "1.6.0-alpha135"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -967,7 +967,7 @@ def new_id(prefix):
 # 复制 / 导出时要去掉的运行态字段：这些东西属于「这台机器跑到哪一步了」，
 # 换了机器或者新建一条任务都该从零开始，不能跟着配置走。
 TASK_RUNTIME_KEYS = ("id", "last_run", "last_result", "last_files", "last_size", "last_error",
-                     "last_code", "running_since", "paused", "fail_streak", "next_run",
+                     "last_code", "last_kind", "running_since", "paused", "fail_streak", "next_run",
                      "last_items", "retry_count", "retry_at")
 
 
@@ -3370,13 +3370,29 @@ def forget_host(peer_id):
         peer = next((p for p in cfg.get("peers", []) if p["id"] == peer_id), None)
     if not peer:
         return {"ok": False, "error": "对端不存在"}
+    host, port = str(peer["host"]), int(peer.get("port") or SSH_PORT)
+    done = False
     try:
-        subprocess.run(["ssh-keygen", "-R", str(peer["host"]), "-f", str(KNOWN_HOSTS)],
-                       capture_output=True, text=True, timeout=20)
-        log_line("system", f"已清除 {peer['name']} 的主机指纹，下次连接会重新记录")
-        return {"ok": True}
-    except Exception as e:
-        return {"ok": False, "error": str(e)}
+        r = subprocess.run([SSH_KEYGEN_BIN, "-R", host, "-f", str(KNOWN_HOSTS)],
+                           capture_output=True, text=True, timeout=20)
+        done = r.returncode == 0
+    except Exception:
+        done = False
+    if not done:
+        # Windows / 精简镜像里没有 ssh-keygen：自己把这几行删掉
+        try:
+            names = {host, f"[{host}]:{port}", f"[{host}]:22"}
+            if KNOWN_HOSTS.exists():
+                keep = [ln for ln in KNOWN_HOSTS.read_text("utf-8", "ignore").splitlines()
+                        if not (ln.strip() and ln.split()[0] in names)]
+                KNOWN_HOSTS.write_text("\n".join(keep) + "\n", "utf-8")
+                done = True
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+    if not done:
+        return {"ok": False, "error": "没删掉旧指纹，检查 known_hosts 目录写权限"}
+    log_line("system", f"已清除 {peer['name']} 的主机指纹，下次连接会重新记录")
+    return {"ok": True}
 
 
 def key_norm(k):
@@ -3615,6 +3631,7 @@ def run_task(task_id, manual=False):
                     log_line(task_id, f"副本{_i}：再抄一份到 {_p2.get('name')}:{_et['dst']}")
 
         total_files, total_size, last_code, ok, err = 0, "0", 0, True, ""
+        fail_kind = ""
         deleted_total = 0
         stats_seen = False
         hist_items = []
@@ -3684,6 +3701,7 @@ def run_task(task_id, manual=False):
                     should_stop=lambda: not running.get(task_id))
                 if code == 255:
                     kind, hint = _classify_ssh_error(out)
+                    fail_kind = kind
                     _raw = (out or "").strip().splitlines()
                     _raw = _raw[0][:200] if _raw else ""
                     raise RuntimeError(f"连不上对端：{hint}" + (f"（原始：{_raw}）" if _raw else ""))
@@ -3819,7 +3837,7 @@ def run_task(task_id, manual=False):
                     total_size = s1
 
         portable = bool(cfg.get("portable_mode"))
-        if not ok and portable and last_code == 255:
+        if not ok and portable and last_code == 255 and fail_kind != "hostkey":
             ok = True
             err = ""
             portable_wait = True
@@ -3832,6 +3850,7 @@ def run_task(task_id, manual=False):
             task_cfg["last_files"] = total_files
             task_cfg["last_size"] = total_size
             task_cfg["last_code"] = last_code
+            task_cfg["last_kind"] = "" if ok else fail_kind
             task_cfg["last_error"] = "" if ok else (err or "同步失败")
             save_config()
         status.update({"state": "waiting" if portable_wait else ("ok" if ok else "error"),
@@ -4704,6 +4723,7 @@ def federation_payload():
             "running": t.get("id") in run_ids,
             "last_run": t.get("last_run") or 0,
             "last_result": t.get("last_result") or "",
+            "last_kind": t.get("last_kind") or "",
             "last_files": t.get("last_files") or 0,
             "last_size": t.get("last_size") or "0",
             "last_error": (t.get("last_error") or "")[:200],
