@@ -44,7 +44,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha129"
+APP_VERSION = "1.6.0-alpha130"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -5870,9 +5870,6 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/system":
             return self.send_json(system_info())
 
-        if p == "/api/system":
-            return self.send_json(system_info())
-
         if p == "/api/state":
             return self.send_json(snapshot())
         if p == "/api/browse":
@@ -5997,6 +5994,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         _p = self.path.split("?")[0]
+        if _p == "/api/system":
+            return self.send_json(system_info())
         if _p == "/api/m/upload":
             qs = self.path.partition("?")[2]
             dd = {k: v[0] for k, v in urllib.parse.parse_qs(qs).items() if v}

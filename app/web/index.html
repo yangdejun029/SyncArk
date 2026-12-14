@@ -382,6 +382,83 @@
     .hero{font-size:18px!important}
     .login-card{padding:20px}
   }
+
+  /* 顶栏信息组：主机名（selfchip）→ 时钟 → 磁盘 */
+  .hinfo{display:flex;align-items:center;gap:14px;padding:5px 13px;border:1px solid var(--line);
+    border-radius:13px;background:var(--card-2);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.6), 0 2px 6px -4px rgba(16,24,40,.25)}
+  .hinfo .clock{display:flex;align-items:baseline;gap:5px;
+    font:700 14.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;color:var(--text)}
+  .hinfo .clock em{font:600 10px/1 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-style:normal;
+    color:var(--muted);letter-spacing:.06em}
+  .hinfo .disk{display:flex;align-items:center;gap:7px;padding-left:13px;border-left:1px solid var(--line);
+    font-size:12.4px;color:var(--muted);white-space:nowrap}
+  .hinfo .disk .bar{width:46px;height:5px;border-radius:99px;background:var(--line);overflow:hidden}
+  .hinfo .disk .bar i{display:block;height:100%;border-radius:99px;
+    background:linear-gradient(90deg,var(--green),#43c98b);transition:width .4s, background .3s}
+  .hinfo .disk b{font-weight:700;font-variant-numeric:tabular-nums;color:var(--green);font-size:12.9px}
+  .hinfo.warn .disk .bar i{background:linear-gradient(90deg,var(--amber),#eaa53c)}
+  .hinfo.warn .disk b{color:var(--amber)}
+  .hinfo.bad .disk .bar i{background:linear-gradient(90deg,var(--red),#f47174)}
+  .hinfo.bad .disk b{color:var(--red)}
+  .selfchip .dot{width:8px;height:8px;border-radius:50%;background:var(--green);flex:0 0 auto;
+    box-shadow:0 0 0 3px rgba(37,160,90,.18);animation:hdot 2.4s ease-in-out infinite}
+  @keyframes hdot{0%,100%{opacity:1}50%{opacity:.45}}
+  /* 顶栏详情卡：挂在 body 下，避免 header 上的效果影响 fixed 定位 */
+  .hpop{position:fixed;z-index:70;width:302px;display:none;background:var(--card);border:1px solid var(--line);
+    border-radius:15px;padding:14px 16px;box-shadow:0 26px 60px -24px rgba(16,24,40,.45)}
+  .hpop.on{display:block}
+  .hpop .hd{display:flex;align-items:center;font-size:11px;font-weight:800;letter-spacing:.1em;
+    color:var(--muted);margin:0 0 11px;padding-right:26px}
+  .hpop .x{margin-left:auto;border:0;background:var(--card-2);color:var(--muted);width:26px;height:26px;
+    border-radius:8px;font-size:15px;line-height:1;cursor:pointer}
+  .hpop .x:hover{background:var(--line);color:var(--text)}
+  .hpop .kv+.kv{margin-top:9px}
+  .hpop .kv b .t{float:right;color:var(--muted);font-weight:500;font-size:11px}
+  @media(max-width:760px){
+    header{padding:9px 12px;gap:8px;row-gap:8px}
+    .selfchip{max-width:calc(100vw - 84px);min-width:0}
+    .selfchip b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;min-width:0}
+    #hdrIp{display:none}
+    .iconbtn{order:2;margin-left:auto;width:32px;height:32px}
+    .hinfo{order:3;gap:10px;padding:5px 12px;width:100%;margin-left:0;justify-content:center}
+    .hinfo .disk{padding-left:0;border-left:0;gap:6px}
+    .hinfo .disk .bar{display:none}
+    .hinfo .disk::before{content:"";width:8px;height:8px;border-radius:50%;flex:0 0 auto;
+      background:var(--green);box-shadow:0 0 0 3px rgba(37,160,90,.16)}
+    .hinfo.warn .disk::before{background:var(--amber);box-shadow:0 0 0 3px rgba(201,122,6,.18)}
+    .hinfo.bad .disk::before{background:var(--red);box-shadow:0 0 0 3px rgba(224,71,76,.18)}
+    .hinfo .clock{font-size:13.5px}
+    .hinfo .disk b{font-size:12px}
+    .hpop{left:50% !important;right:auto !important;top:50% !important;transform:translate(-50%,-50%);
+      width:calc(100vw - 40px);max-width:360px}
+  }
+
+  /* 设置页：左分组树 + 右单页 */
+  .setwrap{display:grid;grid-template-columns:212px 1fr;gap:16px;align-items:start}
+  .tree{position:sticky;top:76px;background:var(--card);border:1px solid var(--line);border-radius:14px;
+    padding:7px;box-shadow:inset 0 1px 0 rgba(255,255,255,.6), 0 3px 10px -8px rgba(16,24,40,.4)}
+  .tree .grp{font-size:10.5px;font-weight:800;color:var(--muted);letter-spacing:.9px;padding:11px 10px 5px}
+  .tree button{display:flex;align-items:center;gap:9px;width:100%;border:0;background:transparent;
+    color:var(--text-2,#3c4655);color:var(--text);font:inherit;font-size:13.2px;text-align:left;
+    padding:8px 10px;border-radius:10px;cursor:pointer;position:relative;transition:.14s;opacity:.86}
+  .tree button:hover{background:var(--card-2,#f7f9fc);opacity:1}
+  .tree button.on{background:var(--blue-soft);color:var(--blue);font-weight:700;opacity:1}
+  .tree button.on::before{content:"";position:absolute;left:-7px;top:9px;bottom:9px;width:3px;
+    border-radius:0 3px 3px 0;background:var(--blue)}
+  .tree .n{margin-left:auto;font-size:11px;color:var(--muted);background:var(--line);border-radius:99px;padding:0 7px}
+  .tree button.on .n{background:#fff;color:var(--blue)}
+  .setpane{min-width:0}
+  .setpane .card{margin-bottom:12px}
+  @media(max-width:760px){
+    .setwrap{grid-template-columns:1fr;gap:10px}
+    .tree{position:static;display:flex;gap:6px;overflow-x:auto;padding:6px}
+    .tree::-webkit-scrollbar{display:none}
+    .tree .grp{display:none}
+    .tree button{width:auto;white-space:nowrap;gap:6px}
+    .tree button.on::before{display:none}
+    .tree .n{display:none}
+  }
 </style>
 </head>
 <body>
@@ -400,10 +477,28 @@
   </div>
 </div>
 <header>
-  <span class="selfchip"><em>本机</em><b id="hdrNode">加载中…</b></span>
+  <span class="selfchip"><span class="dot"></span><em>本机</em><b id="hdrNode">加载中…</b></span>
+  <div class="hinfo" id="hinfo">
+    <div class="clock"><span id="sysClock">--:--:--</span><em id="sysTz">CST</em></div>
+    <div class="disk" id="hDiskBox" title="数据盘剩余空间">
+      <span class="bar"><i id="hDiskBar" style="width:0"></i></span>
+      <b id="hDiskFree">读取中…</b>
+    </div>
+  </div>
   <span class="pill gray" id="hdrIp">—</span>
   <button class="iconbtn" id="themeBtn" onclick="toggleTheme()" title="切换深色 / 浅色">◐</button>
 </header>
+<div class="hpop" id="hPop">
+  <div class="hd">本机状态<button class="x" onclick="closeHPop()" aria-label="关闭">×</button></div>
+  <div class="kv">主机<b id="hpHost">—<span class="t">本机</span></b></div>
+  <div class="kv">版本<b id="hpVer">—</b></div>
+  <div class="kv">已运行<b id="hpUp">—</b></div>
+  <div class="kv">系统时间<b id="hpTime">—<span class="t" id="hpTz">—</span></b></div>
+  <div class="kv">数据盘<b id="hpDisk">—</b></div>
+  <div class="kv">内存<b id="hpMem">—</b></div>
+  <div class="kv">负载<b id="hpLoad">—</b></div>
+  <div class="kv">局域网<b id="hpNet">—</b></div>
+</div>
 <div class="banner" id="banner"><span id="bannerText"></span><button onclick="hideBanner()">✕</button></div>
 <nav>
   <div class="navbrand"><div class="logo">舟</div><div class="brand">同舟<span style="display:block;font-size:10.5px;font-weight:600;color:var(--muted);letter-spacing:1.2px">SYNCARK</span></div></div>
@@ -416,7 +511,6 @@
 <main>
   <!-- 概览 -->
   <section id="tab-overview">
-    <div class="sysbar" id="sysBar">读取本机状态…</div>
     <div class="card" id="updCard" style="display:none;border-left:3px solid var(--blue)">
       <h3>有新版本 <span class="pill gray" id="updVer" style="margin-left:auto"></span>
         <button class="btn" onclick="checkUpdate(true)">再查一次</button></h3>
@@ -633,28 +727,7 @@
 
   <!-- 设置 -->
   <section id="tab-settings" hidden>
-    <div class="subnav" id="setNav">
-      <span class="grp" title="基础与外观">基础</span>
-      <button data-go="s-basic" onclick="jumpTo('s-basic')">基本</button>
-      <button data-go="s-ui" onclick="jumpTo('s-ui')">界面</button>
-      <span class="grp" title="存储与网络">存储与网络</span>
-      <button data-go="s-modules" onclick="jumpTo('s-modules')">功能模块</button>
-      <button data-go="s-sec" onclick="jumpTo('s-sec')">公网与安全</button>
-      <button data-go="s-mobile" onclick="jumpTo('s-mobile')">移动端</button>
-      <span class="grp">通知</span>
-      <button data-go="s-notify" onclick="jumpTo('s-notify')">同步通知</button>
-      <span class="grp" title="安全与备份">安全与备份</span>
-      <button data-go="s-auth" onclick="jumpTo('s-auth')">登录保护</button>
-      <button data-go="s-backup" onclick="jumpTo('s-backup')">备份恢复</button>
-      <button data-go="s-key" onclick="jumpTo('s-key')">本机公钥</button>
-      <span class="grp">总舵</span>
-      <button data-go="s-hub" onclick="jumpTo('s-hub')">连到总舵</button>
-      <span class="grp">安装与使用</span>
-      <button data-go="s-install" onclick="jumpTo('s-install')">安装与向导</button>
-      <span class="grp">维护</span>
-      <button data-go="s-env" onclick="jumpTo('s-env')">运行环境</button>
-      <button data-go="s-about" onclick="jumpTo('s-about')">关于</button>
-    </div>
+    <div class="setwrap"><aside class="tree" id="setTree"></aside><div class="setpane" id="setPane">
     <div class="hint" style="margin:0 0 12px">这里除了「任务」和「通知渠道」（填表类的），其余设置都是<strong>改完立刻生效</strong>，不用再点保存。</div>
     <div class="card" id="s-basic">
       <h3>基本设置 <span class="saved" id="svBasic"></span></h3>
@@ -1012,6 +1085,7 @@
         <div class="hint">一条命令：<code>docker pull ghcr.io/yangdejun029/syncark:latest && docker rm -f syncark</code>，再把当初那条 <code>docker run</code> 重跑一遍。三个目录（data / config / ssh）不动，任务、配对、密钥都还在。控制台「概览」里出现新版本提示时也是这个流程。</div></details>
     </div>
       </div>
+      </div></div>
   </section>
 </main>
 
@@ -1403,33 +1477,55 @@ function markSaved(id){
   el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
   clearTimeout(el._h); el._h = setTimeout(()=>el.classList.remove('on'), 2600);
 }
-function jumpTo(id){
-  const el = $(id);
-  if (!el) return;
-  el.scrollIntoView({behavior:'smooth', block:'start'});
-  markSetNav(id);
+/* ---------- 设置页：左分组树 + 右单页 ---------- */
+const SET_GROUPS = [
+  {id:'local',  label:'本机',       ic:'⚙', cap:'基础',     cards:['s-basic','s-ui','s-modules']},
+  {id:'net',    label:'网络与安全', ic:'⇄', cap:'连接',     cards:['s-sec','s-auth']},
+  {id:'notify', label:'通知',       ic:'🔔',                cards:['s-notify']},
+  {id:'mobile', label:'移动端',     ic:'📱',                cards:['s-mobile']},
+  {id:'data',   label:'数据与密钥', ic:'💾', cap:'数据',     cards:['s-backup','s-key']},
+  {id:'hub',    label:'总舵',       ic:'◎',                 cards:['s-hub']},
+  {id:'inst',   label:'安装与向导', ic:'⤓', cap:'安装与维护', cards:['s-install']},
+  {id:'maint',  label:'维护与关于', ic:'🛠',                cards:['s-env','s-about']}
+];
+let SET_CUR = 'local';
+
+function buildSetTree(){
+  const box = $('setTree');
+  if (!box || box.dataset.built) return;
+  box.dataset.built = '1';
+  box.innerHTML = SET_GROUPS.map(g =>
+    (g.cap ? `<div class="grp">${g.cap}</div>` : '') +
+    `<button data-g="${g.id}" onclick="setGroup('${g.id}')"><span>${g.ic}</span>${g.label}</button>`
+  ).join('');
+  setGroup(SET_CUR, true);
 }
 
-/* 设置页分段：滚动到哪一段，上面的标签就亮哪个 */
-function markSetNav(id){
-  document.querySelectorAll('#setNav button').forEach(b=>{
-    const on = b.dataset.go === id;
-    b.classList.toggle('cur', on);
-    if (on && b.scrollIntoView) b.scrollIntoView({block:'nearest', inline:'center'});
-  });
+function setGroup(gid, noScroll){
+  const g = SET_GROUPS.find(x => x.id === gid);
+  if (!g) return;
+  SET_CUR = gid;
+  buildSetTree();
+  const cards = [...document.querySelectorAll('#setPane > .card, #setPane > div[id^="s-"]')];
+  cards.forEach(c => { c.hidden = !g.cards.includes(c.id); });
+  document.querySelectorAll('#setTree button').forEach(b => b.classList.toggle('on', b.dataset.g === gid));
+  if (!noScroll){
+    const sec = $('tab-settings');
+    const y = sec.getBoundingClientRect().top + window.scrollY - 66;
+    window.scrollTo({top: Math.max(0, y), behavior:'smooth'});
+  }
 }
-let _setSpy = null;
-function initSetSpy(){
-  const cards = [...document.querySelectorAll('#tab-settings .card[id^="s-"]')];
-  if (!cards.length) return;
-  if (_setSpy) _setSpy.disconnect();
-  _setSpy = new IntersectionObserver(es=>{
-    const vis = es.filter(e=>e.isIntersecting)
-      .sort((a,b)=>a.boundingClientRect.top - b.boundingClientRect.top);
-    if (vis.length) markSetNav(vis[0].target.id);
-  }, {rootMargin:'-130px 0px -55% 0px', threshold:0});
-  cards.forEach(c=>_setSpy.observe(c));
+
+/* 兼容旧调用：参数既可以是分组 id，也可以是卡片 id */
+function jumpTo(id){
+  const g = SET_GROUPS.find(x => x.id === id) || SET_GROUPS.find(x => x.cards.includes(id));
+  if (g){ setGroup(g.id); return; }
+  const el = $(id);
+  if (el){ el.hidden = false; el.scrollIntoView({behavior:'smooth', block:'start'}); }
 }
+function markSetNav(){ /* 树形导航不再需要滚动高亮 */ }
+function initSetSpy(){ buildSetTree(); }
+
 async function api(path, data, timeoutMs){
   const ctl = new AbortController();
   const tid = setTimeout(()=>ctl.abort(), timeoutMs || 60000);
@@ -2510,7 +2606,7 @@ function insCompose(){
       - ${dir}/ssh:/ssh${insUsbPaths().map(p=>`\n      - ${p}:${p}:rslave`).join('')}`;
 }
 
-let SYS = null, SYS_CLOCK = 0, SYS_TICK = null;
+let SYS = null, SYS_SKEW = 0, SYS_TICK = null, SYS_POLL = null;
 function sysSize(n){
   if (!n) return '—';
   const u = ['B','KB','MB','GB','TB']; let i = 0, v = n;
@@ -2526,54 +2622,111 @@ function sysUptime(sec){
 }
 async function loadSys(){
   try {
-    const resp = await fetch('/api/system', {headers: {'cache-control': 'no-cache'}});
+    const resp = await fetch('/api/system', {headers:{'cache-control':'no-cache'}});
     const r = await resp.json();
-    if (r && r.ok){ SYS = r; SYS_CLOCK = Date.now() + (r.epoch*1000 + r.tz_offset*1000 - Date.now()); renderSys(); }
-    else { const el = $('sysBar'); if (el) el.textContent = '本机状态读取失败：' + (r && r.error ? r.error : '接口没返回数据'); }
-  } catch(e){ const el = $('sysBar'); if (el) el.textContent = '本机状态读取失败：' + e; }
+    if (r && r.ok){
+      SYS = r;
+      // 用服务端 epoch 校准本机时钟，避免浏览器时间不对导致任务时间对不上
+      SYS_SKEW = (r.epoch*1000 + (r.tz_offset||0)*1000) - Date.now();
+      renderSys();
+    } else if (!SYS){
+      const el = $('hDiskFree'); if (el) el.textContent = '状态读取失败';
+    }
+  } catch(e){
+    const el = $('hDiskFree'); if (el && !SYS) el.textContent = '状态读取失败';
+  }
+}
+function sysNow(){ return new Date(Date.now() + SYS_SKEW); }
+function sysClockText(){
+  const d = sysNow(), p2 = n => String(n).padStart(2,'0');
+  return p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes()) + ':' + p2(d.getUTCSeconds());
 }
 function renderSys(){
-  const el = $('sysBar'); if (!el || !SYS) return;
-  const r = SYS;
-  const parts = [];
-  parts.push(`<span>主机 <b>${esc(r.host||'—')}</b></span>`);
-  parts.push(`<span>版本 <b>v${esc(r.version||'')}</b></span>`);
-  parts.push(`<span>已运行 <b>${sysUptime(r.uptime)}</b></span>`);
-  parts.push('<span class="sp"></span>');
-  parts.push(`<span>${esc(r.tz||'本地时间')} <b id="sysClock">--:--:--</b></span>`);
-  parts.push('<span class="sp"></span>');
-  if (r.load){ parts.push(`<span>负载 <b>${r.load[0]} / ${r.load[1]} / ${r.load[2]}</b></span>`); }
-  if (r.mem_total){
-    const pct = Math.round(r.mem_used / r.mem_total * 100);
-    const cls = pct >= 90 ? 'bad' : (pct >= 75 ? 'warn' : '');
-    parts.push(`<span>内存 <b class="${cls}">${sysSize(r.mem_used)} / ${sysSize(r.mem_total)}（${pct}%）</b></span>`);
-  }
+  const r = SYS; if (!r) return;
+  const put = (id, txt) => { const el = $(id); if (el) el.textContent = txt; };
+  const putH = (id, html) => { const el = $(id); if (el) el.innerHTML = html; };
+
+  // 时钟 + 时区标记
+  const _off = (r.tz_offset >= 0 ? 'UTC+' : 'UTC') + (r.tz_offset/3600);
+  if ($('sysTz')) $('sysTz').textContent = _off;
+  tickSys();
+
+  // 磁盘：绿 <80%、黄 80–90%、红 ≥90%
   if (r.disk_total){
     const pct = Math.round(r.disk_used / r.disk_total * 100);
-    const cls = pct >= 92 ? 'bad' : (pct >= 80 ? 'warn' : '');
-    parts.push(`<span>数据盘 <b class="${cls}">剩 ${sysSize(r.disk_free)}（${pct}% 已用）</b></span>`);
+    const box = $('hinfo');
+    if (box){ box.classList.toggle('warn', pct >= 80 && pct < 90); box.classList.toggle('bad', pct >= 90); }
+    if ($('hDiskBar')) $('hDiskBar').style.width = Math.min(100, pct) + '%';
+    put('hDiskFree', '剩 ' + sysSize(r.disk_free));
+    putH('hpDisk', sysSize(r.disk_free) + ' 可用<span class="t">共 ' + sysSize(r.disk_total) + ' · ' + pct + '% 已用</span>');
   }
-  el.innerHTML = parts.join('');
-  tickSys(true);
+  // 详情卡
+  put('hpHost', r.host || '—');
+  if ($('hpHost')) $('hpHost').innerHTML = (r.host || '—') + '<span class="t">本机</span>';
+  put('hpVer', 'v' + (r.version || '—'));
+  put('hpUp', sysUptime(r.uptime));
+  if ($('hpTz')) $('hpTz').textContent = _off;
+  if (r.mem_total){
+    const mp = Math.round(r.mem_used / r.mem_total * 100);
+    putH('hpMem', sysSize(r.mem_used) + ' / ' + sysSize(r.mem_total) + '<span class="t">' + mp + '%</span>');
+  }
+  if (r.load) put('hpLoad', r.load[0] + ' / ' + r.load[1] + ' / ' + r.load[2]);
+  const _ip = r.ip || (typeof S === 'object' && S && S.ip) || location.hostname;
+  if ($('hpNet')) $('hpNet').innerHTML = _ip + '<span class="t">' + (r.web_port || (typeof S === 'object' && S && S.web_port) || '') + '</span>';
+  if ($('hpTime')) $('hpTime').innerHTML = sysClockText() + '<span class="t" id="hpTz">' +
+    ((r.tz_offset >= 0 ? 'UTC+' : 'UTC') + (r.tz_offset/3600)) + '</span>';
 }
-function tickSys(force){
-  const el = $('sysClock'); if (!el) return;
-  if (force !== true && !SYS) return;
-  const base = new Date(Date.now() + (SYS_CLOCK - Date.now()));
-  const p2 = n => String(n).padStart(2,'0');
-  el.textContent = `${p2(base.getUTCHours())}:${p2(base.getUTCMinutes())}:${p2(base.getUTCSeconds())}`;
+function tickSys(){
+  const t = sysClockText();
+  const a = $('sysClock'); if (a) a.textContent = t;
 }
 function startSys(){
   loadSys();
   if (SYS_TICK) return;
   SYS_TICK = setInterval(()=>{
-    const ov = $('tab-overview');
-    if (ov && !ov.hidden) tickSys();
+    if (SYS) tickSys();
+    const hp = $('hpTime');
+    if (hp && SYS) hp.innerHTML = sysClockText() + '<span class="t">' +
+      ((SYS.tz_offset >= 0 ? 'UTC+' : 'UTC') + (SYS.tz_offset/3600)) + '</span>';
   }, 1000);
-  setInterval(()=>{
-    const ov = $('tab-overview');
-    if (ov && !ov.hidden) loadSys();
-  }, 10000);
+  SYS_POLL = setInterval(loadSys, 15000);
+  document.addEventListener('visibilitychange', ()=>{ if (!document.hidden) loadSys(); });
+}
+
+/* 顶栏详情卡：桌面悬停右上浮出，手机居中弹卡 */
+function placeHPop(){
+  const pop = $('hPop'), box = $('hinfo');
+  if (!pop || !box) return;
+  if (window.innerWidth <= 760) return;   // 手机由 CSS 居中
+  const r = box.getBoundingClientRect();
+  pop.style.left = 'auto';
+  pop.style.right = Math.max(12, window.innerWidth - r.right) + 'px';
+  pop.style.top = (r.bottom + 10) + 'px';
+}
+function openHPop(){
+  const pop = $('hPop'); if (!pop) return;
+  placeHPop(); pop.classList.add('on');
+  const mask = $('mask'); if (mask && window.innerWidth <= 760) mask.classList.add('on');
+}
+function closeHPop(){
+  const pop = $('hPop'); if (pop) pop.classList.remove('on');
+  const mask = $('mask'); if (mask) mask.classList.remove('on');
+}
+function initHPop(){
+  const box = $('hinfo'), pop = $('hPop');
+  if (!box || !pop) return;
+  box.addEventListener('mouseenter', ()=>{ if (window.innerWidth > 760) openHPop(); });
+  box.addEventListener('mouseleave', ()=>{ if (window.innerWidth > 760) closeHPop(); });
+  box.addEventListener('click', ()=>{ pop.classList.contains('on') ? closeHPop() : openHPop(); });
+  pop.addEventListener('click', e=>e.stopPropagation());
+  document.addEventListener('click', e=>{
+    if (!pop.classList.contains('on')) return;
+    if (e.target.closest('#hinfo') || e.target.closest('#hPop')) return;
+    closeHPop();
+  });
+  document.addEventListener('keydown', e=>{ if (e.key === 'Escape') closeHPop(); });
+  window.addEventListener('resize', ()=>{ closeHPop(); });
+  const mask = $('mask'); if (mask) mask.addEventListener('click', closeHPop);
 }
 
 function loadAbout(){
@@ -5302,6 +5455,7 @@ function showTab(name){
 document.querySelectorAll('nav button').forEach(b=>{ b.onclick = ()=>showTab(b.dataset.tab); });
 window.addEventListener('hashchange', ()=>showTab(location.hash.slice(1)));
 showTab(location.hash.slice(1) || 'overview');
+startSys(); initHPop();
 ['fName','fSrc','fDst','fInt','fBw','fPeer'].forEach(id=>{
   const el = $(id); if (el){ el.addEventListener('input', validateTask); el.addEventListener('change', validateTask); }
 });
