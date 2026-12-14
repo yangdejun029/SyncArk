@@ -165,17 +165,19 @@
   .iconbtn{margin-left:auto;border:1px solid var(--line);background:var(--card);color:var(--muted);
     width:34px;height:34px;border-radius:10px;cursor:pointer;font-size:15px}
 
-  /* ===== 左侧固定侧栏布局 ===== */
-  body{padding-left:200px}
-  nav{position:fixed;left:0;top:0;bottom:0;height:100vh;width:200px;padding:14px 12px;display:flex;
-    flex-direction:column;gap:3px;background:var(--card);border-right:1px solid var(--line);z-index:40;overflow-y:auto}
-  .navbrand{display:flex;align-items:center;gap:10px;padding:4px 8px 14px}
-  .navbrand .brand{font-weight:700;font-size:15px;letter-spacing:.2px}
-  nav button{text-align:left;border:0;background:transparent;color:var(--muted);font-size:13.5px;
-    padding:10px 12px;border-radius:10px;cursor:pointer;font-weight:600;display:flex;align-items:center;gap:10px}
-  nav button .ico{width:16px;text-align:center;font-size:14px;opacity:.8}
+  /* ===== 顶部横向导航（对齐预览稿） ===== */
+  header{gap:16px;padding:10px 22px;align-items:center;flex-wrap:nowrap}
+  .hstatus .selfchip{min-width:0}
+  .hstatus .selfchip b{max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .navbrand{display:flex;align-items:center;gap:9px;flex:none}
+  .navbrand .brand{font-weight:700;font-size:15px;line-height:1.15;letter-spacing:.2px}
+  nav{display:flex;gap:2px;flex-wrap:wrap;flex:1 1 auto;min-width:0;padding:0;position:static}
+  nav button{display:flex;align-items:center;gap:7px;text-align:left;border:0;background:transparent;
+    color:var(--muted);font-size:13.5px;padding:8px 13px;border-radius:9px;cursor:pointer;font-weight:600}
+  nav button .ico{width:15px;text-align:center;font-size:13.5px;opacity:.8}
   nav button.on{background:var(--blue-soft);color:var(--blue)}
-  nav button:hover{background:var(--bg)}
+  nav button:hover{background:var(--bg);color:var(--text)}
+  .hstatus{display:flex;align-items:center;gap:10px;flex:none;margin-left:auto}
   .navbadge{margin-left:auto;font-size:11px;font-weight:800;background:var(--red);color:#fff;
     border-radius:99px;padding:1px 7px;line-height:1.5}
   .navbadge.gray,.navbadge.idle{background:#eef2f7;color:var(--muted)}
@@ -263,15 +265,15 @@
   .toast.on{opacity:1;transform:translate(-50%,0)}
   .toast.err{background:#b42323}
   @media(max-width:900px){
-    body{padding-left:0}
-    nav{position:sticky;top:0;bottom:auto;height:auto;width:auto;flex-direction:row;padding:8px 10px;gap:6px;
-      border-right:0;border-bottom:1px solid var(--line);overflow-x:auto}
-    .navbrand{display:none}
-    nav button{padding:8px 12px;white-space:nowrap}
+    nav{order:3;width:100%;flex-wrap:nowrap;padding:0;gap:2px;overflow-x:auto;scrollbar-width:none}
+    nav::-webkit-scrollbar{display:none}
+    .hstatus{margin-left:auto;order:2}
+    nav button{padding:7px 11px;white-space:nowrap}
     nav button .ico{display:none}
-    header{position:static}
-    .subnav{top:52px;padding-top:6px}
-    .card[id^="s-"]{scroll-margin-top:120px}
+    header{position:sticky;flex-wrap:wrap;row-gap:2px}
+    .hstatus .selfchip b{max-width:none}
+    .subnav{top:104px;padding-top:6px}
+    .card[id^="s-"]{scroll-margin-top:170px}
     .stats{grid-template-columns:repeat(2,1fr)}
   }
   /* ===== 批量操作 / 校验 / 回到顶部 / 日志 ===== */
@@ -395,8 +397,9 @@
   @media(max-width:900px){ .dash{grid-template-columns:1fr} }
   @media(max-width:640px){
     header{padding:10px 14px;gap:8px}
-    .brand{display:none}
-    nav{padding:8px 10px 0;flex-wrap:nowrap;overflow-x:auto}
+    .navbrand .brand{font-size:13px}
+    .navbrand .brand span{display:none}
+    nav{padding:0;flex-wrap:nowrap;overflow-x:auto}
     nav button{padding:7px 11px;white-space:nowrap}
     main{padding:12px 12px 48px}
     .card{padding:14px 14px}
@@ -446,11 +449,18 @@
   .hpop .kv b .t{float:right;color:var(--muted);font-weight:500;font-size:11px}
   @media(max-width:760px){
     header{padding:9px 12px;gap:8px;row-gap:8px}
-    .selfchip{max-width:calc(100vw - 84px);min-width:0}
+    .hstatus{flex:1 1 auto;min-width:0;gap:8px;margin-left:6px}
+    .selfchip{max-width:34vw;min-width:0}
     .selfchip b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;min-width:0}
     #hdrIp{display:none}
-    .iconbtn{order:2;margin-left:auto;width:32px;height:32px}
-    .hinfo{order:3;gap:10px;padding:5px 12px;width:100%;margin-left:0;justify-content:center}
+    .iconbtn{order:2;margin-left:0;width:32px;height:32px;flex:none}
+    .hinfo{order:1;gap:8px;padding:5px 10px;width:auto;margin-left:auto;justify-content:flex-start;flex:none;min-width:0}
+  }
+  @media(max-width:560px){
+    .hstatus{flex-wrap:wrap;row-gap:6px;justify-content:flex-end}
+    .selfchip{max-width:46vw}
+    .selfchip em{white-space:nowrap}
+    .hinfo{flex:1 1 100%;margin-left:0;justify-content:center;order:4}
     .hinfo .disk{padding-left:0;border-left:0;gap:6px}
     .hinfo .disk .bar{display:none}
     .hinfo .disk::before{content:"";width:8px;height:8px;border-radius:50%;flex:0 0 auto;
@@ -547,6 +557,15 @@
   </div>
 </div>
 <header>
+  <div class="navbrand"><div class="logo">舟</div><div class="brand">同舟<span style="display:block;font-size:10.5px;font-weight:600;color:var(--muted);letter-spacing:1.2px">SYNCARK</span></div></div>
+  <nav>
+    <button data-tab="overview" class="on"><span class="ico">▤</span>概览</button>
+    <button data-tab="tasks"><span class="ico">⇅</span>任务中心<span class="navbadge gray" id="navBadge"></span></button>
+    <button data-tab="pair"><span class="ico">⚯</span>设备与存储</button>
+    <button data-tab="logs"><span class="ico">☰</span>日志与历史</button>
+    <button data-tab="settings"><span class="ico">⚙</span>设置</button>
+  </nav>
+  <div class="hstatus">
   <span class="selfchip"><span class="dot"></span><em>本机</em><b id="hdrNode">加载中…</b></span>
   <div class="hinfo" id="hinfo">
     <div class="clock"><span id="sysClock">--:--:--</span><em id="sysTz">CST</em></div>
@@ -557,6 +576,7 @@
   </div>
   <span class="pill gray" id="hdrIp">—</span>
   <button class="iconbtn" id="themeBtn" onclick="toggleTheme()" title="切换深色 / 浅色">◐</button>
+  </div>
 </header>
 <div class="mask hpopmask" id="hMask"></div>
 <div class="hpop" id="hPop">
@@ -571,14 +591,6 @@
   <div class="kv">局域网<b id="hpNet">—</b></div>
 </div>
 <div class="banner" id="banner"><span id="bannerText"></span><button onclick="hideBanner()">✕</button></div>
-<nav>
-  <div class="navbrand"><div class="logo">舟</div><div class="brand">同舟<span style="display:block;font-size:10.5px;font-weight:600;color:var(--muted);letter-spacing:1.2px">SYNCARK</span></div></div>
-  <button data-tab="overview" class="on"><span class="ico">▤</span>概览</button>
-  <button data-tab="tasks"><span class="ico">⇅</span>任务中心<span class="navbadge gray" id="navBadge"></span></button>
-  <button data-tab="pair"><span class="ico">⚯</span>设备与存储</button>
-  <button data-tab="logs"><span class="ico">☰</span>日志与历史</button>
-  <button data-tab="settings"><span class="ico">⚙</span>设置</button>
-</nav>
 <main>
   <!-- 概览 -->
   <section id="tab-overview">
