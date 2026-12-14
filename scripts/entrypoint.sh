@@ -16,7 +16,10 @@ if [ "${SYNCARK_ROLE:-}" = "hub" ]; then
            && [ -n "${ALIYUN_ACCESS_KEY_SECRET:-}" ]; then
             log "总舵公网模式：DNS 验证签发 ${HUB_DOMAIN} 证书（不占 80/443），HTTPS 端口 ${TLS_PORT}"
             CHALLENGE='tls {
-        dns alidns {env.ALIYUN_ACCESS_KEY_ID} {env.ALIYUN_ACCESS_KEY_SECRET}
+        dns alidns {
+            access_key_id {$ALIYUN_ACCESS_KEY_ID}
+            access_key_secret {$ALIYUN_ACCESS_KEY_SECRET}
+        }
     }'
         else
             log "总舵公网模式：为 ${HUB_DOMAIN} 申请证书（需要 80/443 能进来），HTTPS 端口 ${TLS_PORT}"
