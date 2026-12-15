@@ -160,9 +160,10 @@ class Index:
                         "AND rel>=? AND rel<?", (root, prefix, hi))
                     depth = prefix.count("/")
                 else:
+                    # 根这一层没有前缀可用（文件名什么样都有），只能按「不含 /」筛
                     rows = self.db.execute(
                         "SELECT rel, size, mtime, ino, is_dir FROM entries WHERE root=? "
-                        "AND rel<'1'", (root,))
+                        "AND instr(rel, '/')=0", (root,))
                     depth = 0
                 for r in rows:
                     if r["rel"].count("/") == depth:
@@ -320,6 +321,12 @@ class Index:
                 "scanned_at=excluded.scanned_at, fetched_at=excluded.fetched_at",
                 (peer_id, root, head_gen, meta.get("entries", 0), meta.get("bytes", 0),
                  meta.get("scanned_at", 0), time.time()))
+
+    def clear_peer(self, peer_id, root):
+        """对端那棵树已经不在了（被删/换盘）：把我们的快照清掉，别拿它当准。"""
+        with self.db:
+            self.db.execute("DELETE FROM peer_entries WHERE peer_id=? AND root=?", (peer_id, root))
+            self.db.execute("DELETE FROM peer_trees WHERE peer_id=? AND root=?", (peer_id, root))
 
     def peer_head(self, peer_id, root):
         row = self.db.execute("SELECT * FROM peer_trees WHERE peer_id=? AND root=?",

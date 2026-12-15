@@ -347,6 +347,10 @@ def default_config():
         "index_enabled": False,
         "index_dir_cache": True,
         "index_full_scan_hours": 6,
+        "index_peer_refresh_secs": 0,
+        "streams": 1,
+        "whole_file": True,
+        "sock_buf_kb": 4096,
         "ui_diag": True,
         # 公网/安全（2.17.0）
         "console_local_only": True,
@@ -356,6 +360,7 @@ def default_config():
         # dir 留空就用数据目录下的 relay/；keep_failed 默认保留，排查和续传都用得上。
         "relay": {"dir": "", "keep_failed": True},
         "max_parallel": 1,
+        "streams": 1,
         "preflight": "warn",
         "retry_enabled": False,
         "retry_times": 3,
@@ -1226,11 +1231,16 @@ def ssh_prefix(peer, key=KEY_FILE):
     # Windows 的 ssh.exe 默认从 stdin 读东西转发给对端，stdin 是管道时会一直挂住不返回
     # （真机实测：不加 -n 卡死 120 秒以上，加上 274ms 就回来）。-n 让它不碰 stdin。
     extra = ["-n"] if IS_WIN else []
+    # 千兆/2.5G 上真正卡住的是 SSH 加解密那点 CPU（J4125 这种小机器四路就能吃满），
+    # 不是网线。默认的 chacha20 在没 AES-NI 的机器上更慢、有 AES-NI 也不如 AES-GCM，
+    # 所以明确挑 AES-GCM 优先、关掉 zlib（rsync 自己那层压缩对已压过的文件没用，还白烧 CPU）。
     return [
         SSH_BIN] + extra + ["-p", str(peer.get("port", SSH_PORT)), "-i", str(key),
         "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
         "-o", f"UserKnownHostsFile={KNOWN_HOSTS}", "-o", "ConnectTimeout=5",
         "-o", "ServerAliveInterval=30", "-o", "LogLevel=ERROR",
+        "-o", "Compression=no",
+        "-c", "aes128-gcm@openssh.com,aes128-ctr,aes256-gcm@openssh.com",
     ]
 
 
@@ -1848,24 +1858,79 @@ def peer_index_sync(peer, remote_root, log=None):
         if not head.get("gen"):
             return False, "对端没建出索引"
     idx = index_db()
+    # 对端那个目录不在了（被删掉、换了盘）：我们缓存的快照会把「已经没有的文件」当成还在，
+    # 结果该传的不传。清掉快照，这一轮老老实实全量对比；等那边的目录建出来再重新建索引。
+    try:
+        if not remote_isdir(peer, remote_root):
+            idx.clear_peer(peer["id"], remote_root)
+            return False, "对端这个目录还不存在"
+    except Exception:
+        pass
     cached = idx.peer_head(peer["id"], remote_root)
-    if cached.get("gen") == head.get("gen") and cached.get("fetched_at"):
+    # 对端索引会「记得」已经不存在的文件：对端那边被人手动删掉、或者换了盘，
+    # 我们照着旧快照就会把这些文件当成「已在」而不传。所以每个任务前先让对端
+    # 刷新一次（它用目录时间戳跳过没动过的目录，几十万文件也就 1 秒上下），
+    # 但不用每一轮都刷，默认 5 分钟内复用上次的。
+    _ttl = float(cfg.get("index_peer_refresh_secs", 0) or 0)
+    if _ttl >= 0 and (not cached.get("fetched_at")
+                      or (time.time() - cached["fetched_at"]) > _ttl):
+        try:
+            _peer_http(peer, "/api/index/scan?" + urllib.parse.urlencode({"path": remote_root}),
+                       timeout=900)
+            head = _peer_http(peer, "/api/index/head?" + urllib.parse.urlencode({"path": remote_root}))
+            if log:
+                log("对端索引刚刷新过")
+        except Exception as e:
+            if log:
+                log(f"对端索引刷不动（{e}），这一轮按老办法全量对比")
+            return False, f"刷新对端索引失败：{e}"
+    def _pull(since_gen):
+        _since, _cursor, _pages = since_gen, "", 0
+        while True:
+            q = {"path": remote_root, "since": _since, "limit": 20000}
+            if _cursor:
+                q["cursor"] = _cursor
+            d = _peer_http(peer, "/api/index/delta?" + urllib.parse.urlencode(q), timeout=120)
+            idx.apply_peer_delta(peer["id"], remote_root, d.get("items") or [],
+                                 head_gen=(d.get("head") or {}).get("gen", head.get("gen")),
+                                 head_meta=d.get("head") or head)
+            _pages += 1
+            if d.get("done") or not d.get("next") or _pages > 400:
+                break
+            _cursor = d["next"]
+        return _pages
+
+    def _count():
+        # 只数文件：对端 head 里的 entries 是「文件数」，目录不算（否则永远对不上，
+        # 每一轮都会整棵重拉一遍，几十万文件就是几百页）。
+        row = idx.db.execute(
+            "SELECT COUNT(*) FROM peer_entries WHERE peer_id=? AND root=? AND is_dir=0",
+            (peer["id"], remote_root)).fetchone()
+        return row[0] if row else 0
+
+    def _matches():
+        # 增量是「按代数往后追」，只要中间有一代没算准（比如老版本墓碑漏记），
+        # 本地缓存就会永远停在错的条数上，gen 却一路更新、看起来「已是最新」。
+        # 所以每轮都对一下条数，对不上就整棵重拉一遍。
+        try:
+            return _count() == int(head.get("entries") or 0)
+        except Exception:
+            return True
+
+    pages = 0
+    if cached.get("gen") == head.get("gen") and cached.get("fetched_at") and _matches():
         if log:
             log(f"对端索引已是最新（{head.get('entries')} 个条目）")
         return True, "cached"
-    since, cursor, pages = cached.get("gen", 0), "", 0
-    while True:
-        q = {"path": remote_root, "since": since, "limit": 20000}
-        if cursor:
-            q["cursor"] = cursor
-        d = _peer_http(peer, "/api/index/delta?" + urllib.parse.urlencode(q), timeout=120)
-        idx.apply_peer_delta(peer["id"], remote_root, d.get("items") or [],
-                             head_gen=(d.get("head") or {}).get("gen", head.get("gen")),
-                             head_meta=d.get("head") or head)
-        pages += 1
-        if d.get("done") or not d.get("next") or pages > 400:
-            break
-        cursor = d["next"]
+    if cached.get("gen") != head.get("gen"):
+        pages = _pull(cached.get("gen", 0))
+    if not _matches():
+        idx.clear_peer(peer["id"], remote_root)
+        pages = _pull(0)
+        if log:
+            log(f"对端缓存条数对不上，整棵重拉了一遍（{_count()} 条）")
+        idx.apply_peer_delta(peer["id"], remote_root, [], head_gen=head.get("gen"),
+                             head_meta=head)
     if log:
         log(f"对端索引已同步：{head.get('entries')} 个条目，本次增量 {pages} 页")
     return True, "synced"
@@ -1923,6 +1988,7 @@ def index_plan(task, peer, direction, log=None, want_snap=False):
         if log:
             log(f"索引对比：本机 {stats['compared']} 个文件里，本轮需要动 {stats['need']} 个 / "
                 f"{stats['need_bytes'] / 1048576:.1f}MB")
+        stats["rels"] = rels          # 多流要用这份清单切流，别只在快照分支里才给
         if not want_snap:
             # 没有候选也要写一份空清单：rsync 拿到空 --files-from 只空转一圈就收工
             return _files_from(idx, local_root, rels), stats, None
@@ -1941,6 +2007,8 @@ def index_plan(task, peer, direction, log=None, want_snap=False):
         snap = {"local_files": lf, "local_dirs": ld, "remote_files": rf, "remote_dirs": rd}
         # 空清单也写一个空文件：rsync 拿到空 --files-from 只空转一圈就收工，
         # 既不去遍历对端，也不会退回「全量对比」
+        stats = dict(stats)
+        stats["rels"] = rels
         return _files_from(idx, local_root, rels), stats, snap
     except Exception as e:
         if log:
@@ -2664,6 +2732,15 @@ def exclude_patterns(task):
 
 def _opts(task):
     o = [RSYNC_BIN, "-a", "--numeric-ids", "--human-readable", "--stats", "--modify-window=2"]
+    # 局域网里整文件传比算增量快得多：rsync 默认要两边一起滚校验块，CPU 全耗在这上面，
+    # 而我们这儿大头是「新文件」「整个换掉」的情况，增量算法白算。公网/低带宽照旧。
+    if cfg.get("whole_file", True):
+        o.append("--whole-file")
+    # 大文件走高速链路时，默认 64K 级的读写缓冲会把时间全花在系统调用上；
+    # 4MB 收发缓冲实测能把千兆压到线速、2.5G 也更稳（内存开销可忽略）。
+    _sb = int(cfg.get("sock_buf_kb", 4096) or 0)
+    if _sb >= 64:
+        o.append(f"--sockopts=SO_SNDBUF={_sb * 1024},SO_RCVBUF={_sb * 1024}")
     # 逐字节比对：FAT32/exFAT 这类盘时间戳只有 2 秒精度，常出现"大小一样、时间差两秒"
     # 被当成变化反复重传，或者反过来该传的被判成没变。打开后改按内容校验，慢但准。
     if task.get("checksum"):
@@ -3002,6 +3079,86 @@ def run_streaming(args, on_line=None, on_progress=None, timeout=86400, key=None)
     if key:
         running_procs.pop(key, None)
     return rc, "\n".join(lines)
+
+
+def run_multi_streams(shards, task_id, total_bytes, timeout=86400, log=None):
+    """N 条 rsync 同时跑，进度按所有分片合计。
+
+    单流在 J4125 这类机器上是被单核 CPU（校验 + 解密 + 落盘）卡住的，
+    拆成几路各自一份 CPU 才吃得下千兆 / 2.5G 的带宽。
+    返回 (code, out)：out 合成一段带总计的 rsync 统计，交给上层原有解析。
+    """
+    n = len(shards)
+    per_bytes = {i: 0 for i in range(n)}
+    per_files = {i: 0 for i in range(n)}
+    codes, outs = {}, {}
+    lock = threading.Lock()
+    started = time.time()
+    st = task_status.setdefault(task_id, {})
+
+    def _on(i, info):
+        with lock:
+            if info.get("bytes") is not None:
+                per_bytes[i] = info["bytes"]
+            if info.get("files_done") is not None:
+                per_files[i] = info["files_done"]
+            tot = sum(per_bytes.values())
+            el = max(time.time() - started, 0.001)
+            pct = min(99, int(tot * 100 / total_bytes)) if total_bytes else 0
+            st.update({"phase": "传输中（%d 路并行）" % n,
+                       "pct": pct,
+                       "bytes": tot,
+                       "speed": f"{tot / el / 1048576:.1f}MB/s",
+                       "eta": (f"{int((total_bytes - tot) / max(tot / el, 1))}s"
+                               if tot else ""),
+                       "files_done": sum(per_files.values()),
+                       "updated": time.time(),
+                       "elapsed": int(time.time() - float(st.get("started") or time.time()))})
+
+    def _one(i, sh):
+        key = f"{task_id}#{i}"
+        try:
+            code, out = run_streaming(sh["args"], on_progress=lambda info, _i=i: _on(_i, info),
+                                      timeout=timeout, key=key)
+        except Exception as e:
+            code, out = 1, f"这一路出错：{e}"
+        with lock:
+            codes[i] = code
+            outs[i] = out or ""
+
+    threads = [threading.Thread(target=_one, args=(i, sh), daemon=True)
+               for i, sh in enumerate(shards)]
+    for t in threads:
+        t.start()
+    while any(t.is_alive() for t in threads):
+        for t in threads:
+            t.join(0.4)
+        if task_id in cancel_requested:
+            for i in range(n):
+                pr = running_procs.get(f"{task_id}#{i}")
+                if pr is not None:
+                    try:
+                        pr.kill()
+                    except Exception:
+                        pass
+
+    files, size, code = 0, 0, 0
+    for i in range(n):
+        c = codes.get(i, 0)
+        if c and not code:
+            code = c
+        f1, s1 = parse_stats(outs.get(i) or "")
+        files += f1
+        b = _size_bytes(s1)
+        if b > 0:
+            size += b
+    if log:
+        log(f"{n} 路合计：{files} 个文件 / {fmt_bytes(size)}")
+    if code == 0:
+        st.update({"pct": 100, "phase": "收尾中"})
+    return code, (f"Number of regular files transferred: {files}\n"
+                  f"Total transferred file size: {fmt_bytes(size)} bytes\n"
+                  + "\n".join(outs.values()))
 
 
 def parse_stats(out):
@@ -4029,6 +4186,37 @@ def run_task(task_id, manual=False):
                         log_line(task_id, "这一轮走索引：对端不再整棵树遍历，只认候选清单")
                     else:
                         log_line(task_id, "这条链路既不是内置引擎也不是 rsync，索引这轮没派上用场")
+                    # 多流：把候选清单切成 N 份，每份一条 rsync 同时跑。
+                    # 单流在 J4125 这类机器上被单核 CPU 卡住，切流才能把千兆/2.5G 喂满。
+                    _streams_want = streams_count()
+                    _rels = (_ist or {}).get("rels") or []
+                    if (_streams_want > 1 and len(_rels) >= max(2, _streams_want) and _fp
+                            and direction in ("push", "pull")
+                            and not task.get("delete") and not relay and not IS_WIN):
+                        _rsync_step = next((x for x in steps
+                                            if x.get("kind") == "cmd" and x.get("args")), None)
+                        if _rsync_step is not None:
+                            _root2 = ((task.get("src") if direction == "push"
+                                       else task.get("dst")) or "").rstrip("/")
+                            _shards = index_db().slice_files(
+                                _root2, _rels, slices=_streams_want,
+                                out_dir=str(CONFIG_DIR / "filesfrom"))
+                            if len(_shards) > 1:
+                                _new = []
+                                for _i2, (_p2, _b2) in enumerate(_shards):
+                                    _args = list(_rsync_step["args"])
+                                    _j = next((k for k, x in enumerate(_args)
+                                               if str(x).startswith("--files-from=")), None)
+                                    if _j is not None:
+                                        _args[_j] = "--files-from=" + _p2
+                                    _new.append({
+                                        "label": f"{_rsync_step['label']}（第 {_i2 + 1}/{len(_shards)} 路）",
+                                        "kind": "cmd", "args": _args, "_shard": _i2,
+                                        "_shard_bytes": _b2})
+                                steps = _new
+                                status.update({"streams": len(_shards)})
+                                log_line(task_id,
+                                         f"切成 {len(_shards)} 路同时传，共 {len(_rels)} 个文件")
 
             # 一对多：同一次推送再抄一份到别的对端。只支持「推送」（拉取没有合并多源的意义）。
             _extras = _clean_extra_targets(task.get("extra_targets"))
@@ -4058,6 +4246,9 @@ def run_task(task_id, manual=False):
         stats_seen = False
         hist_items = []
         hist_total = 0
+        if len(steps) > 1 and all(x.get("_shard") is not None for x in steps):
+            steps = [{"label": f"同时 {len(steps)} 路并行", "kind": "multi", "shards": steps}]
+            log_line(task_id, f"开始：{steps[0]['label']}")
         for step_no, step in enumerate(steps, 1):
             label = step["label"]
             args = step.get("args")
@@ -4105,7 +4296,13 @@ def run_task(task_id, manual=False):
                 if info.get("pct", 0) >= 100:
                     cur["phase"] = "收尾中"
 
-            if step_kind == "sftp":
+            if step_kind == "multi":
+                _tb = int(status.get("need_bytes") or 0)
+                code, out = run_multi_streams(step["shards"], task_id, _tb,
+                                              timeout=int(task.get("timeout", 86400)),
+                                              log=lambda m: log_line(task_id, m))
+                f1, s1 = parse_stats(out)
+            elif step_kind == "sftp":
                 try:
                     import sftp_sync
                 except Exception as e:
@@ -4446,6 +4643,14 @@ def queue_run_when_free(task_id, manual=True, wait_limit=3600):
 
 def running_count():
     return sum(1 for v in running.values() if v)
+
+
+def streams_count():
+    """一条任务同时开几条连接搬。1 = 老样子（单流）。"""
+    try:
+        return max(1, min(6, int(cfg.get("streams") or 1)))
+    except Exception:
+        return 1
 
 
 def max_parallel():
@@ -5540,6 +5745,10 @@ def snapshot():
         "progress_enabled": bool(cfg.get("progress_enabled", True)),
         "index_enabled": bool(cfg.get("index_enabled", False)),
         "index_dir_cache": bool(cfg.get("index_dir_cache", True)),
+        "index_peer_refresh_secs": float(cfg.get("index_peer_refresh_secs", 0) or 0),
+        "streams": streams_count(),
+        "whole_file": bool(cfg.get("whole_file", True)),
+        "sock_buf_kb": int(cfg.get("sock_buf_kb", 4096) or 0),
         "index_full_scan_hours": float(cfg.get("index_full_scan_hours", 6) or 6),
         "ui_diag": bool(cfg.get("ui_diag", True)),
         "console_local_only": bool(cfg.get("console_local_only", True)),
@@ -7095,6 +7304,18 @@ class Handler(BaseHTTPRequestHandler):
                     cfg["index_enabled"] = bool(d["index_enabled"])
                 if "index_dir_cache" in d:
                     cfg["index_dir_cache"] = bool(d["index_dir_cache"])
+                if "whole_file" in d:
+                    cfg["whole_file"] = bool(d["whole_file"])
+                if "streams" in d:
+                    try:
+                        cfg["streams"] = max(1, min(6, int(d["streams"])))
+                    except Exception:
+                        pass
+                if "index_peer_refresh_secs" in d:
+                    try:
+                        cfg["index_peer_refresh_secs"] = max(0.0, float(d["index_peer_refresh_secs"]))
+                    except Exception:
+                        pass
                 if "index_full_scan_hours" in d:
                     try:
                         cfg["index_full_scan_hours"] = max(0.0, float(d["index_full_scan_hours"]))

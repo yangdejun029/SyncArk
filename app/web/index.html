@@ -935,6 +935,17 @@
       <div class="hint">只在你点它的时候跑，依次检查本机目录、对端端口、SSH 登录、对端目录是否存在且可写。</div>
       <div class="switch"><input type="checkbox" id="setProgress" onchange="savePrefs()"><label for="setProgress">同步任务显示进度条与百分比</label></div>
       <div class="switch"><input type="checkbox" id="setIndex" onchange="savePrefs()"><label for="setIndex">用索引加速（大目录几十万文件时明显更快；出问题可随时关掉）</label></div>
+      <div class="row" style="margin-top:10px;align-items:center;gap:10px">
+        <label for="setStreams" style="min-width:96px">同时开几路</label>
+        <select id="setStreams" onchange="savePrefs()" style="max-width:160px">
+          <option value="1">1 路（默认，最省 CPU）</option>
+          <option value="2">2 路</option>
+          <option value="3">3 路（千兆/2.5G 推荐）</option>
+          <option value="4">4 路（大文件多、2.5G 推荐）</option>
+          <option value="6">6 路（万兆，吃满为止）</option>
+        </select>
+      </div>
+      <div class="hint">把待传文件切成几份同时传，每一路占一个 CPU 核。小文件多时提升明显；只有一两个大文件时几乎没区别。</div>
       <div class="hint">开启后 rsync 会额外输出进度（<code>--info=progress2</code>），任务卡片上能看到实时百分比、速度和剩余时间；关掉就只有"同步中"三个字。</div>
       <div class="hint" style="margin-top:12px">这一栏改完立刻生效并保存，不用再点按钮。</div>
     </div>
@@ -3506,6 +3517,7 @@ async function refresh(){
   $('setBrowse').checked = S.ui_browse !== false;
   $('setDiag').checked = S.ui_diag !== false;
   $('setProgress').checked = S.progress_enabled !== false;
+  if ($('setStreams')) $('setStreams').value = String(S.streams || 1);
   if ($('setIndex')) $('setIndex').checked = !!S.index_enabled;
   const rl = S.relay || {};
   if ($('setRelayDir')) $('setRelayDir').value = rl.dir || '';
@@ -5023,7 +5035,8 @@ async function savePrefs(){
   const r = await api('/api/settings', {ui_browse: $('setBrowse').checked,
                                         ui_diag: $('setDiag').checked,
                                         progress_enabled: $('setProgress').checked,
-                                        index_enabled: $('setIndex').checked});
+                                        index_enabled: $('setIndex').checked,
+                                        streams: parseInt($('setStreams').value, 10) || 1});
   if (!r.ok) return toast(r.error || '保存失败', 'err');
   markSaved('svNotify');
   refresh();
@@ -5067,7 +5080,8 @@ async function logout(){
 async function saveNotify(){
   await api('/api/settings', {ui_browse: $('setBrowse').checked, ui_diag: $('setDiag').checked,
                               progress_enabled: $('setProgress').checked,
-                              index_enabled: $('setIndex').checked});
+                              index_enabled: $('setIndex').checked,
+                              streams: parseInt($('setStreams').value, 10) || 1});
   const r = await api('/api/settings', {notify: {
     enabled: $('setNotify').checked, on: $('setNotifyOn').value,
     format: $('setNotifyFmt') ? $('setNotifyFmt').value : 'text',
