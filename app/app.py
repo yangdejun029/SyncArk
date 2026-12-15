@@ -3614,10 +3614,17 @@ def run_task(task_id, manual=False):
         peer = next((p for p in cfg["peers"] if p["id"] == task["peer_id"]), None) if task else None
         task_cfg = task          # 写结果要落到配置里这一份
         task = dict(task) if task else task   # 读的时候用副本：可移动介质的源路径每轮重算，别写回配置
-    local = bool(task) and (task.get("src_kind") == "local" or not task.get("peer_id"))
-    if not task or (not peer and not local):
+    # 有没有对端参与，看的是「这一头在哪个设备上」，不是「源是不是本机」。
+    # 以前写成 src_kind == "local" 就当成纯本机任务，结果「本机 → 对端」的推送被当成
+    # 本机到本机：目标那个 /vol1/xxx 被当成本机路径直接写进容器自己的盘里，日志还报成功。
+    needs_peer = bool(peer) or bool(task and (task.get("peer_id") or
+                   (task.get("dst_kind") or "") in ("peer", "ssh") or
+                   (task.get("src_kind") or "") in ("peer", "ssh")))
+    if not task or (not peer and needs_peer):
+        if task:
+            log_line(task["id"], "这条任务要写到对端，但选中的设备已经不在了，先去「设备」里重新选一台")
         return {"ok": False, "error": "任务或目标节点不存在"}
-    if local:
+    if not needs_peer:
         peer = None
     if (task.get("dst_kind") or "") == "removable":
         _mpd = volume_mount(task.get("dst_vol_key"))
@@ -3645,6 +3652,16 @@ def run_task(task_id, manual=False):
             _pf = [{"level": "warn", "msg": f"预检自己出错了：{e}", "code": "preflight_err"}]
         for it in _pf:
             log_line(task["id"], ("预检提醒：" if it["level"] == "warn" else "预检不通过：") + it["msg"])
+        _hard = [it for it in _pf if it["level"] == "error" and it.get("code") == "no_peer"]
+        if _hard:
+            msg = "；".join(it["msg"] for it in _hard)
+            log_line(task["id"], "没有可以写入的对端，这一轮没开跑")
+            with cfg_lock:
+                task_cfg["last_run"] = time.time()
+                task_cfg["last_result"] = "error"
+                task_cfg["last_error"] = msg
+                save_config()
+            return {"ok": False, "error": msg}
         if pf_mode == "strict" and any(it["level"] == "error" for it in _pf):
             msg = "；".join(it["msg"] for it in _pf if it["level"] == "error")
             log_line(task["id"], "设置里选了「预检拦截」，这一轮没开跑")
