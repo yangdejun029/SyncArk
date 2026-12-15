@@ -348,9 +348,10 @@ def default_config():
         "index_dir_cache": True,
         "index_full_scan_hours": 6,
         "index_peer_refresh_secs": 0,
-        "streams": 1,
+        "streams": 0,
         "whole_file": True,
         "sock_buf_kb": 4096,
+        "rsync_inplace": False,
         "ui_diag": True,
         # 公网/安全（2.17.0）
         "console_local_only": True,
@@ -2738,6 +2739,10 @@ def _opts(task):
         o.append("--whole-file")
     # 大文件走高速链路时，默认 64K 级的读写缓冲会把时间全花在系统调用上；
     # 4MB 收发缓冲实测能把千兆压到线速、2.5G 也更稳（内存开销可忽略）。
+    # 直接写目标文件，不落 .tmp 再改名：大文件少一遍写放大（HDD 上尤其明显）。
+    # 代价是传输中断时目标上留的是半截文件，靠 --partial 之外没有兜底，所以默认关。
+    if cfg.get("rsync_inplace", False):
+        o.append("--inplace")
     _sb = int(cfg.get("sock_buf_kb", 4096) or 0)
     if _sb >= 64:
         o.append(f"--sockopts=SO_SNDBUF={_sb * 1024},SO_RCVBUF={_sb * 1024}")
@@ -4645,12 +4650,20 @@ def running_count():
     return sum(1 for v in running.values() if v)
 
 
+# 链路档位 → 同时开几路（真机实测出来的，不是拍脑袋）：
+#   千兆 4 路 101MB/s（已贴线速），2.5G 5 路 131MB/s（瓶颈在 CPU 和磁盘写，再加路数反而掉）
+AUTO_STREAMS = {"100m": 2, "1000m": 4, "2500m": 5, "10g": 6}
+
+
 def streams_count():
-    """一条任务同时开几条连接搬。1 = 老样子（单流）。"""
+    """一条任务同时开几条连接搬。0/空 = 自动按链路档位决定；1 = 老样子（单流）。"""
     try:
-        return max(1, min(6, int(cfg.get("streams") or 1)))
+        v = int(cfg.get("streams") or 0)
     except Exception:
-        return 1
+        v = 0
+    if v <= 0:
+        return AUTO_STREAMS.get(str(cfg.get("bw_profile") or "1000m"), 3)
+    return max(1, min(6, v))
 
 
 def max_parallel():
@@ -5749,6 +5762,7 @@ def snapshot():
         "streams": streams_count(),
         "whole_file": bool(cfg.get("whole_file", True)),
         "sock_buf_kb": int(cfg.get("sock_buf_kb", 4096) or 0),
+        "rsync_inplace": bool(cfg.get("rsync_inplace", False)),
         "index_full_scan_hours": float(cfg.get("index_full_scan_hours", 6) or 6),
         "ui_diag": bool(cfg.get("ui_diag", True)),
         "console_local_only": bool(cfg.get("console_local_only", True)),
@@ -7208,7 +7222,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/settings":
             browse_extra_bad = []
             with cfg_lock:
-                if d.get("bw_profile") in ("100m", "1000m", "10g"):
+                if d.get("bw_profile") in ("100m", "1000m", "2500m", "10g"):
                     cfg["bw_profile"] = d["bw_profile"]
                 if "autostart" in d:
                     want_auto = bool(d["autostart"])
@@ -7304,6 +7318,13 @@ class Handler(BaseHTTPRequestHandler):
                     cfg["index_enabled"] = bool(d["index_enabled"])
                 if "index_dir_cache" in d:
                     cfg["index_dir_cache"] = bool(d["index_dir_cache"])
+                if "rsync_inplace" in d:
+                    cfg["rsync_inplace"] = bool(d["rsync_inplace"])
+                if "sock_buf_kb" in d:
+                    try:
+                        cfg["sock_buf_kb"] = max(0, int(d["sock_buf_kb"]))
+                    except Exception:
+                        pass
                 if "whole_file" in d:
                     cfg["whole_file"] = bool(d["whole_file"])
                 if "streams" in d:

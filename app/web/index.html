@@ -938,7 +938,8 @@
       <div class="row" style="margin-top:10px;align-items:center;gap:10px">
         <label for="setStreams" style="min-width:96px">同时开几路</label>
         <select id="setStreams" onchange="savePrefs()" style="max-width:160px">
-          <option value="1">1 路（默认，最省 CPU）</option>
+          <option value="0">自动（按上面的链路带宽决定，推荐）</option>
+          <option value="1">1 路（最省 CPU）</option>
           <option value="2">2 路</option>
           <option value="3">3 路（千兆/2.5G 推荐）</option>
           <option value="4">4 路（大文件多、2.5G 推荐）</option>
@@ -986,7 +987,8 @@
         <select id="setBw" onchange="saveSec()">
           <option value="100m">百兆（100Mbps，老路由 / 2.4G WiFi / 公网小水管）</option>
           <option value="1000m">千兆（1Gbps，常规有线、NAS、WiFi 6）</option>
-          <option value="10g">万兆（10Gbps，万兆网卡；2.5G 也选这个）</option>
+          <option value="2500m">2.5G（2500Mbps，2.5G 网卡 / 直通网口）</option>
+          <option value="10g">万兆（10Gbps，万兆网卡）</option>
         </select>
       </label>
       <div class="hint" style="margin:-6px 0 0">按两端之间实际能跑的速度选。单文件切几段、同时传几个文件，都由这个档位自动决定；选大了只是多开几条连接，不会更慢。</div>
