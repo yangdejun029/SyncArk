@@ -941,12 +941,13 @@
           <option value="0">自动（按上面的链路带宽决定，推荐）</option>
           <option value="1">1 路（最省 CPU）</option>
           <option value="2">2 路</option>
-          <option value="3">3 路（千兆/2.5G 推荐）</option>
-          <option value="4">4 路（大文件多、2.5G 推荐）</option>
+          <option value="3">3 路</option>
+          <option value="4">4 路（千兆 / 2.5G 实测最优）</option>
+          <option value="5">5 路</option>
           <option value="6">6 路（万兆，吃满为止）</option>
         </select>
       </div>
-      <div class="hint">把待传文件切成几份同时传，每一路占一个 CPU 核。小文件多时提升明显；只有一两个大文件时几乎没区别。</div>
+      <div class="hint">把待传文件切成几份同时传，每一路占一个 CPU 核。小文件多时提升明显；只有一两个大文件时几乎没区别。自动档按链路档位给 2 / 4 / 4 / 6 路（百兆 / 千兆 / 2.5G / 万兆）——实测再加路数不会更快，2.5G 上 5 路反而略低。</div>
       <div class="hint">开启后 rsync 会额外输出进度（<code>--info=progress2</code>），任务卡片上能看到实时百分比、速度和剩余时间；关掉就只有"同步中"三个字。</div>
       <div class="hint" style="margin-top:12px">这一栏改完立刻生效并保存，不用再点按钮。</div>
     </div>
