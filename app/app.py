@@ -344,7 +344,7 @@ def default_config():
         "progress_enabled": True,
         # alpha155 索引加速：默认关，开了才用「本地索引 + 对端索引」替代全量遍历。
         # 关着的时候行为跟以前完全一样，出问题一键退回。
-        "index_enabled": False,
+        "index_enabled": True,
         "index_dir_cache": True,
         "index_full_scan_hours": 6,
         "index_peer_refresh_secs": 0,
@@ -5756,7 +5756,7 @@ def snapshot():
         "portable_mode": bool(cfg.get("portable_mode")),
         "startup_state": startup_state.get("phase", "idle"),
         "progress_enabled": bool(cfg.get("progress_enabled", True)),
-        "index_enabled": bool(cfg.get("index_enabled", False)),
+        "index_enabled": bool(cfg.get("index_enabled", True)),
         "index_dir_cache": bool(cfg.get("index_dir_cache", True)),
         "index_peer_refresh_secs": float(cfg.get("index_peer_refresh_secs", 0) or 0),
         "streams": streams_count(),
@@ -7329,7 +7329,7 @@ class Handler(BaseHTTPRequestHandler):
                     cfg["whole_file"] = bool(d["whole_file"])
                 if "streams" in d:
                     try:
-                        cfg["streams"] = max(1, min(6, int(d["streams"])))
+                        cfg["streams"] = max(0, min(6, int(d["streams"])))   # 0 = 自动
                     except Exception:
                         pass
                 if "index_peer_refresh_secs" in d:
