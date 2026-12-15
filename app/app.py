@@ -44,7 +44,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha158"
+APP_VERSION = "1.6.0-alpha159"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -4652,7 +4652,7 @@ def running_count():
 
 # 链路档位 → 同时开几路（真机实测出来的，不是拍脑袋）：
 #   千兆 4 路 101MB/s（已贴线速），2.5G 5 路 131MB/s（瓶颈在 CPU 和磁盘写，再加路数反而掉）
-AUTO_STREAMS = {"100m": 2, "1000m": 4, "2500m": 5, "10g": 6}
+AUTO_STREAMS = {"100m": 2, "1000m": 4, "2500m": 4, "10g": 6}
 
 
 def streams_count():
