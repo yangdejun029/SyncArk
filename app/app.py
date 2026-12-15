@@ -44,7 +44,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha160"
+APP_VERSION = "1.6.0-alpha161"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -2731,6 +2731,26 @@ def exclude_patterns(task):
     return pats
 
 
+_TRUST_SENDER_CACHE = {}
+
+
+def rsync_trust_sender_ok():
+    """本机 rsync 支不支持 --trust-sender（3.2.5 起才有）。只探测一次。"""
+    if "ok" in _TRUST_SENDER_CACHE:
+        return _TRUST_SENDER_CACHE["ok"]
+    ok = False
+    try:
+        out = subprocess.run([RSYNC_BIN, "--version"], capture_output=True, text=True,
+                             timeout=10).stdout or ""
+        m = re.search(r"version\s+(\d+)\.(\d+)\.(\d+)", out)
+        if m:
+            ok = tuple(int(x) for x in m.groups()) >= (3, 2, 5)
+    except Exception:
+        ok = False
+    _TRUST_SENDER_CACHE["ok"] = ok
+    return ok
+
+
 def _opts(task):
     o = [RSYNC_BIN, "-a", "--numeric-ids", "--human-readable", "--stats", "--modify-window=2"]
     # 局域网里整文件传比算增量快得多：rsync 默认要两边一起滚校验块，CPU 全耗在这上面，
@@ -4186,6 +4206,14 @@ def run_task(task_id, manual=False):
                             _i = next((k for k, x in enumerate(_a) if "rsync" in str(x)), None)
                             if _i is not None and _fp:
                                 _a.insert(_i + 1, "--files-from=" + _fp)
+                                # rsync 3.2.5 起为了堵 CVE-2022-29154，接收端会校验清单里
+                                # 每一项是不是"被请求过"，拉取时常常把清单里文件的隐式父目录
+                                # 判成 unrequested（报 rejecting unrequested file-list name，
+                                # 退出码 2/4），整轮直接失败。--trust-sender 关掉这层猜疑，
+                                # 两端都是我们自己传的清单，不存在被恶意构造的风险。
+                                # 接收端就是本机，所以只在拉取时加，推送时由对端解析会报未知参数。
+                                if direction == "pull" and rsync_trust_sender_ok():
+                                    _a.insert(_i + 2, "--trust-sender")
                                 _hit += 1
                     if _hit:
                         log_line(task_id, "这一轮走索引：对端不再整棵树遍历，只认候选清单")
@@ -4359,6 +4387,21 @@ def run_task(task_id, manual=False):
             else:
                 code, out = run_streaming(args, on_progress=on_progress,
                                           timeout=int(task.get("timeout", 86400)), key=task_id)
+            if (code not in (0, 24)
+                    and "rejecting unrequested file-list name" in (out or "")):
+                # rsync 3.2.x 的版本通病（CVE-2022-29154 的连带）：清单里文件的隐式父目录
+                # 被判成「没被请求」，整轮 0 个文件直接失败。这里把清单摘掉退回全量对比重跑，
+                # 慢一点但不会让任务挂掉；下一轮照样先走索引。
+                _base = args if isinstance(args, list) else (
+                    (step.get("shards") or [{}])[0].get("args") if step_kind == "multi" else None)
+                if _base and any(str(x).startswith("--files-from=") for x in _base):
+                    _noff = [x for x in _base if not str(x).startswith("--files-from=")]
+                    log_line(task_id,
+                             "rsync 把清单里的父目录当成「没被请求」（rsync 3.2.x 的已知毛病），"
+                             "这一路摘掉候选清单，退回全量对比重跑")
+                    status.update({"index_used": False, "phase": "全量对比中", "streams": 1})
+                    code, out = run_streaming(_noff, on_progress=on_progress,
+                                              timeout=int(task.get("timeout", 86400)), key=task_id)
             if task_id in cancel_requested:
                 cancel_requested.discard(task_id)
                 log_line(task_id, "本轮已被手动停止")
