@@ -342,6 +342,9 @@ def default_config():
                   "host": "", "platform": "", "last_seen": 0},
         "ui_browse": True,
         "progress_enabled": True,
+        # alpha155 索引加速：默认关，开了才用「本地索引 + 对端索引」替代全量遍历。
+        # 关着的时候行为跟以前完全一样，出问题一键退回。
+        "index_enabled": False,
         "ui_diag": True,
         # 公网/安全（2.17.0）
         "console_local_only": True,
@@ -1767,6 +1770,130 @@ def _browse_roots():
         out = [o for o in out if r not in o.parents]
         out.append(r)
     return out[:8] or [Path("/data")]
+
+
+# ───────────────────────── 本地索引（alpha155）─────────────────────────
+# 索引只用来「缩小范围 + 算准进度 + 切并行片」，绝不替 rsync 判定某个文件要不要传。
+_INDEX = None
+_INDEX_LOCK = threading.Lock()
+
+
+def index_on():
+    return bool(cfg.get("index_enabled"))
+
+
+def index_db():
+    global _INDEX
+    with _INDEX_LOCK:
+        if _INDEX is None:
+            import index as index_mod
+            _INDEX = index_mod.Index(str(CONFIG_DIR / "index.db"))
+        return _INDEX
+
+
+def index_local_scan(root, log=None, max_seconds=300):
+    """把这棵树扫进索引。失败就返回 None，调用方直接退回全量扫描。"""
+    try:
+        idx = index_db()
+        if log:
+            log("先把本机这棵树的索引更新一下…")
+        st = idx.scan(root, device=cfg.get("node_id") or "", max_seconds=max_seconds)
+        if log:
+            log(f"索引就绪：{st['entries_total']} 个条目 / {st['bytes_total'] / 1048576:.1f}MB"
+                f"（扫了 {st['scanned_dirs']} 个目录，{st['elapsed']}s）")
+        return st
+    except Exception as e:
+        if log:
+            log(f"索引没建成，这一轮按老办法全量对比：{e}")
+        return None
+
+
+def _peer_http(peer, path, timeout=30):
+    """在对端容器里 curl 本地接口，复用同步那条 SSH 信任，不受网页登录影响。"""
+    url = f"http://127.0.0.1:{WEB_PORT}{path}"
+    rc, out, err = remote_shell(peer, f"curl -s -m {max(5, timeout - 5)} '{url}'", timeout=timeout)
+    if rc != 0:
+        raise RuntimeError((err or out or "连不上对端索引接口").strip()[:200])
+    return json.loads(out)
+
+
+def peer_index_sync(peer, remote_root, log=None):
+    """把对端的索引增量拉到本地缓存。返回 (ok, 说明)。"""
+    try:
+        head = _peer_http(peer, "/api/index/head?" + urllib.parse.urlencode({"path": remote_root}))
+    except Exception as e:
+        return False, f"对端索引接口不可用：{e}"
+    if not head.get("gen"):
+        # 对端还没有这棵树的索引，让它自己扫一遍（本地扫，不占带宽）
+        try:
+            _peer_http(peer, "/api/index/scan?" + urllib.parse.urlencode({"path": remote_root}), timeout=600)
+            head = _peer_http(peer, "/api/index/head?" + urllib.parse.urlencode({"path": remote_root}))
+        except Exception as e:
+            return False, f"对端建索引失败：{e}"
+        if not head.get("gen"):
+            return False, "对端没建出索引"
+    idx = index_db()
+    cached = idx.peer_head(peer["id"], remote_root)
+    if cached.get("gen") == head.get("gen") and cached.get("fetched_at"):
+        if log:
+            log(f"对端索引已是最新（{head.get('entries')} 个条目）")
+        return True, "cached"
+    since, cursor, pages = cached.get("gen", 0), "", 0
+    while True:
+        q = {"path": remote_root, "since": since, "limit": 5000}
+        if cursor:
+            q["cursor"] = cursor
+        d = _peer_http(peer, "/api/index/delta?" + urllib.parse.urlencode(q), timeout=120)
+        idx.apply_peer_delta(peer["id"], remote_root, d.get("items") or [],
+                             head_gen=(d.get("head") or {}).get("gen", head.get("gen")),
+                             head_meta=d.get("head") or head)
+        pages += 1
+        if d.get("done") or not d.get("next") or pages > 400:
+            break
+        cursor = d["next"]
+    if log:
+        log(f"对端索引已同步：{head.get('entries')} 个条目，本次增量 {pages} 页")
+    return True, "synced"
+
+
+def index_plan(task, peer, direction, log=None):
+    """算这一轮要交给 rsync 看的清单。
+
+    返回 (files_from_path, stats)；any 为 None 表示这一轮走不了索引（退回全量）。
+    """
+    try:
+        if direction == "push":
+            local_root = (task.get("src") or "").rstrip("/")
+            remote_root = (task.get("dst") or "").rstrip("/")
+        else:
+            local_root = (task.get("dst") or "").rstrip("/")
+            remote_root = (task.get("src") or "").rstrip("/")
+        if not local_root or not remote_root:
+            return None, None
+        if not os.path.isdir(local_root):
+            return None, None
+        st = index_local_scan(local_root, log)
+        if st is None:
+            return None, None
+        ok, why = peer_index_sync(peer, remote_root, log)
+        if not ok:
+            if log:
+                log(f"用不了对端索引（{why}），这一轮按老办法全量对比")
+            return None, None
+        idx = index_db()
+        rels, stats = idx.candidates(local_root, peer["id"], remote_root, direction)
+        if log:
+            log(f"索引对比：本机 {stats['compared']} 个文件里，本轮需要动 {stats['need']} 个 / "
+                f"{stats['need_bytes'] / 1048576:.1f}MB")
+        if not rels:
+            return "__empty__", stats
+        out_dir = str(CONFIG_DIR / "filesfrom")
+        slices = idx.slice_files(local_root, rels, slices=1, out_dir=out_dir)
+        return slices[0][0], stats
+    except Exception as e:
+        if log:
+            log(f"索引规划出错，这一轮按老办法全量对比：{e}")
+        return None, None
 
 
 def peer_by_id(pid):
@@ -3822,6 +3949,28 @@ def run_task(task_id, manual=False):
                       "args": a, "task": task, "peer": peer}
                      for l, a in cmds]
 
+            # 索引加速（alpha155）：只对「单方向 + 对端 rsync」生效。
+            # 用索引算出候选清单，交给 rsync --files-from，对端只 stat 清单内文件，
+            # 不再全树遍历；正确性仍由 rsync 自己判定。任何一步不成就静默退回全量。
+            if (index_on() and peer is not None and not relay
+                    and direction in ("push", "pull") and not task.get("delete")):
+                _fp, _ist = index_plan(task, peer, direction, lambda m: log_line(task_id, m))
+                if _fp:
+                    if _ist:
+                        status.update({"files_total": _ist["need"],
+                                       "need_bytes": _ist["need_bytes"],
+                                       "index_used": True})
+                    _hit = 0
+                    for _s in steps:
+                        _a = _s.get("args")
+                        if _s.get("kind") == "cmd" and _a and "rsync" in _a:
+                            _a.insert(_a.index("rsync") + 1, "--files-from=" + _fp)
+                            _hit += 1
+                    if _hit:
+                        log_line(task_id, "这一轮走索引：只让 rsync 看候选清单里的文件")
+                    else:
+                        log_line(task_id, "这条链路不是 rsync 命令，索引这轮没派上用场")
+
             # 一对多：同一次推送再抄一份到别的对端。只支持「推送」（拉取没有合并多源的意义）。
             _extras = _clean_extra_targets(task.get("extra_targets"))
             # 注意 src_kind=="ssh" 只表示"有对端参与"，推送时源仍在本机，别把这类漏掉
@@ -5323,6 +5472,7 @@ def snapshot():
         "portable_mode": bool(cfg.get("portable_mode")),
         "startup_state": startup_state.get("phase", "idle"),
         "progress_enabled": bool(cfg.get("progress_enabled", True)),
+        "index_enabled": bool(cfg.get("index_enabled", False)),
         "ui_diag": bool(cfg.get("ui_diag", True)),
         "console_local_only": bool(cfg.get("console_local_only", True)),
         "public_console_allowed": ALLOW_PUBLIC_CONSOLE,
@@ -6108,6 +6258,45 @@ class Handler(BaseHTTPRequestHandler):
                                    "last_seen": agent_seen.get("last_seen", 0),
                                    "volumes": agent_volumes})
 
+        if p == "/api/index/head":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            path = (qs.get("path") or [""])[0]
+            if not path:
+                return self.send_json({"ok": False, "error": "path 必填"})
+            return self.send_json(index_db().head(os.path.abspath(path).rstrip("/") or "/"))
+
+        if p == "/api/index/delta":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            path = (qs.get("path") or [""])[0]
+            if not path:
+                return self.send_json({"ok": False, "error": "path 必填"})
+            try:
+                since = int((qs.get("since") or ["0"])[0])
+                limit = min(20000, int((qs.get("limit") or ["5000"])[0]))
+            except Exception:
+                since, limit = 0, 5000
+            cursor = (qs.get("cursor") or [""])[0]
+            return self.send_json(index_db().delta(os.path.abspath(path).rstrip("/") or "/",
+                                                   since=since, limit=limit, cursor=cursor))
+
+        if p == "/api/index/status":
+            idx = index_db()
+            rows = idx.db.execute("SELECT * FROM trees ORDER BY scanned_at DESC").fetchall()
+            return self.send_json({"ok": True, "enabled": index_on(),
+                                   "trees": [dict(r) for r in rows]})
+
+        if p == "/api/index/scan":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            path = (qs.get("path") or [""])[0]
+            if not path:
+                return self.send_json({"ok": False, "error": "path 必填"})
+            try:
+                st = index_db().scan(os.path.abspath(path).rstrip("/") or "/",
+                                     device=cfg.get("node_id") or "")
+                return self.send_json({"ok": True, "stats": st})
+            except Exception as e:
+                return self.send_json({"ok": False, "error": str(e)})
+
         if p == "/api/volumes":
             if not module_on("removable"):
                 return self.send_json({"ok": False, "error": "可移动介质模块还没打开", "volumes": []})
@@ -6834,6 +7023,8 @@ class Handler(BaseHTTPRequestHandler):
                     cfg["ui_diag"] = bool(d["ui_diag"])
                 if "progress_enabled" in d:
                     cfg["progress_enabled"] = bool(d["progress_enabled"])
+                if "index_enabled" in d:
+                    cfg["index_enabled"] = bool(d["index_enabled"])
                 if isinstance(d.get("relay"), dict):
                     r = cfg.setdefault("relay", {})
                     if "dir" in d["relay"]:

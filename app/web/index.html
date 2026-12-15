@@ -934,6 +934,7 @@
       <div class="switch"><input type="checkbox" id="setDiag" onchange="savePrefs()"><label for="setDiag">任务卡片上显示「诊断」按钮（连不上时一键定位原因）</label></div>
       <div class="hint">只在你点它的时候跑，依次检查本机目录、对端端口、SSH 登录、对端目录是否存在且可写。</div>
       <div class="switch"><input type="checkbox" id="setProgress" onchange="savePrefs()"><label for="setProgress">同步任务显示进度条与百分比</label></div>
+      <div class="switch"><input type="checkbox" id="setIndex" onchange="savePrefs()"><label for="setIndex">用索引加速（大目录几十万文件时明显更快；出问题可随时关掉）</label></div>
       <div class="hint">开启后 rsync 会额外输出进度（<code>--info=progress2</code>），任务卡片上能看到实时百分比、速度和剩余时间；关掉就只有"同步中"三个字。</div>
       <div class="hint" style="margin-top:12px">这一栏改完立刻生效并保存，不用再点按钮。</div>
     </div>
@@ -3505,6 +3506,7 @@ async function refresh(){
   $('setBrowse').checked = S.ui_browse !== false;
   $('setDiag').checked = S.ui_diag !== false;
   $('setProgress').checked = S.progress_enabled !== false;
+  if ($('setIndex')) $('setIndex').checked = !!S.index_enabled;
   const rl = S.relay || {};
   if ($('setRelayDir')) $('setRelayDir').value = rl.dir || '';
   if ($('setRelayKeep')) $('setRelayKeep').checked = (rl.keep_failed !== false);
@@ -5020,7 +5022,8 @@ async function saveRelay(){
 async function savePrefs(){
   const r = await api('/api/settings', {ui_browse: $('setBrowse').checked,
                                         ui_diag: $('setDiag').checked,
-                                        progress_enabled: $('setProgress').checked});
+                                        progress_enabled: $('setProgress').checked,
+                                        index_enabled: $('setIndex').checked});
   if (!r.ok) return toast(r.error || '保存失败', 'err');
   markSaved('svNotify');
   refresh();
@@ -5063,7 +5066,8 @@ async function logout(){
 
 async function saveNotify(){
   await api('/api/settings', {ui_browse: $('setBrowse').checked, ui_diag: $('setDiag').checked,
-                              progress_enabled: $('setProgress').checked});
+                              progress_enabled: $('setProgress').checked,
+                              index_enabled: $('setIndex').checked});
   const r = await api('/api/settings', {notify: {
     enabled: $('setNotify').checked, on: $('setNotifyOn').value,
     format: $('setNotifyFmt') ? $('setNotifyFmt').value : 'text',
