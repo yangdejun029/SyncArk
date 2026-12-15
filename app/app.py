@@ -44,7 +44,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha161"
+APP_VERSION = "1.6.0-alpha162"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -1442,14 +1442,30 @@ def preflight(task, peer=None):
             add("error", f"目标目录的上级不存在：{parent}", "no_dst_parent")
 
     # 3) 空间。先估源体积，再问目标还剩多少
-    need, exact = None, False
+    #    注意：不能拿「源总共多大」去比「目标还剩多少」——两边已经同步过的部分是重叠的，
+    #    真正要写的只有增量。这里把目标这一侧已有的大小减掉，得到「预计新增」。
+    need, exact, src_total, dst_have, dst_known = None, False, None, None, False
     if d in ("push", "both") and src_kind in ("local", "removable") and local_path and os.path.isdir(local_path):
-        need, exact = _dir_size_capped(local_path)
+        src_total, exact = _dir_size_capped(local_path)
+        need = src_total
+        _dstp = (task.get("dst") or "").rstrip("/")
+        if wants_peer and peer and dst_kind in ("", "peer", "ssh") and _dstp:
+            out, _err = _peer_run(peer, 'du -sk ' + shlex.quote(_dstp) + ' 2>/dev/null | cut -f1', timeout=6)
+            if out and out.isdigit():
+                dst_have, dst_known = int(out) * 1024, True
+        elif _dstp and os.path.isdir(_dstp):
+            dst_have, dst_known = _dir_size_capped(_dstp)
     elif d == "pull" and wants_peer and peer and src_kind in ("ssh", "peer") and (task.get("src") or ""):
         out, _err = _peer_run(peer, 'du -sk ' + shlex.quote((task.get("src") or "").rstrip("/") or "/") +
                               ' 2>/dev/null | cut -f1', timeout=6)
         if out and out.isdigit():
-            need, exact = int(out) * 1024, False
+            src_total, exact = int(out) * 1024, False
+            need = src_total
+        _dstp = (task.get("dst") or "").rstrip("/")
+        if _dstp and os.path.isdir(_dstp):
+            dst_have, dst_known = _dir_size_capped(_dstp)
+    if need and dst_have:
+        need = max(0, need - dst_have)
 
     target_side = "local" if d == "pull" else "remote"
     free = None
@@ -1470,8 +1486,22 @@ def preflight(task, peer=None):
             add("warn", f"目标盘只剩 {fmt_bytes(free)}", "low_space")
         if need:
             approx = "" if exact else "约 "
+            _detail = ""
+            if dst_known and dst_have:
+                _detail = f"（源总共 {fmt_bytes(src_total or 0)}，目标已有 {fmt_bytes(dst_have)}）"
+            _uncertain = wants_peer and not dst_known and bool(task.get("dst"))
             if need > free * 0.98:
-                add("error", f"目标盘空间不够：剩 {fmt_bytes(free)}，这次要传 {approx}{fmt_bytes(need)}", "no_space")
+                if _uncertain:
+                    # 没量到目标已有多少（对端 du 超时/没权限），只能说"可能装不下"，
+                    # 不能替用户判定失败：以前就是这样把增量任务误拦成「空间不够」。
+                    add("warn", f"源总共 {approx}{fmt_bytes(src_total or need)}，目标只剩 {fmt_bytes(free)}；"
+                                f"没量到目标已有多少，可能要传的装不下，跑起来盯着点", "low_space")
+                else:
+                    add("error", f"预计要新写 {approx}{fmt_bytes(need)}{_detail}，目标只剩 {fmt_bytes(free)}",
+                        "no_space")
+            elif need > free * 0.85:
+                add("warn", f"预计要新写 {approx}{fmt_bytes(need)}{_detail}，目标只剩 {fmt_bytes(free)}，"
+                            f"跑起来可能会撑满", "low_space")
 
     # 3.5) 网盘 / WebDAV 这一侧：能不能连、目录在不在。以前这里是盲区，
     #      密码过期或路径写错要等 rclone 报错才知道，预检也查不出来。
@@ -4196,6 +4226,28 @@ def run_task(task_id, manual=False):
                         status.update({"files_total": _ist["need"],
                                        "need_bytes": _ist["need_bytes"],
                                        "index_used": True})
+                        # 索引算出来的是精确增量，比预检里"源体积减目标已有"准得多。
+                        # 这里有确切数字了，就按增量再卡一次空间，装不下就别白跑一趟。
+                        _nb = int(_ist.get("need_bytes") or 0)
+                        if _nb > 0:
+                            try:
+                                if direction == "pull":
+                                    _fr2 = _free_bytes_local((task.get("dst") or "").rstrip("/"))
+                                else:
+                                    _fr2 = _peer_free_bytes(peer, (task.get("dst") or "").rstrip("/") or "/")[0]
+                            except Exception:
+                                _fr2 = None
+                            if _fr2 and _nb > _fr2 * 0.98:
+                                _msg = (f"目标盘装不下这一轮的增量：要新写 {fmt_bytes(_nb)}，"
+                                        f"只剩 {fmt_bytes(_fr2)}")
+                                log_line(task_id, _msg)
+                                log_line(task_id, "先腾点空间、或者把目标换一块盘再跑；这一轮没开跑")
+                                status.update({"state": "error", "finished": time.time()})
+                                try:
+                                    mark_failed(task_cfg or task, "error", _msg)
+                                except Exception:
+                                    pass
+                                return {"ok": False, "error": _msg}
                     _hit = 0
                     for _s in steps:
                         if _s.get("kind") == "sftp" and _snap:
