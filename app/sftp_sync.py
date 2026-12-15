@@ -525,23 +525,47 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
         sftp = cli.open_sftp()
         local_map, remote_map = {}, {}
 
+        snap = task.get("_index") or {}
         if direction == "push":
-            _walk_local(src, pats, local_map)
+            if snap.get("local_files") is not None:
+                local_map = {k: tuple(v) for k, v in snap["local_files"].items()}
+                log("本机文件清单取自索引（不再遍历本地磁盘）")
+            else:
+                _walk_local(src, pats, local_map)
             try:
                 sftp.stat(dst)
             except IOError:
                 _ensure_remote_dir(sftp, dst)
-            _walk_remote(sftp, dst, pats, remote_map)
-            for d in _dirs_local(src, pats):
+            if snap.get("remote_files") is not None:
+                remote_map = {k: tuple(v) for k, v in snap["remote_files"].items()}
+                have_dirs = set(snap.get("remote_dirs") or [])
+                need_dirs = [d for d in (snap.get("local_dirs") or []) if d not in have_dirs]
+                log(f"对端清单取自索引（{len(remote_map)} 个文件、{len(have_dirs)} 个目录，"
+                    f"没有连上去遍历对端）")
+            else:
+                _walk_remote(sftp, dst, pats, remote_map)
+                need_dirs = _dirs_local(src, pats)
+            for d in need_dirs:
                 _ensure_remote_dir(sftp, f"{dst}/{d}")
             jobs = [(rel, size, mt, "up") for rel, (size, mt) in local_map.items()
                     if rel not in remote_map or remote_map[rel][0] != size
                     or abs(remote_map[rel][1] - mt) > 2]
         elif direction == "pull":
-            _walk_remote(sftp, src, pats, remote_map)
+            if snap.get("remote_files") is not None:
+                remote_map = {k: tuple(v) for k, v in snap["remote_files"].items()}
+                log(f"对端清单取自索引（{len(remote_map)} 个文件），没有连上去遍历对端")
+            else:
+                _walk_remote(sftp, src, pats, remote_map)
             _ensure_local_dir(dst)
-            _walk_local(dst, pats, local_map)
-            for d in _dirs_remote(sftp, src, pats):
+            if snap.get("local_files") is not None:
+                local_map = {k: tuple(v) for k, v in snap["local_files"].items()}
+            else:
+                _walk_local(dst, pats, local_map)
+            if snap.get("remote_dirs") is not None:
+                need_dirs = [d for d in snap["remote_dirs"] if d not in set(snap.get("local_dirs") or [])]
+            else:
+                need_dirs = _dirs_remote(sftp, src, pats)
+            for d in need_dirs:
                 _ensure_local_dir(os.path.join(dst, d))
             jobs = [(rel, size, mt, "down") for rel, (size, mt) in remote_map.items()
                     if rel not in local_map or local_map[rel][0] != size

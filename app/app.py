@@ -345,6 +345,8 @@ def default_config():
         # alpha155 索引加速：默认关，开了才用「本地索引 + 对端索引」替代全量遍历。
         # 关着的时候行为跟以前完全一样，出问题一键退回。
         "index_enabled": False,
+        "index_dir_cache": True,
+        "index_full_scan_hours": 6,
         "ui_diag": True,
         # 公网/安全（2.17.0）
         "console_local_only": True,
@@ -1797,10 +1799,23 @@ def index_local_scan(root, log=None, max_seconds=300):
         idx = index_db()
         if log:
             log("先把本机这棵树的索引更新一下…")
-        st = idx.scan(root, device=cfg.get("node_id") or "", max_seconds=max_seconds)
+        # 目录时间戳没变就跳过整棵子树：几十万文件时能从几十秒压到零点几秒。
+        # 代价是「文件被就地改写、父目录时间戳不变」这种情况要等下一次全量核对才发现，
+        # 所以隔一段时间（默认 6 小时）一定会老老实实逐文件扫一次。
+        use_cache = bool(cfg.get("index_dir_cache", True))
+        hours = float(cfg.get("index_full_scan_hours", 6) or 0)
+        if use_cache and hours > 0:
+            last_full = (idx.head(root) or {}).get("last_full") or 0
+            if not last_full or (time.time() - last_full) > hours * 3600:
+                use_cache = False
+        st = idx.scan(root, device=cfg.get("node_id") or "", max_seconds=max_seconds,
+                      dir_cache=use_cache)
         if log:
             log(f"索引就绪：{st['entries_total']} 个条目 / {st['bytes_total'] / 1048576:.1f}MB"
-                f"（扫了 {st['scanned_dirs']} 个目录，{st['elapsed']}s）")
+                f"（扫了 {st['scanned_dirs']} 个目录"
+                f"{'、跳过 ' + str(st['skipped_dirs']) + ' 个没动过的目录' if st['skipped_dirs'] else ''}"
+                f"，{st['elapsed']}s"
+                f"{'' if use_cache else '，这轮是逐文件全量核对'}）")
         return st
     except Exception as e:
         if log:
@@ -1840,7 +1855,7 @@ def peer_index_sync(peer, remote_root, log=None):
         return True, "cached"
     since, cursor, pages = cached.get("gen", 0), "", 0
     while True:
-        q = {"path": remote_root, "since": since, "limit": 5000}
+        q = {"path": remote_root, "since": since, "limit": 20000}
         if cursor:
             q["cursor"] = cursor
         d = _peer_http(peer, "/api/index/delta?" + urllib.parse.urlencode(q), timeout=120)
@@ -1856,10 +1871,33 @@ def peer_index_sync(peer, remote_root, log=None):
     return True, "synced"
 
 
-def index_plan(task, peer, direction, log=None):
-    """算这一轮要交给 rsync 看的清单。
+def index_refresh_peer(peer, remote_root):
+    """这一轮跑完，让对端顺手把自己的索引也更新一下（它本地扫，几乎不占带宽）。
 
-    返回 (files_from_path, stats)；any 为 None 表示这一轮走不了索引（退回全量）。
+    不刷新的话，对端快照会一直停在上一版：本轮已经传过去的文件下一轮还会被算成候选
+    （rsync 会判成「不用传」，但日志里的候选数会虚高）。
+    """
+    def _work():
+        try:
+            _peer_http(peer, "/api/index/scan?" + urllib.parse.urlencode({"path": remote_root}),
+                       timeout=900)
+        except Exception:
+            pass
+    threading.Thread(target=_work, daemon=True).start()
+
+
+def _files_from(idx, root, rels):
+    out_dir = str(CONFIG_DIR / "filesfrom")
+    return idx.slice_files(root, rels, slices=1, out_dir=out_dir)[0][0]
+
+
+def index_plan(task, peer, direction, log=None, want_snap=False):
+    """算这一轮要动的东西。
+
+    返回 (files_from_path, stats, snapshot)：
+      files_from：给 rsync 的 --files-from 清单（内置引擎那条路用不上，返回 None）
+      snapshot  ：给内置引擎的清单快照 {"local_files","local_dirs","remote_files","remote_dirs"}
+    两个都返回时由调用方各取所需；全 None 表示这一轮走不了索引，退回全量。
     """
     try:
         if direction == "push":
@@ -1869,31 +1907,45 @@ def index_plan(task, peer, direction, log=None):
             local_root = (task.get("dst") or "").rstrip("/")
             remote_root = (task.get("src") or "").rstrip("/")
         if not local_root or not remote_root:
-            return None, None
+            return None, None, None
         if not os.path.isdir(local_root):
-            return None, None
+            return None, None, None
         st = index_local_scan(local_root, log)
         if st is None:
-            return None, None
+            return None, None, None
         ok, why = peer_index_sync(peer, remote_root, log)
         if not ok:
             if log:
                 log(f"用不了对端索引（{why}），这一轮按老办法全量对比")
-            return None, None
+            return None, None, None
         idx = index_db()
         rels, stats = idx.candidates(local_root, peer["id"], remote_root, direction)
         if log:
             log(f"索引对比：本机 {stats['compared']} 个文件里，本轮需要动 {stats['need']} 个 / "
                 f"{stats['need_bytes'] / 1048576:.1f}MB")
-        if not rels:
-            return "__empty__", stats
-        out_dir = str(CONFIG_DIR / "filesfrom")
-        slices = idx.slice_files(local_root, rels, slices=1, out_dir=out_dir)
-        return slices[0][0], stats
+        if not want_snap:
+            # 没有候选也要写一份空清单：rsync 拿到空 --files-from 只空转一圈就收工
+            return _files_from(idx, local_root, rels), stats, None
+        lf, ld = idx.local_listing(local_root)
+        rf, rd = idx.peer_listing(peer["id"], remote_root)
+        _pats = [x.strip() for x in str(task.get("excludes") or "").splitlines() if x.strip()]
+        if _pats:
+            from sftp_sync import _is_excluded as _exc
+            lf = {k: v for k, v in lf.items() if not _exc(k, _pats)}
+            rf = {k: v for k, v in rf.items() if not _exc(k, _pats)}
+            ld = [d for d in ld if not _exc(d, _pats)]
+            rd = [d for d in rd if not _exc(d, _pats)]
+            rels = [r for r in rels if not _exc(r, _pats)]
+            stats["need"] = len(rels)
+            stats["need_bytes"] = sum(lf.get(r, (0, 0))[0] for r in rels)
+        snap = {"local_files": lf, "local_dirs": ld, "remote_files": rf, "remote_dirs": rd}
+        # 空清单也写一个空文件：rsync 拿到空 --files-from 只空转一圈就收工，
+        # 既不去遍历对端，也不会退回「全量对比」
+        return _files_from(idx, local_root, rels), stats, snap
     except Exception as e:
         if log:
             log(f"索引规划出错，这一轮按老办法全量对比：{e}")
-        return None, None
+        return None, None, None
 
 
 def peer_by_id(pid):
@@ -3954,22 +4006,29 @@ def run_task(task_id, manual=False):
             # 不再全树遍历；正确性仍由 rsync 自己判定。任何一步不成就静默退回全量。
             if (index_on() and peer is not None and not relay
                     and direction in ("push", "pull") and not task.get("delete")):
-                _fp, _ist = index_plan(task, peer, direction, lambda m: log_line(task_id, m))
-                if _fp:
+                _want_snap = any(_s.get("kind") == "sftp" for _s in steps)
+                _fp, _ist, _snap = index_plan(task, peer, direction,
+                                              lambda m: log_line(task_id, m), want_snap=_want_snap)
+                if _fp is not None or _snap:
                     if _ist:
                         status.update({"files_total": _ist["need"],
                                        "need_bytes": _ist["need_bytes"],
                                        "index_used": True})
                     _hit = 0
                     for _s in steps:
-                        _a = _s.get("args")
-                        if _s.get("kind") == "cmd" and _a and "rsync" in _a:
-                            _a.insert(_a.index("rsync") + 1, "--files-from=" + _fp)
+                        if _s.get("kind") == "sftp" and _snap:
+                            _s["task"]["_index"] = _snap      # 内置引擎：直接拿清单，不去遍历对端
                             _hit += 1
+                        _a = _s.get("args")
+                        if _s.get("kind") == "cmd" and _a and _fp and _fp != "__empty__":
+                            _i = next((k for k, x in enumerate(_a) if "rsync" in str(x)), None)
+                            if _i is not None and _fp:
+                                _a.insert(_i + 1, "--files-from=" + _fp)
+                                _hit += 1
                     if _hit:
-                        log_line(task_id, "这一轮走索引：只让 rsync 看候选清单里的文件")
+                        log_line(task_id, "这一轮走索引：对端不再整棵树遍历，只认候选清单")
                     else:
-                        log_line(task_id, "这条链路不是 rsync 命令，索引这轮没派上用场")
+                        log_line(task_id, "这条链路既不是内置引擎也不是 rsync，索引这轮没派上用场")
 
             # 一对多：同一次推送再抄一份到别的对端。只支持「推送」（拉取没有合并多源的意义）。
             _extras = _clean_extra_targets(task.get("extra_targets"))
@@ -4198,6 +4257,13 @@ def run_task(task_id, manual=False):
             if f1:
                 if total_size in ("0",) or _size_bytes(s1) > _size_bytes(total_size):
                     total_size = s1
+
+        if ok and status.get("index_used") and peer is not None and not relay:
+            # 这一轮是对端按索引算的：让它顺手更新自己的索引，
+            # 否则下一轮它还会说"这几个文件不一样"（rsync 判过就不传，但候选数会虚高）
+            _remote_root = (task.get("dst") if direction == "push" else task.get("src")) or ""
+            if _remote_root:
+                index_refresh_peer(peer, _remote_root.rstrip("/"))
 
         portable = bool(cfg.get("portable_mode"))
         if not ok and portable and last_code == 255 and fail_kind not in ("hostkey", "auth"):
@@ -5473,6 +5539,8 @@ def snapshot():
         "startup_state": startup_state.get("phase", "idle"),
         "progress_enabled": bool(cfg.get("progress_enabled", True)),
         "index_enabled": bool(cfg.get("index_enabled", False)),
+        "index_dir_cache": bool(cfg.get("index_dir_cache", True)),
+        "index_full_scan_hours": float(cfg.get("index_full_scan_hours", 6) or 6),
         "ui_diag": bool(cfg.get("ui_diag", True)),
         "console_local_only": bool(cfg.get("console_local_only", True)),
         "public_console_allowed": ALLOW_PUBLIC_CONSOLE,
@@ -7025,6 +7093,13 @@ class Handler(BaseHTTPRequestHandler):
                     cfg["progress_enabled"] = bool(d["progress_enabled"])
                 if "index_enabled" in d:
                     cfg["index_enabled"] = bool(d["index_enabled"])
+                if "index_dir_cache" in d:
+                    cfg["index_dir_cache"] = bool(d["index_dir_cache"])
+                if "index_full_scan_hours" in d:
+                    try:
+                        cfg["index_full_scan_hours"] = max(0.0, float(d["index_full_scan_hours"]))
+                    except Exception:
+                        pass
                 if isinstance(d.get("relay"), dict):
                     r = cfg.setdefault("relay", {})
                     if "dir" in d["relay"]:

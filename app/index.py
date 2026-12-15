@@ -94,6 +94,10 @@ class Index:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.executescript(SCHEMA)
+        try:
+            self.db.execute("ALTER TABLE trees ADD COLUMN last_full REAL NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
         self.db.commit()
 
     # ---------- 基础 ----------
@@ -105,10 +109,10 @@ class Index:
         t = self.tree(root)
         if not t:
             return {"root": root, "gen": 0, "entries": 0, "bytes": 0,
-                    "scanned_at": 0, "complete": 0}
+                    "scanned_at": 0, "complete": 0, "last_full": 0}
         return {"root": root, "gen": t["gen"], "entries": t["entries"],
                 "bytes": t["bytes"], "scanned_at": t["scanned_at"],
-                "complete": t["complete"]}
+                "complete": t["complete"], "last_full": t.get("last_full") or 0}
 
     def forget(self, root):
         with self.db:
@@ -131,107 +135,144 @@ class Index:
             raise NotADirectoryError(root)
         excludes = excludes or []
         started = time.time()
-        with self.db:
+        stats = {"gen": 0, "scanned_dirs": 0, "skipped_dirs": 0, "files": 0, "bytes": 0,
+                 "changed": 0, "deleted": 0}
+        cutoff = (started + max_seconds) if max_seconds else None
+        truncated = False
+
+        self.db.execute("PRAGMA synchronous=OFF")     # 这趟只写，不用每条等 fsync
+        with self.db:                       # 整趟一个事务（原来每个文件一次 commit，10 万文件要 34 秒）
             row = self.db.execute("SELECT gen FROM trees WHERE root=?", (root,)).fetchone()
             cur_gen = row["gen"] if row else 0
-            gen = cur_gen + 1          # 只是候选号，最后确认有变化才生效
+            gen = cur_gen + 1
             self.db.execute(
                 "INSERT INTO trees(root, device, gen, scanned_at, complete) VALUES(?,?,?,?,0) "
                 "ON CONFLICT(root) DO UPDATE SET device=excluded.device",
                 (root, device, gen, started))
-        stats = {"gen": gen, "scanned_dirs": 0, "skipped_dirs": 0, "files": 0, "bytes": 0,
-                 "changed": 0}
-        seen = set()          # 本轮见过的 rel（用来判墓碑）
-        cutoff = (started + max_seconds) if max_seconds else None
-        truncated = False
 
-        # 手写栈遍历：大目录深度用递归会栈溢出
-        stack = [""]
-        while stack:
-            rel = stack.pop()
-            if cutoff and time.time() > cutoff:
-                truncated = True
-                break
-            full = os.path.join(root, rel) if rel else root
-            try:
-                st = os.stat(full)
-            except OSError:
-                continue
-            old = self.db.execute("SELECT mtime FROM dirs WHERE root=? AND rel=?",
-                                  (root, rel)).fetchone() if dir_cache else None
-            if old and abs(old["mtime"] - st.st_mtime) < 1e-6:
-                # 目录没动过：整棵子树跳过，只把它标记为「本轮仍然存在」
-                stats["skipped_dirs"] += 1
-                seen.add(rel)
-                for r in self.db.execute(
-                        "SELECT rel FROM entries WHERE root=? AND rel LIKE ?",
-                        (root, (rel + "/%") if rel else "%")):
-                    seen.add(r["rel"])
-                continue
-            stats["scanned_dirs"] += 1
-            with self.db:
-                cur = self.db.execute("INSERT INTO dirs(root, rel, mtime, gen) VALUES(?,?,?,?) "
-                                "ON CONFLICT(root, rel) DO UPDATE SET mtime=excluded.mtime, gen=excluded.gen "
-                                "WHERE dirs.mtime<>excluded.mtime",
-                                (root, rel, st.st_mtime, gen))
-                stats["changed"] += 1 if cur.rowcount else 0
-                # 目录本身也是一条目（rsync 需要建目录）
-                self.db.execute("INSERT INTO entries(root, rel, size, mtime, ino, is_dir, gen) "
-                                "VALUES(?,?,?,?,?,1,?) ON CONFLICT(root, rel) DO UPDATE "
-                                "SET mtime=excluded.mtime, ino=excluded.ino, gen=excluded.gen "
-                                "WHERE entries.mtime<>excluded.mtime OR entries.ino<>excluded.ino",
-                                (root, rel, 0, st.st_mtime, st.st_ino, gen))
-            seen.add(rel)
-            try:
-                names = os.listdir(full)
-            except OSError:
-                continue
-            for name in names:
-                child_rel = f"{rel}/{name}" if rel else name
-                child = os.path.join(full, name)
-                if _excluded(child_rel, excludes):
-                    continue
+            def _layer(rel):
+                """把这一层已有的条目捞回来（含目录自身那条），一条 SQL 搞定。"""
+                out = {}
+                if rel:
+                    prefix, hi = rel + "/", rel + "0"
+                    rows = self.db.execute(
+                        "SELECT rel, size, mtime, ino, is_dir FROM entries WHERE root=? "
+                        "AND rel>=? AND rel<?", (root, prefix, hi))
+                    depth = prefix.count("/")
+                else:
+                    rows = self.db.execute(
+                        "SELECT rel, size, mtime, ino, is_dir FROM entries WHERE root=? "
+                        "AND rel<'1'", (root,))
+                    depth = 0
+                for r in rows:
+                    if r["rel"].count("/") == depth:
+                        out[r["rel"]] = r
+                me = self.db.execute("SELECT rel, size, mtime, ino, is_dir FROM entries "
+                                     "WHERE root=? AND rel=?", (root, rel)).fetchone()
+                if me:
+                    out[rel] = me
+                return out
+
+            stack = [""]
+            while stack:
+                rel = stack.pop()
+                if cutoff and time.time() > cutoff:
+                    truncated = True
+                    break
+                full = os.path.join(root, rel) if rel else root
                 try:
-                    cst = os.lstat(child)
+                    st = os.stat(full)
                 except OSError:
                     continue
-                if os.path.isdir(child) and not os.path.islink(child):
-                    stack.append(child_rel)
-                    continue
-                seen.add(child_rel)
-                stats["files"] += 1
-                stats["bytes"] += cst.st_size
-                with self.db:
-                    cur = self.db.execute(
+                old_dir = self.db.execute("SELECT mtime FROM dirs WHERE root=? AND rel=?",
+                                          (root, rel)).fetchone() if dir_cache else None
+                dir_same = bool(old_dir and abs(old_dir["mtime"] - st.st_mtime) < 1e-6)
+                if not dir_same:
+                    stats["scanned_dirs"] += 1
+                    had = _layer(rel)
+                    prev = had.get(rel)
+                    if not prev or abs(prev["mtime"] - st.st_mtime) > 1e-6 or not prev["is_dir"]:
+                        self.db.execute(
+                            "INSERT INTO entries(root, rel, size, mtime, ino, is_dir, gen) "
+                            "VALUES(?,?,?,?,?,1,?) ON CONFLICT(root, rel) DO UPDATE SET "
+                            "size=excluded.size, mtime=excluded.mtime, ino=excluded.ino, "
+                            "is_dir=1, gen=excluded.gen",
+                            (root, rel, 0, st.st_mtime, st.st_ino, gen))
+                        stats["changed"] += 1
+                    self.db.execute(
+                        "INSERT INTO dirs(root, rel, mtime, gen) VALUES(?,?,?,?) "
+                        "ON CONFLICT(root, rel) DO UPDATE SET mtime=excluded.mtime, gen=excluded.gen",
+                        (root, rel, st.st_mtime, gen))
+                else:
+                    stats["skipped_dirs"] += 1
+                    had = {}
+
+                # scandir 一次拿到本层所有名字（找子目录必须做，这部分省不掉）
+                head = full if full.endswith("/") else full + "/"
+                try:
+                    it = list(os.scandir(full))
+                except OSError:
+                    it = []
+                seen_here = set()
+                puts = []
+                for de in it:
+                    name = de.name
+                    child_rel = f"{rel}/{name}" if rel else name
+                    if excludes and _excluded(child_rel, excludes):
+                        continue
+                    if de.is_dir(follow_symlinks=False):
+                        stack.append(child_rel)
+                        continue
+                    if dir_same:
+                        continue                    # 这个目录没动过：文件就不用一个个 stat 了
+                    try:
+                        cst = de.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    child = head + name
+                    seen_here.add(child_rel)
+                    stats["files"] += 1
+                    stats["bytes"] += cst.st_size
+                    o = had.get(child_rel)
+                    if (o and o["size"] == cst.st_size and abs(o["mtime"] - cst.st_mtime) < 1e-6
+                            and o["ino"] == cst.st_ino and not o["is_dir"]):
+                        stats["unchanged"] = stats.get("unchanged", 0) + 1
+                        continue                # 没变：不动 gen，对端增量才不会虚高
+                    puts.append((root, child_rel, cst.st_size, cst.st_mtime, cst.st_ino, 0, gen))
+                if puts:
+                    self.db.executemany(
                         "INSERT INTO entries(root, rel, size, mtime, ino, is_dir, gen) "
-                        "VALUES(?,?,?,?,?,0,?) ON CONFLICT(root, rel) DO UPDATE SET "
-                        "size=excluded.size, mtime=excluded.mtime, ino=excluded.ino, gen=excluded.gen "
-                        "WHERE entries.size<>excluded.size OR entries.mtime<>excluded.mtime "
-                        "   OR entries.ino<>excluded.ino",
-                        (root, child_rel, cst.st_size, cst.st_mtime, cst.st_ino, gen))
-                    stats["changed"] += 1 if cur.rowcount else 0
-                if progress and stats["files"] % 5000 == 0:
+                        "VALUES(?,?,?,?,?,?,?) ON CONFLICT(root, rel) DO UPDATE SET "
+                        "size=excluded.size, mtime=excluded.mtime, ino=excluded.ino, "
+                        "is_dir=excluded.is_dir, gen=excluded.gen", puts)
+                    stats["changed"] += len(puts)
+
+                # 墓碑：这个目录动过时，才需要看有没有文件被删（目录没动必然没增删）
+                if had:
+                    gone = [k for k in had if k != rel and k not in seen_here and not had[k]["is_dir"]]
+                    if gone:
+                        self.db.executemany("DELETE FROM entries WHERE root=? AND rel=?",
+                                            [(root, k) for k in gone])
+                        self.db.executemany(
+                            "INSERT INTO tombs(root, rel, gen, at) VALUES(?,?,?,?) "
+                            "ON CONFLICT(root, rel) DO UPDATE SET gen=excluded.gen, at=excluded.at",
+                            [(root, k, gen, time.time()) for k in gone])
+                        stats["deleted"] = stats.get("deleted", 0) + len(gone)
+                        stats["changed"] += len(gone)
+                if progress and stats["files"] and stats["files"] % 50000 == 0:
                     progress(stats)
-        # 墓碑：本轮没见到的（截断时不判，免得多余墓碑）
-        if not truncated:
-            missing = [r["rel"] for r in self.db.execute(
-                "SELECT rel FROM entries WHERE root=? AND rel NOT LIKE '__deleted__%'", (root,))
-                if r["rel"] not in seen]
-            with self.db:
-                for rel_m in missing:
-                    self.db.execute("DELETE FROM entries WHERE root=? AND rel=?", (root, rel_m))
-                    self.db.execute("INSERT INTO tombs(root, rel, gen, at) VALUES(?,?,?,?) "
-                                    "ON CONFLICT(root, rel) DO UPDATE SET gen=excluded.gen, at=excluded.at",
-                                    (root, rel_m, gen, time.time()))
-                agg = self.db.execute(
-                    "SELECT COUNT(*) n, COALESCE(SUM(size),0) b FROM entries WHERE root=? AND is_dir=0",
-                    (root,)).fetchone()
-                final_gen = gen if (stats["changed"] or missing) else cur_gen
-                self.db.execute("UPDATE trees SET gen=?, scanned_at=?, entries=?, bytes=?, complete=? "
-                                "WHERE root=?",
-                                (final_gen, time.time(), agg["n"], agg["b"],
-                                 0 if truncated else 1, root))
-                stats["gen"] = final_gen
+
+            agg = self.db.execute(
+                "SELECT COUNT(*) n, COALESCE(SUM(size),0) b FROM entries WHERE root=? AND is_dir=0",
+                (root,)).fetchone()
+            final_gen = gen if (stats["changed"] or truncated) else cur_gen
+            self.db.execute("UPDATE trees SET gen=?, scanned_at=?, entries=?, bytes=?, complete=? "
+                            "WHERE root=?",
+                            (final_gen, time.time(), agg["n"], agg["b"],
+                             0 if truncated else 1, root))
+            if not dir_cache:       # 这一趟是逐文件真扫的，记下「上次全量」的时间
+                self.db.execute("UPDATE trees SET last_full=? WHERE root=?", (time.time(), root))
+            stats["gen"] = final_gen
         stats["elapsed"] = round(time.time() - started, 2)
         stats["bytes_total"] = self.head(root)["bytes"]
         stats["entries_total"] = self.head(root)["entries"]
@@ -288,44 +329,86 @@ class Index:
 
     # ---------- 算候选 ----------
     def candidates(self, root, peer_id, peer_root, direction="push", limit=0):
-        """我这边 vs 对端缓存，算出这一轮需要 rsync 去看的路径。
+        """我这边 vs 对端缓存，算出这一轮需要看的路径。
 
         direction=push：本机是源，要对端没有或不一样的
         direction=pull：对端是源，要本机没有或不一样的
-        返回 (rels, stats)。注意：这只是「候选」，最终由 rsync 逐个判定。
+        返回 (rels, stats)。注意：这只是「候选」，最终由 rsync / 引擎逐个判定。
+
+        两边都按 rel 排序做归并，比 JOIN 快得多（几十万条时差好几秒）。
         """
         if direction == "pull":
-            rows = self.db.execute(
-                "SELECT p.rel, p.size, p.mtime, p.is_dir, "
-                "       l.size AS lsize, l.mtime AS lmtime, l.rel AS lrel "
-                "FROM peer_entries p LEFT JOIN entries l "
-                "  ON l.root=? AND l.rel=p.rel "
-                "WHERE p.peer_id=? AND p.root=? AND p.is_dir=0",
-                (root, peer_id, peer_root)).fetchall()
+            qa = ("SELECT rel, size, mtime FROM peer_entries WHERE peer_id=? AND root=? AND is_dir=0 "
+                  "ORDER BY rel", (peer_id, peer_root))
+            qb = ("SELECT rel, size, mtime FROM entries WHERE root=? AND is_dir=0 ORDER BY rel", (root,))
         else:
-            rows = self.db.execute(
-                "SELECT l.rel, l.size, l.mtime, l.is_dir, "
-                "       p.size AS psize, p.mtime AS pmtime, p.rel AS prel "
-                "FROM entries l LEFT JOIN peer_entries p "
-                "  ON p.peer_id=? AND p.root=? AND p.rel=l.rel "
-                "WHERE l.root=? AND l.is_dir=0",
-                (peer_id, peer_root, root)).fetchall()
+            qa = ("SELECT rel, size, mtime FROM entries WHERE root=? AND is_dir=0 ORDER BY rel", (root,))
+            qb = ("SELECT rel, size, mtime FROM peer_entries WHERE peer_id=? AND root=? AND is_dir=0 "
+                  "ORDER BY rel", (peer_id, peer_root))
+        # 用元组而不是 Row 对象，并且成批取：50 万条能快好几倍
+        rf = self.db.row_factory
+        self.db.row_factory = None
+        try:
+            ca, cb = self.db.execute(*qa), self.db.execute(*qb)
+        finally:
+            self.db.row_factory = rf
+
+        def _next(cur):
+            batch = cur.fetchmany(20000)
+            return batch, 0
+
+        a_buf, ai = _next(ca)
+        b_buf, bi = _next(cb)
+
+        def more(buf, i, cur):
+            if i < len(buf):
+                return buf, i
+            nb = cur.fetchmany(20000)
+            return nb, 0
+
         need, need_bytes, seen = [], 0, 0
-        for r in rows:
+        while True:
+            a_buf, ai = more(a_buf, ai, ca)
+            if ai >= len(a_buf):
+                break
+            a_rel, a_size, a_mtime = a_buf[ai]
+            ai += 1
             seen += 1
-            if direction == "pull":
-                if r["lrel"] is None:
-                    need.append(r["rel"]); need_bytes += r["size"]; continue
-                if r["lsize"] != r["size"] or abs((r["lmtime"] or 0) - r["mtime"]) > MTIME_TOL:
-                    need.append(r["rel"]); need_bytes += r["size"]
-            else:
-                if r["prel"] is None:
-                    need.append(r["rel"]); need_bytes += r["size"]; continue
-                if r["psize"] != r["size"] or abs((r["pmtime"] or 0) - r["mtime"]) > MTIME_TOL:
-                    need.append(r["rel"]); need_bytes += r["size"]
+            while True:
+                b_buf, bi = more(b_buf, bi, cb)
+                if bi >= len(b_buf) or b_buf[bi][0] >= a_rel:
+                    break
+                bi += 1
+            b = b_buf[bi] if bi < len(b_buf) else None
+            if b is None or b[0] != a_rel:
+                need.append(a_rel); need_bytes += a_size
+            elif b[1] != a_size or abs((b[2] or 0) - (a_mtime or 0)) > MTIME_TOL:
+                need.append(a_rel); need_bytes += a_size
         if limit:
             need = need[:limit]
         return need, {"compared": seen, "need": len(need), "need_bytes": need_bytes}
+
+    # ---------- 给内置引擎用的快照 ----------
+    def local_listing(self, root):
+        """本机这棵树的文件与目录（给引擎替代 os.walk）。返回 ({rel:(size,mtime)}, [dirs])"""
+        files, dirs = {}, []
+        for r in self.db.execute("SELECT rel, size, mtime, is_dir FROM entries WHERE root=?", (root,)):
+            if r["is_dir"]:
+                dirs.append(r["rel"])
+            else:
+                files[r["rel"]] = (r["size"], r["mtime"])
+        return files, dirs
+
+    def peer_listing(self, peer_id, root):
+        """对端缓存的文件与目录。返回 ({rel:(size,mtime)}, [dirs])"""
+        files, dirs = {}, []
+        for r in self.db.execute("SELECT rel, size, mtime, is_dir FROM peer_entries "
+                                 "WHERE peer_id=? AND root=?", (peer_id, root)):
+            if r["is_dir"]:
+                dirs.append(r["rel"])
+            else:
+                files[r["rel"]] = (r["size"], r["mtime"])
+        return files, dirs
 
     def slice_files(self, root, rels, slices=1, out_dir="/tmp"):
         """按大小装箱把候选切成 N 片，写成 --files-from 清单，返回 [(path,bytes)]。"""
