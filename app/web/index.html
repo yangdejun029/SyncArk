@@ -832,13 +832,13 @@
         <div class="lead" style="margin:0 0 12px">WebDAV 是别人给地址的存储，网盘走 rclone 原生后端。这里只看状态，新增和改密码在设置里。</div>
     <div class="card">
       <h3>WebDAV 服务器 <span class="pill gray" id="connDavN">0 台</span>
-        <button class="btn" style="margin-left:auto" onclick="gotoStorage()">去设置里加 / 测</button></h3>
+        <button class="btn" style="margin-left:auto" onclick="gotoStorageDetail('dav')">去设置里加 / 测</button></h3>
       <div class="hint" style="margin:-4px 0 10px">群晖、飞牛、Alist、Nextcloud 这类「给了地址和账号」的存储。这里只看状态，新增和改密码在设置里。</div>
       <div id="connDav"></div>
     </div>
     <div class="card">
       <h3>网盘 <span class="pill gray" id="connCldN">0 个</span>
-        <button class="btn" style="margin-left:auto" onclick="gotoStorage()">去设置里加 / 管</button></h3>
+        <button class="btn" style="margin-left:auto" onclick="gotoStorageDetail('cloud')">去设置里加 / 管</button></h3>
       <div class="hint" style="margin:-4px 0 10px">走 rclone 直连的那一类（OneDrive、S3、PikPak…）。阿里云盘、百度网盘、115 这类 rclone 没有原生支持，先用 OpenList 转成 WebDAV，再到「WebDAV」里添加。这里只看配了哪些，授权和测试在设置里。</div>
       <div id="connCloud"></div>
     </div>
@@ -899,7 +899,7 @@
         <div class="logbar">
           <input id="histAllQ" placeholder="搜任务名、错误、文件名" style="flex:1;min-width:160px" oninput="renderHistAll()">
           <label class="switch" style="gap:6px"><input type="checkbox" id="histAllFail" onchange="renderHistAll()" style="width:auto"><span>只看失败</span></label>
-          <label class="switch" style="gap:6px"><input type="checkbox" id="histAllFiles" style="width:auto"><span>列出文件</span></label>
+          <label class="switch" style="gap:6px"><input type="checkbox" id="histAllFiles" onchange="renderHistAll()" style="width:auto"><span>列出文件</span></label>
         </div>
         <div class="hint" id="histAllStat" style="margin:0 0 8px">加载中…</div>
         <div id="histAllBody"></div>
@@ -973,7 +973,7 @@
       <h3>访问与安全 <span class="saved" id="svSec"></span></h3>
       <div class="hint" style="margin:-6px 0 12px">谁可以打开控制台、配对码怎么用。跟同步快慢无关。</div>
       <div class="switch" style="margin-bottom:6px">
-        <input type="checkbox" id="setLocalOnly" onchange="saveSec()"><label for="setLocalOnly">只允许内网 / VPN 访问控制台（公网地址直接拒绝）</label>
+        <input type="checkbox" id="setLocalOnly" onchange="toggleLocalOnly()"><label for="setLocalOnly">只允许内网 / VPN 访问控制台（公网地址直接拒绝）</label>
       </div>
       <div class="hint" id="localOnlyHint">局域网地址、Tailscale / WireGuard 隧道地址（含 100.64/10 段）都算内网。公网 IP 打开控制台会看到一页说明。同步走的 SSH 端口不受影响。</div>
       <div class="switch" style="margin:16px 0 6px">
@@ -1038,7 +1038,7 @@
       <div class="switch" style="margin-bottom:6px">
         <input type="checkbox" id="setStartup" onchange="saveMobile(true)"><label for="setStartup">开机即同步：插电开机后，一发现对端上线就先跑一轮</label>
       </div>
-      <label class="field" style="margin:8px 0 14px"><span>开机后等几秒再开始找对端（等网络起来）</span><input id="setStartDelay" value="15" onchange="saveMobile(true)"></label>
+      <label class="field" style="margin:8px 0 14px"><span>开机后等几秒再开始找对端（等网络起来）</span><input id="setStartDelay" type="number" min="0" max="300" value="15" onchange="saveMobile(true)"></label>
       <div class="switch" style="margin-bottom:14px">
         <input type="checkbox" id="setPortable" onchange="saveMobile(true)"><label for="setPortable">便携模式：找不到对端时不报错、不刷日志、不发离线提醒，只显示「等待上线」</label>
       </div>
@@ -1251,7 +1251,7 @@
       </div>
       <div class="mono" id="insHubCmd" style="white-space:pre-wrap;word-break:break-all;margin-top:8px"></div>
       <div class="row" style="margin-top:8px">
-        <button class="btn primary" onclick="copyText($('insHubCmd').textContent);toast('总舵命令复制好了')">复制这条命令</button>
+        <button class="btn primary" onclick="copyText($('insHubCmd').textContent,'总舵命令复制好了')">复制这条命令</button>
       </div>
       <div class="hint">跑完打开 <code>http://这台机器的IP:18443</code> 登录。进「添加设备」拿 6 位数字码，再到每台设备上开同舟：设置 → 总舵，填地址和码即可。设备只向外出站，总舵不需要连得上设备。</div>
       <div class="hint">有公网 IP 就把路由器的 18443 映射到这台机器，配一条动态域名，外面用 <code>https://你的域名:18443</code> 打开；证书走 DNS 方式签发，不占 80/443。</div>
@@ -1740,7 +1740,22 @@ function setGroup(gid, noScroll){
 
 /* 兼容旧调用：参数既可以是分组 id，也可以是卡片 id */
 function jumpTo(id){
-  const g = SET_GROUPS.find(x => x.id === id) || SET_GROUPS.find(x => x.cards.includes(id));
+  // 点到某一组里的具体卡片（比如 tileClick('cloud') 要跳到「功能模块」那一段）：
+  // 以前只会 setGroup 滚回设置页顶部，用户还得自己往下翻一整页
+  const card = SET_GROUPS.find(x => x.cards.includes(id));
+  if (card){
+    setGroup(card.id, true);
+    const cel = $(id);
+    if (cel){
+      cel.hidden = false;
+      requestAnimationFrame(()=>{
+        const y = cel.getBoundingClientRect().top + window.scrollY - 78;
+        window.scrollTo({top: Math.max(0, y), behavior:'smooth'});
+      });
+    }
+    return;
+  }
+  const g = SET_GROUPS.find(x => x.id === id);
   if (g){ setGroup(g.id); return; }
   const el = $(id);
   if (el){ el.hidden = false; el.scrollIntoView({behavior:'smooth', block:'start'}); }
@@ -1770,8 +1785,8 @@ let visibleTasks = [];           // 当前筛选/搜索后列表里可见的任�
 function toggleDetail(id){ openCards.has(id) ? openCards.delete(id) : openCards.add(id); refresh(); }
 let taskQuery = '';
 function onTaskSearch(){ taskQuery = ($('taskSearch').value||'').trim().toLowerCase(); refresh(); }
-function copyText(txt){
-  const done = ()=>toast('已复制');
+function copyText(txt, okMsg){
+  const done = ()=>toast(okMsg || '已复制');
   if (navigator.clipboard && window.isSecureContext){
     navigator.clipboard.writeText(txt).then(done, fallback);
   } else fallback();
@@ -1803,7 +1818,41 @@ function askConfirm(opts){
     askWord = askWord;
   });
 }
+/* 输入框式弹窗：口令、地址这类要用户敲一段字的场景，别再用原生 prompt
+   （原生 prompt 在手机浏览器、内嵌 WebView、自动化里会被拦掉甚至把整页卡住） */
+let askPromptResolve = null;
+function askPrompt(opts){
+  return new Promise(res=>{
+    askPromptResolve = res;
+    $('askTitle').textContent = opts.title || '请输入';
+    $('askText').innerHTML = opts.text || '';
+    askWord = '';
+    const w = $('askWord');
+    $('askWordWrap').style.display = '';
+    $('askWordHint').textContent = opts.hint || '';
+    w.type = opts.password ? 'password' : 'text';
+    w.placeholder = opts.placeholder || '';
+    w.value = opts.value || '';
+    const ok = $('askOk');
+    ok.textContent = opts.ok || '确定';
+    ok.className = 'btn ' + (opts.danger ? 'danger' : 'primary');
+    ok.disabled = false;
+    $('askMask').classList.add('on');
+    setTimeout(()=>{ w.focus(); if (opts.selectAll) w.select(); }, 60);
+  });
+}
 function askClose(v){
+  if (askPromptResolve){
+    const r = askPromptResolve; askPromptResolve = null;
+    const w = $('askWord');
+    const val = w.value;
+    $('askMask').classList.remove('on');
+    w.type = 'text'; w.placeholder = ''; w.value = '';
+    $('askWordHint').textContent = '';
+    $('askWordWrap').style.display = 'none';
+    if (r) r(v ? val : null);
+    return;
+  }
   if (v && askWord && $('askWord').value.trim() !== askWord){ toast('先把确认文字打对', 'err'); return; }
   $('askMask').classList.remove('on');
   const r = askResolve; askResolve = null; askWord = '';
@@ -2178,7 +2227,7 @@ function renderConnStorage(){
           <button class="btn ghost" style="margin-left:auto" onclick="testDavFromConn('${x.id}')">试连</button></div>
         <div class="s">${esc(x.url||'')}${x.user?' · '+esc(x.user):''}</div>${why}</div>`;
     }).join('') : `<div class="empty">还没配 WebDAV
-      <div class="cta" style="margin-top:8px"><button class="btn primary" onclick="gotoStorage()">去设置里加一台</button></div></div>`);
+      <div class="cta" style="margin-top:8px"><button class="btn primary" onclick="gotoStorageDetail('dav')">去设置里加一台</button></div></div>`);
   }
 
   const c = S.cloud || {};
@@ -2195,10 +2244,10 @@ function renderConnStorage(){
       : `<div class="hint" style="margin:0 0 8px;color:var(--red)">● 这个镜像里 rclone 不可用，网盘同步用不了</div>`;
     $('connCloud').innerHTML = head + (remotes.length ? remotes.map(r=>`
       <div class="item"><div class="t">${esc(r)} <span class="pill gray">已配置</span>
-        <button class="btn ghost" style="margin-left:auto" onclick="gotoStorage()">管理</button></div>
+        <button class="btn ghost" style="margin-left:auto" onclick="gotoStorageDetail('cloud')">管理</button></div>
         <div class="s">网盘上的路径形式：<code>${esc(r)}:目录</code></div></div>`).join('')
       : `<div class="empty">还没配网盘（OneDrive、S3 这类填参数就能用；阿里云盘、百度网盘先用 OpenList 转 WebDAV）
-          <div class="cta" style="margin-top:8px"><button class="btn primary" onclick="gotoStorage()">去设置里看看</button></div></div>`);
+          <div class="cta" style="margin-top:8px"><button class="btn primary" onclick="gotoStorageDetail('cloud')">去设置里看看</button></div></div>`);
   }
 }
 
@@ -2231,9 +2280,13 @@ function renderDiskPane(){
   if (!module_on_removable()){
     $('diskN').textContent = '模块未开';
     list.innerHTML = `<div class="empty">「可移动介质」模块还没打开
-      <div class="cta" style="margin-top:8px"><button class="btn primary" onclick="showTab('settings')">去设置里打开</button></div></div>`;
+      <div class="cta" style="margin-top:8px"><button class="btn primary" onclick="gotoStorage()">去设置里打开</button></div></div>`;
     $('diskAgentState').textContent = '—';
-    $('diskAgent').innerHTML = '';
+    // 模块没开也要给个明确的下一步，而且直接落到「功能模块」那一格，别让人在设置页里翻
+    // 上一张卡片已经给了「去设置里打开」，这里不再放第二个一样的按钮
+    $('diskAgent').innerHTML = `<div class="item">
+        <div class="s">打开「可移动介质」之后，这里会出现装代理的那一条命令，点一下就能复制。</div>
+      </div>`;
     return;
   }
   const vols = (S.volumes || S.agent_volumes || []);
@@ -2249,7 +2302,7 @@ function renderDiskPane(){
       <div class="s">${esc(v.mountpoint)}${v.writable ? '' : ' · 只读'}${v.exists === false ? ' · 挂载点容器里看不到，需要 bind mount 进来' : ''}</div>
     </div>`).join('')
     : `<div class="empty">现在没插盘。插上一块，几秒内就会出现在这里。
-        <div class="cta" style="margin-top:8px"><button class="btn" onclick="showTab('settings')">看怎么让容器认到盘</button></div></div>`;
+        <div class="cta" style="margin-top:8px"><button class="btn" onclick="showTab('settings');setTimeout(()=>{try{setGroup('inst')}catch(e){}},60)">看怎么让容器认到盘</button></div></div>`;
 
   const online = !!ag.online;
   $('diskAgentState').textContent = online ? '在线' : '没跑';
@@ -2258,7 +2311,9 @@ function renderDiskPane(){
         <div class="s">插拔盘由它上报，识别比容器自己看更准。</div></div>`
     : `<div class="item"><div class="t">● 代理没装<span class="hint" style="margin:0 0 0 auto">容器自己在看盘（${vols.length} 个）</span></div>
         <div class="s">想要「插上就认出来」更稳，尤其是 Windows 或盘不自动挂载的机器，装一下代理。</div>
-        <div class="cta" style="margin-top:8px"><button class="btn" onclick="showTab('settings');setTimeout(()=>{try{setGroup('inst')}catch(e){}},60)">安装命令</button></div></div>`;
+        <div class="cta" style="margin-top:8px"><button class="btn primary" onclick="insAgentCmd()">复制安装命令</button>
+          <button class="btn" onclick="showTab('settings');setTimeout(()=>{try{setGroup('inst')}catch(e){}},60)">看图文步骤</button></div>
+        <div class="s" style="margin-top:6px">复制后在 NAS 本机粘一条就装好，自动开机自启。</div></div>`;
 }
 
 function goPhoneSettings(){
@@ -2270,7 +2325,8 @@ async function copyMobileLink(){
   const u = mobileUrl();
   if (!u) return toast('手机上传还没开启，先去「设备与存储 → 手机上传」打开');
   try{ await navigator.clipboard.writeText(u); toast('上传链接已复制，发给手机就能用'); }
-  catch(e){ prompt('复制这个链接给手机：', u); }
+  catch(e){ askPrompt({title:'复制不了，手动选', ok:'知道了',
+    text:'浏览器不让自动写剪贴板，长按下面这行自己复制。', hint:'上传链接', value:u, selectAll:true}); }
 }
 
 /* 任务中心里的手机上传：只放「开了没、落到哪、最近传的几批」，
@@ -2464,7 +2520,8 @@ function copyMobileUrl(){
 }
 
 async function resetMobileToken(){
-  if (!confirm('换令牌后，已经发出去的二维码和链接会立刻失效，手机要重新扫。继续吗？')) return;
+  if (!await askConfirm({title:'换手机上传令牌', danger:true, ok:'换掉',
+      text:'换令牌后，已经发出去的二维码和链接会立刻失效，手机要重新扫。'})) return;
   const r = await api('/api/m/token/reset', {});
   if (!r.ok) return toast(r.error || '换不了');
   toast('换了，旧链接已经失效');
@@ -2488,6 +2545,20 @@ async function testDavFromConn(id){
 function gotoStorage(){
   showTab('settings');
   setTimeout(()=>jumpTo('s-modules'), 120);
+}
+
+/* 网盘 / WebDAV 的明细折叠在「功能模块」卡片里，「去加 / 管」要把人送到那一格并且摊开 */
+function gotoStorageDetail(which){
+  showTab('settings');
+  setTimeout(()=>{
+    jumpTo('s-modules');
+    setTimeout(()=>{
+      const f = which === 'dav' ? $('davFold') : $('cloudFold');
+      if (!f) return;
+      f.open = true;
+      if (f.scrollIntoView) f.scrollIntoView({block:'start', behavior:'smooth'});
+    }, 240);
+  }, 120);
 }
 
 /* 网盘：rclone 装没装、配了几个远端、怎么加 */
@@ -3191,6 +3262,11 @@ function insRebuild(silent){
   const run = $('insCmd'), yml = $('insYml');
   if (run) run.textContent = insRunCmd();
   if (yml) yml.textContent = insCompose();
+  // 第 2 步「打开它」里的地址也要跟着端口走，否则按新端口装完照旧地址打不开
+  if ($('insNewUrl')) {
+    const {port} = insState();
+    $('insNewUrl').textContent = `http://${S.ip || location.hostname}:${port}`;
+  }
   if (!silent) toast('已按现在的参数重算');
 }
 
@@ -3241,15 +3317,13 @@ function insPick(k, silent){
 }
 
 function copyInsCmd(){
-  copyText(insRunCmd());
-  toast('命令复制好了，到那台机器上粘贴执行');
+  copyText(insRunCmd(), '命令复制好了，到那台机器上粘贴执行');
 }
 
 function insShowCompose(){
   const c = $('insYml');
   if (c){ c.scrollIntoView({behavior:'smooth', block:'center'}); }
-  copyText(insCompose());
-  toast('compose 已复制，粘进 docker-compose.yml 后执行 docker compose up -d');
+  copyText(insCompose(), 'compose 已复制，粘进 docker-compose.yml 后执行 docker compose up -d');
 }
 
 function insDownload(){
@@ -3259,6 +3333,7 @@ function insDownload(){
   a.download = 'docker-compose.yml';
   a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href), 3000);
+  toast('docker-compose.yml 已下载');
 }
 
 async function insAgentCmd(){
@@ -3266,8 +3341,7 @@ async function insAgentCmd(){
   const port = S.web_port || 18089;
   const cmd = `curl -fsSL http://${S.ip || location.hostname}:${port}/agent/install.sh | sudo sh -s -- --url http://127.0.0.1:${port} --token ${S.agent_token || '<先取令牌>'}`;
   if ($('insAgent')) $('insAgent').textContent = cmd;
-  copyText(cmd);
-  toast('探针安装命令已复制');
+  copyText(cmd, '探针安装命令已复制，去 NAS 本机粘一下');
 }
 
 /* 主机代理：状态、token、认到的卷。卷那一行右边直接可以建任务 */
@@ -3374,8 +3448,7 @@ async function copyAgentInstall(){
   if (!S.agent_token) return toast('取不到令牌，先确认已登录');
   const el = $('agentCmd');
   if (el) el.textContent = agentInstallCmd();
-  copyText(agentInstallCmd());
-  toast('命令复制好了，到宿主机上粘贴执行');
+  copyText(agentInstallCmd(), '命令复制好了，到宿主机上粘贴执行');
 }
 
 async function loadAgentToken(){
@@ -3493,6 +3566,11 @@ async function onbGo(where){
 }
 
 /* ---------- 登录/刷新 ---------- */
+// 界面偏好：这些按钮在列表/弹窗里是动态重建的，所以每次重建后都要再刷一遍
+function applyUiPrefs(){
+  document.querySelectorAll('.diagBtn').forEach(b=>{ b.style.display = (S.ui_diag === false) ? 'none' : ''; });
+  document.querySelectorAll('.browseBtn').forEach(b=>{ b.style.display = (S.ui_browse === false) ? 'none' : ''; });
+}
 async function refresh(){
   if (authWall) return;          // 没登录就别再打接口了，登录成功后会自己刷一次
   S = await api('/api/state');
@@ -3555,8 +3633,7 @@ async function refresh(){
     $('setAuth').checked = false; $('setAuth').disabled = true;
     $('authHint').textContent = '当前容器设了 DISABLE_AUTH=1，登录被强制关闭。去掉这个环境变量并重启才会生效。';
   }
-  document.querySelectorAll('.diagBtn').forEach(b=>{ b.style.display = (S.ui_diag === false) ? 'none' : ''; });
-  document.querySelectorAll('.browseBtn').forEach(b=>{ b.style.display = (S.ui_browse === false) ? 'none' : ''; });
+  applyUiPrefs();
   if (document.activeElement !== $('setOfflineHours')) $('setOfflineHours').value = nf.offline_hours || 24;
   if (document.activeElement !== $('setFailStreak')) $('setFailStreak').value = nf.fail_threshold || 3;
   $('setLocalOnly').checked = S.console_local_only !== false;
@@ -3821,6 +3898,7 @@ async function refresh(){
       </div>
     </div>`;
   }).join('') : emptyHtml();
+  applyUiPrefs();
   document.querySelectorAll('[data-copy]').forEach(b=>{ b.onclick = ()=>copyText(b.dataset.copy); });
   updateBatchBar();
 
@@ -3999,7 +4077,16 @@ function renderHistAll(){
   if (q) list.forEach(({i}) => histAllOpen.add(i));
   if (!list.length){ el.innerHTML = `<div class="empty">没有匹配的记录</div>`; return; }
   const p2 = n => String(n).padStart(2,'0');
-  el.innerHTML = list.map(({e,i})=>{
+  // 勾了「列出文件」但这些轮次压根没记明细时，得说一句，不然看起来像点了没反应
+  const anyItems = list.some(({e}) => (e.items || []).length);
+  const filesTip = (withFiles && !anyItems)
+    ? `<div class="hint" style="margin:0 0 10px;color:var(--amber)">这几轮都没记文件明细，所以列不出来。要能看到具体文件，去对应任务的「③ 高级设置 → 记录每轮文件明细」打开，下一轮才会开始记。</div>`
+    : '';
+  const curTaskSel = $('histAllTask');
+  const curTaskId = curTaskSel ? curTaskSel.value : '__all__';
+  const curTaskName = (curTaskSel && curTaskId !== '__all__' && curTaskSel.selectedOptions[0])
+    ? curTaskSel.selectedOptions[0].text : '';
+  el.innerHTML = filesTip + list.map(({e,i})=>{
     const t = new Date((e.t0||0)*1000);
     const when = `${p2(t.getMonth()+1)}-${p2(t.getDate())} ${p2(t.getHours())}:${p2(t.getMinutes())}`;
     const dur = e.dur >= 60 ? `${Math.floor(e.dur/60)} 分 ${e.dur%60} 秒` : `${e.dur||0} 秒`;
@@ -4009,7 +4096,7 @@ function renderHistAll(){
     const more = (e.items_total||0) > items.length ? `<div class="op">…另有 ${e.items_total - items.length} 个未列出</div>` : '';
     const files = (withFiles || op) && items.length
       ? `<div class="files">${items.map(x=>`<div><span class="op">${esc(x.op||'')}</span>${esc(x.path||'')}</div>`).join('')}${more}</div>` : '';
-    const head = e.task_name || e.task_id || '—';
+    const head = e.task_name || curTaskName || e.task_id || '—';
     return `<div class="hrow" onclick="histAllToggle(${i})">
       <div class="top">${when} ${ok}
         <span style="font-weight:600">${esc(head)}</span>
@@ -4035,10 +4122,32 @@ function closeHistRun(){
 function closeHistEdit(){
   const id = histTask;
   $('histMask').classList.remove('on');
-  if (id) openTask(id);
+  if (!id) return;
+  openTask(id);
+  // 「去打开文件明细」要把人直接送到那个开关上：
+  // 它在 ③ 高级设置里，默认收起，只弹窗不改折叠状态的话用户还是找不着
+  setAdv(true);
+  const row = $('fHist');
+  if (!row) return;
+  const box = row.closest('.switch') || row.closest('label') || row.parentElement;
+  setTimeout(()=>{
+    if (box){
+      if (box.scrollIntoView) box.scrollIntoView({block:'center', behavior:'smooth'});
+      box.style.transition = 'background .3s';
+      box.style.background = 'rgba(255,205,86,.22)';
+      setTimeout(()=>{ box.style.background = ''; }, 1900);
+    }
+  }, 140);
 }
 function toggleHist(i){ histOpen.has(i) ? histOpen.delete(i) : histOpen.add(i); renderHistory(); }
-function exportHistory(){ if (histTask) window.open('/api/history/export?task=' + encodeURIComponent(histTask), '_blank'); }
+function exportHistory(){
+  if (!histTask) return;
+  const a = document.createElement('a');
+  a.href = '/api/history/export?task=' + encodeURIComponent(histTask);
+  a.download = '';
+  document.body.appendChild(a); a.click(); a.remove();
+  toast('正在导出这一轮的历史明细');
+}
 async function clearHistory(){
   if (!await askConfirm({title:'清空历史', ok:'清空',
       text:'清空这个任务的历史记录？只删本机记录，不影响已经同步过去的文件。'})) return;
@@ -4215,10 +4324,14 @@ function openTask(id, fromVolume){
     if (t && t.peer_id) $('fPeer').value = t.peer_id;
     $('fPeerDst').value = (t && (t.dst_kind === 'cloud' || t.dst_kind === 'webdav')) ? t.dst_kind : 'local';
   }
-  if (volMode && !t) $('fPeer').value = LOCAL_PEER;   // 盘搬到自己电脑是最常见用法
-  else if ((cloudMode || davMode) && !t) $('fPeer').value = LOCAL_PEER;  // 网盘/WebDAV 默认先拉回本机
-  else if (!peers.length) $('fPeer').value = LOCAL_PEER;   // 还没配设备时，默认从本机内部试起
-  else $('fPeer').value = peers[0].id;   // 有设备就默认选它，否则"方向"会被本机搬运的表单藏起来
+  // 这些默认值只给「新建」用：编辑时上面已经按任务自己的配置回填好了，
+  // 再套一遍会把「本机 → 本机」的任务悄悄改成「从第一个对端拉」（原来就会这样，改都别改就变味）
+  if (!t){
+    if (volMode) $('fPeer').value = LOCAL_PEER;   // 盘搬到自己电脑是最常见用法
+    else if (cloudMode || davMode) $('fPeer').value = LOCAL_PEER;  // 网盘/WebDAV 默认先拉回本机
+    else if (!peers.length) $('fPeer').value = LOCAL_PEER;   // 还没配设备时，默认从本机内部试起
+    else $('fPeer').value = peers[0].id;   // 有设备就默认选它，否则"方向"会被本机搬运的表单藏起来
+  }
   onDirChange();
   onPeerChange(true);
   if (t && (t.dst_kind === 'cloud' || t.dst_kind === 'webdav')){
@@ -4453,13 +4566,23 @@ async function loadHub(){
     $('hubOverride').checked = !!d.local_override;
   }catch(e){ $('hubNow').textContent = '读不到总舵状态：' + e; }
 }
+/* 总舵连不上时后端给的是 Python 异常原文，翻成人话再给用户看 */
+function hubErrText(e){
+  const s = String(e || '');
+  if (/Connection refused/i.test(s)) return '连不上总舵：地址或端口没人听（端口填错，或者总舵没起来）';
+  if (/timed out|Timeout/i.test(s)) return '连不上总舵：连接超时（网络不通，或被防火墙 / 安全组挡住）';
+  if (/Name or service not known|nodename|getaddrinfo|NameResolution/i.test(s))
+    return '总舵地址解析不了：检查域名有没有写错、机器能不能上网';
+  if (/certificate|SSL|CERT/i.test(s)) return 'HTTPS 证书没通过校验：域名和证书对不上，或证书过期了';
+  return s || '加入失败';
+}
 async function hubJoin(){
   const url = ($('hubUrl').value || '').trim();
   const code = ($('hubCode').value || '').trim();
-  if(!url || !code){ alert('总舵地址和入网码都要填'); return; }
+  if(!url || !code){ toast('总舵地址和入网码都要填', 'err'); return; }
   const r = await (await fetch('/api/hub/join',{method:'POST',headers:{'Content-Type':'application/json'},
     body: JSON.stringify({url, code})})).json();
-  if(!r.ok){ alert(r.error || '加入失败'); return; }
+  if(!r.ok){ toast(hubErrText(r.error), 'err'); return; }
   $('hubCode').value = '';
   $('svHub').textContent = '已加入 ' + (r.hub_name || '总舵');
   setTimeout(()=>{ $('svHub').textContent = ''; }, 3000);
@@ -4469,20 +4592,21 @@ async function hubSetMode(){
   const mode = $('hubMode').value;
   const r = await (await fetch('/api/hub/mode',{method:'POST',headers:{'Content-Type':'application/json'},
     body: JSON.stringify({mode})})).json();
-  if(!r.ok){ alert(r.error || '改不了'); loadHub(); return; }
+  if(!r.ok){ toast(r.error || '改不了', 'err'); loadHub(); return; }
   $('svHub').textContent = '托管级别已改为 ' + mode;
   setTimeout(()=>{ $('svHub').textContent = ''; }, 3000);
 }
 async function hubOverride(on){
   const r = await (await fetch('/api/hub/override',{method:'POST',headers:{'Content-Type':'application/json'},
     body: JSON.stringify({on})})).json();
-  if(!r.ok){ alert(r.error || '操作失败'); loadHub(); return; }
+  if(!r.ok){ toast(r.error || '操作失败', 'err'); loadHub(); return; }
   $('svHub').textContent = on ? '已本地接管' : '已解除接管';
   setTimeout(()=>{ $('svHub').textContent = ''; }, 3000);
   loadHub();
 }
 async function hubLeave(){
-  if(!confirm('断开这台设备与总舵的连接？本机任务照常跑。')) return;
+  if(!await askConfirm({title:'断开总舵', ok:'断开', danger:true,
+      text:'断开这台设备与总舵的连接？本机任务照常跑。'})) return;
   await fetch('/api/hub/leave',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
   loadHub();
 }
@@ -4535,9 +4659,12 @@ async function diagTask(id){
         ${(!x.ok && x.fix)?`<div class="hint" style="margin:2px 0 0;color:var(--red)">${esc(x.fix)}</div>`:''}
       </div>
     </div>`).join('') + (r.hint ? `<div class="hint" style="margin:12px 0 0;color:var(--red)">${esc(r.hint)}</div>` : '');
-  $('diagFix').style.display = (r.kind === 'hostkey') ? '' : 'none';
-  $('diagRepair').style.display = (r.need_repair || r.kind === 'auth') ? '' : 'none';
-  $('diagRemoteFix').style.display = r.can_fix ? '' : 'none';
+  // 本机 → 本机（不绑对端）的任务没有 SSH 这回事，三个"修对端"的按钮一起收起来，
+  // 否则点了只会弹「先填对方概览页上的配对码」，让人以为坏了
+  const noPeer = !diagPeerId;
+  $('diagFix').style.display = (!noPeer && r.kind === 'hostkey') ? '' : 'none';
+  $('diagRepair').style.display = (!noPeer && (r.need_repair || r.kind === 'auth')) ? '' : 'none';
+  $('diagRemoteFix').style.display = (!noPeer && r.can_fix) ? '' : 'none';
 }
 
 async function trustNewHostKey(taskId, peerId){
@@ -4994,34 +5121,61 @@ async function delChan(id){
 }
 
 async function saveMobile(silent){
+  const wantDelay = parseInt($('setStartDelay').value || '15', 10);
+  const delay = Math.max(0, Math.min(300, isNaN(wantDelay) ? 15 : wantDelay));
   const r = await api('/api/settings', {startup_sync: $('setStartup').checked,
-                                        startup_delay: parseInt($('setStartDelay').value || '15', 10),
+                                        startup_delay: delay,
                                         portable_mode: $('setPortable').checked});
   if (!r.ok) return toast('保存失败');
-  toast(silent ? '已保存' : '已保存');
+  toast(delay !== wantDelay ? ('等待时间只能是 0~300 秒，已按 ' + delay + ' 保存') : '已保存');
   refresh();
 }
-async function saveSec(){
-  const wantLocal = $('setLocalOnly').checked;
-  if (wantLocal && !await askConfirm({title:'只允许内网访问', ok:'打开', danger:false,
-      text:'打开后，从公网 IP 打开这个控制台会直接被拒绝，只留内网和 VPN（含 Tailscale）。同步走的 SSH 端口不受影响。'})) {
-    $('setLocalOnly').checked = false;
-    return;
-  }
+async function saveSec(over){
+  // 注意：这里的确认只在用户真的去点「只允许内网」时弹（见 toggleLocalOnly），
+  // 否则改带宽、并发数这些无关字段也会被一个「只允许内网访问」的确认框拦住。
+  // over.localOnly 用于「确认框停留期间被 3 秒刷新把勾冲掉」的情况下仍然按用户点的值保存。
+  const wantLocal = (over && typeof over.localOnly === 'boolean') ? over.localOnly : $('setLocalOnly').checked;
+  const wantPar = parseInt($('setParallel').value || '1', 10);
+  const wantRT  = parseInt($('setRetryTimes').value || '3', 10);
+  const wantRD  = parseInt($('setRetryDelay').value || '60', 10);
   const r = await api('/api/settings', {
     console_local_only: wantLocal,
     pair_rotate: $('setPairRotate').checked,
     retry_enabled: $('setRetry').checked,
-    retry_times: parseInt($('setRetryTimes').value || '3', 10),
-    retry_delay: parseInt($('setRetryDelay').value || '60', 10),
-    max_parallel: parseInt($('setParallel').value || '1', 10),
+    retry_times: wantRT,
+    retry_delay: wantRD,
+    max_parallel: wantPar,
     preflight: ($('setPreflight') ? $('setPreflight').value : 'warn'),
     update_check: ($('setUpdateCheck') ? $('setUpdateCheck').checked : true),
     bw_profile: $('setBw').value
     ,autostart: !!($('setAutostart') && $('setAutostart').checked)
   });
-  toast(r.ok ? '已保存' : (r.error || '保存失败'));
+  const gotPar = (r.state && r.state.max_parallel) || wantPar;
+  const gotRT  = (r.state && r.state.retry_times)  || wantRT;
+  const fixed = [];
+  if (gotPar !== wantPar) fixed.push('并发数 ' + gotPar);
+  if (gotRT  !== wantRT)  fixed.push('重试次数 ' + gotRT);
+  // 开机自启只在 Windows 安装版有，Linux / NAS 上勾了不生效，得说清楚
+  const wantAuto = !!($('setAutostart') && $('setAutostart').checked);
+  if (r.ok && wantAuto && r.state && r.state.autostart_available === false){
+    toast('已保存。开机自启只在 Windows 安装版生效，这台机器用不了', 'err');
+    refresh();
+    return;
+  }
+  toast(!r.ok ? (r.error || '保存失败')
+       : (fixed.length ? '超出范围，已按 ' + fixed.join('、') + ' 保存' : '已保存'));
   refresh();
+}
+
+async function toggleLocalOnly(){
+  const want = $('setLocalOnly').checked;
+  if (want && !await askConfirm({title:'只允许内网访问', ok:'打开', danger:false,
+      text:'打开后，从公网 IP 打开这个控制台会直接被拒绝，只留内网和 VPN（含 Tailscale）。同步走的 SSH 端口不受影响。'})) {
+    $('setLocalOnly').checked = false;
+    return;
+  }
+  if (want) $('setLocalOnly').checked = true;   // 确认框停留期间可能被刷新冲掉，这里再勾回来
+  await saveSec({localOnly: want});
 }
 
 async function delIncoming(name){
@@ -5062,16 +5216,23 @@ async function savePrefs(){
   refresh();
 }
 async function saveNotifySilent(){
+  const wantFs = parseInt($('setFailStreak').value || '3', 10);
+  const fs = Math.max(1, Math.min(50, isNaN(wantFs) ? 3 : wantFs));
+  const wantOff = parseInt($('setOfflineHours').value || '24', 10);
+  const off = Math.max(1, Math.min(720, isNaN(wantOff) ? 24 : wantOff));
   const r = await api('/api/settings', {notify: {
     enabled: $('setNotify').checked, on: $('setNotifyOn').value,
     format: $('setNotifyFmt') ? $('setNotifyFmt').value : 'text',
     done_enabled: $('setDone').checked, done_idle_min: parseInt($('setDoneIdle').value || '3', 10),
     on_start: $('setOnStart').checked, skip_empty: $('setSkipEmpty').checked,
     recover: $('setRecover').checked,
-    fail_threshold: parseInt($('setFailStreak').value || '3', 10),
-    offline_enabled: $('setOffline').checked, offline_hours: parseInt($('setOfflineHours').value || '24', 10)
+    fail_threshold: fs,
+    offline_enabled: $('setOffline').checked, offline_hours: off
   }});
-  toast(r.ok ? '已保存' : '保存失败');
+  const fixed = [];
+  if (fs !== wantFs) fixed.push('连续失败次数 ' + fs);
+  if (off !== wantOff) fixed.push('离线小时 ' + off);
+  toast(r.ok ? (fixed.length ? '超出范围，已按 ' + fixed.join('、') + ' 保存' : '已保存') : '保存失败');
   refresh();
 }
 async function toggleAuthWarn(){
@@ -5129,9 +5290,19 @@ function notifyStatusText(){
 }
 
 async function saveDigest(){
+  const raw = (($('setDigestAt') && $('setDigestAt').value.trim()) || '09:00');
+  const m = raw.match(/^(\d{1,2}):(\d{2})$/);
+  // 后端只按字符串比 hh:mm，填乱了就会永远不发，也不会报错，所以这里先拦一下
+  if (!m || +m[1] > 23 || +m[2] > 59){
+    toast('汇总时间要写成 09:00 这种格式', 'err');
+    $('setDigestAt').value = (S.notify?.digest?.at) || '09:00';
+    return;
+  }
+  const at = String(+m[1]).padStart(2, '0') + ':' + m[2];
+  $('setDigestAt').value = at;
   const r = await api('/api/settings', {digest: {
     enabled: !!($('setDigest') && $('setDigest').checked),
-    at: (($('setDigestAt') && $('setDigestAt').value.trim()) || '09:00')
+    at
   }});
   toast(r.ok ? '已保存' : (r.error || '保存失败'));
   refresh();
@@ -5153,7 +5324,19 @@ function notifySubOn(el){
 
 async function testNotify(){
   const r = await api('/api/notify/test', {});
-  toast(r.ok ? '测试消息已发送' : (r.error || '发送失败'));
+  if (r.ok) return toast('测试消息已发送');
+  const rs = r.results || [];
+  if (!rs.length) return toast(r.error || '发送失败');
+  // 只说「有渠道没发出去」等于没说：把哪条、为什么没通列出来
+  const bad = rs.filter(x => !x.ok);
+  const lines = bad.slice(0, 8).map(x =>
+    '<div style="margin-top:6px">· ' + esc(x.name || '未命名') + '：' + esc(String(x.error || '未知原因').slice(0, 90)) + '</div>').join('');
+  await askConfirm({
+    title: '测试结果', ok: '知道了', danger: false,
+    text: '一共 ' + rs.length + ' 个渠道，' + (rs.length - bad.length) + ' 个通了、' +
+          bad.length + ' 个没通：' + lines +
+          (bad.length > 8 ? '<div style="margin-top:6px">…还有 ' + (bad.length - 8) + ' 个没列出来</div>' : '')
+  });
 }
 
 function isLocalTarget(){
@@ -5993,7 +6176,7 @@ function validateTask(){
   box.classList.toggle('on', errs.length > 0);
   box.innerHTML = errs.length ? ('⚠ ' + errs.join('<br>⚠ ')) : '';
   const sv = $('fSave');
-  if (sv) sv.disabled = errs.length > 0;
+  if (sv) sv.disabled = false;   // 和其他分支保持一致：永远能点，点了再告诉哪儿不对
   return errs.length === 0;
 }
 
@@ -6117,8 +6300,12 @@ function renderSelfcheck(sc){
   t.textContent = fmtTime(sc.time) + ' · ' + (sc.checked||0) + ' 条任务';
   if (!list.length){
     if (sum){ sum.className='ofsum ok'; sum.textContent='全部正常'; }
-    b.className = 'hint'; b.hidden = true;
+    b.className = 'hint';
     b.innerHTML = '<span style="color:var(--green)">全部正常</span>：对端都在线，任务路径都在。';
+    // 用户自己点开过就别再强行收回去（以前这里无条件 hidden=true，每轮刷新都把明细关掉，
+    // 按钮文字还停在「收起」，点一次闪一下）
+    b.hidden = scUserPick !== 'open';
+    const tg0 = $('scTog'); if (tg0) tg0.textContent = b.hidden ? '明细' : '收起';
     return;
   }
   const head = bad.length ? `${bad.length} 个问题、${list.length-bad.length} 个提醒`
@@ -6157,10 +6344,17 @@ async function checkUpdate(manual){
 }
 
 /* ---------- 配置备份 / 恢复 ---------- */
-function exportConfig(){
-  const pw = prompt('给备份包设个口令（可以留空）。\n包里含通知密钥的加密钥匙，建议设口令，用微信或网盘传也别裸着。', '');
+async function exportConfig(){
+  const pw = await askPrompt({title:'导出配置备份', ok:'下载', password:true,
+    text:'包里含通知密钥用的加密钥匙。设个口令，走微信或网盘传也别裸着；<b>留空就是明文包</b>。',
+    hint:'口令（可以留空）', placeholder:'不填 = 不加密'});
   if (pw === null) return;
-  window.open('/api/config/export?pass=' + encodeURIComponent(pw), '_blank');
+  // 用 a[download] 直接下，别用 window.open：手机浏览器和微信里新标签常被拦，
+  // 一点反应都没有；个别环境还会把控制台页面卡住
+  const a = document.createElement('a');
+  a.href = '/api/config/export?pass=' + encodeURIComponent(pw);
+  a.download = '同步配置备份-' + (pw ? '加密' : '明文') + '.zip';
+  document.body.appendChild(a); a.click(); a.remove();
   toast(pw ? '正在下载（带口令）' : '正在下载（没加密，注意保管）');
 }
 
@@ -6169,7 +6363,8 @@ function pickConfig(){ if ($('cfgFile')) $('cfgFile').click(); }
 async function importConfig(inp){
   const f = inp.files && inp.files[0];
   if (!f) return;
-  const pw = prompt('这个备份包的口令（没设口令就留空）', '');
+  const pw = await askPrompt({title:'导入配置备份', ok:'下一步',
+    text:'这个备份包设过口令就填上；没设口令直接留空。', hint:'口令（没设就留空）', placeholder:'不填 = 没加密', password:true});
   if (pw === null){ inp.value = ''; return; }
   if (!await askConfirm({title:'导入配置', ok:'还原', danger:true,
       text:'会用包里的配置覆盖当前的任务、设备配对和通知设置。当前配置会先留一份 <code>config.json.bak-时间戳</code>，导错了还能换回来。还原完成后建议重启一次容器，让所有后台线程都按新配置跑。'})){
@@ -6408,7 +6603,11 @@ function scheduleLogRefresh(){
 }
 function exportLog(){
   const tid = $('logTask').value || 'system';
-  window.open('/api/logs/export?task=' + encodeURIComponent(tid), '_blank');
+  const a = document.createElement('a');
+  a.href = '/api/logs/export?task=' + encodeURIComponent(tid);
+  a.download = '';
+  document.body.appendChild(a); a.click(); a.remove();
+  toast('正在导出日志');
 }
 async function clearLog(){
   const tid = $('logTask').value || 'system';
@@ -6478,7 +6677,7 @@ $('diagMask').onclick = e => { if (e.target === $('diagMask')) $('diagMask').cla
 $('chanMask').onclick = e => { if (e.target === $('chanMask')) $('chanMask').classList.remove('on'); };
 $('histMask').onclick = e => { if (e.target === $('histMask')) $('histMask').classList.remove('on'); };
 $('askMask').onclick = e => { if (e.target === $('askMask')) askClose(false); };
-$('askWord').addEventListener('input', ()=>{ $('askOk').disabled = $('askWord').value.trim() !== askWord; });
+$('askWord').addEventListener('input', ()=>{ if (askPromptResolve){ $('askOk').disabled = false; return; } $('askOk').disabled = $('askWord').value.trim() !== askWord; });
 $('askWord').addEventListener('keydown', e => { if (e.key === 'Enter' && !$('askOk').disabled) askClose(true); });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('picker').classList.contains('on')) pkClose();
