@@ -2294,7 +2294,11 @@ function renderDiskPane(){
     $('diskAgentState').textContent = '—';
     // 模块没开也要给个明确的下一步，而且直接落到「功能模块」那一格，别让人在设置页里翻
     // 上一张卡片已经给了「去设置里打开」，这里不再放第二个一样的按钮
-    $('diskAgent').innerHTML = `<div class="item">
+    $('diskAgent').innerHTML = isWinHost()
+      ? `<div class="item">
+        <div class="s">打开「可移动介质」之后，插上的 U 盘和移动硬盘就会列在上面。</div>
+      </div>`
+      : `<div class="item">
         <div class="s">打开「可移动介质」之后，这里会出现装代理的那一条命令，点一下就能复制。</div>
       </div>`;
     return;
