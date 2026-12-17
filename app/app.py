@@ -3487,10 +3487,15 @@ def diagnose_task(task_id):
     direction = task.get("direction", "push")
 
     # 先查本机：/ssh 没挂到数据目录时，后面的「密钥被拒」全是这个引起的
-    add("本机公钥目录能持久保存", ssh_dir_mounted(),
-        f"{SSH_DIR} 已由宿主机挂入" if ssh_dir_mounted()
-        else f"{SSH_DIR} 是容器内部目录，公钥容器一重启就没了（配对显示的「成功」是假的）",
-        "" if ssh_dir_mounted() else ssh_dir_mount_fix())
+    # Windows 桌面版没有容器，密钥就放在本机目录里，这一项换一种说法。
+    if IS_WIN:
+        add("本机密钥目录可读写", os.access(str(SSH_DIR), os.W_OK) if SSH_DIR.exists() else False,
+            f"{SSH_DIR}（Windows 原生版，密钥直接存本机，不涉及容器挂载）")
+    else:
+        add("本机公钥目录能持久保存", ssh_dir_mounted(),
+            f"{SSH_DIR} 已由宿主机挂入" if ssh_dir_mounted()
+            else f"{SSH_DIR} 是容器内部目录，公钥容器一重启就没了（配对显示的「成功」是假的）",
+            "" if ssh_dir_mounted() else ssh_dir_mount_fix())
     add("本机目录存在", Path(src).is_dir(), src)
 
     host, port = peer["host"], int(peer.get("port", SSH_PORT))
@@ -5833,7 +5838,9 @@ def snapshot():
         "firewall": firewall_rule_exists(),
         "web_port": cfg["web_port"],
         "ssh_port": cfg["ssh_port"],
-        "allow_receive": cfg["allow_receive"],
+        # Windows 桌面版没有 sshd，永远收不到推送：对外就说"不接收"，别让界面显示"已开启"
+        "allow_receive": (False if IS_WIN else cfg["allow_receive"]),
+        "recv_supported": (not IS_WIN),
         "sshd_running": sshd_running(),
         "pubkey": pubkey(),
         "peers": cfg["peers"],
@@ -5877,6 +5884,7 @@ def snapshot():
         "retry_times": retry_cfg()[0],
         "retry_delay": retry_cfg()[1],
         "data_dir": str(DATA_DIR),
+        "config_dir": str(CONFIG_DIR),
         "browse_roots": [str(r) for r in _browse_roots()],
         "browse_extra": list(cfg.get("browse_extra") or []),
         "is_win": IS_WIN,
@@ -7344,7 +7352,7 @@ class Handler(BaseHTTPRequestHandler):
                     cfg.setdefault("mobile", {})["dirs"] = clean
                 if d.get("node_name"):
                     cfg["node_name"] = str(d["node_name"])[:40]
-                if "allow_receive" in d:
+                if "allow_receive" in d and not IS_WIN:
                     want = bool(d["allow_receive"])
                     if want != cfg["allow_receive"]:
                         cfg["allow_receive"] = want

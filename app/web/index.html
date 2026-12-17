@@ -691,7 +691,7 @@
           <div class="kv">配对码（给对方输入）<b id="ovCode">—</b></div>
           <div class="kv">接收端<b id="ovRecv">—</b></div>
         </div>
-        <div class="hint">另一台设备在「设备配对」里填这台机器的 IP 和配对码，就能把数据推进来。</div>
+        <div class="hint" id="ovRecvHint">另一台设备在「设备配对」里填这台机器的 IP 和配对码，就能把数据推进来。</div>
       </div>
       <div class="card">
         <h3>对端设备 <span class="pill gray" id="peerCount">0</span></h3>
@@ -813,19 +813,25 @@
         </div>
       </label>
       <div class="hint" style="margin:-6px 0 16px">只在本机登记一条记录，不会去连对方，也不验证对端身份。所以第一次同步时请核对一下指纹（诊断里能看到）。</div>
-      <label class="field"><span>② 对方要连本机：把对方的公钥粘进来</span>
-        <input id="mkKey" placeholder="ssh-ed25519 AAAA... 在对方「设置 → 本机公钥」里复制">
-      </label>
-      <div class="row" style="margin-top:2px">
-        <button class="btn primary" onclick="trustKey()">信任这个公钥</button>
+      <div id="mkKeyBox">
+        <label class="field"><span>② 对方要连本机：把对方的公钥粘进来</span>
+          <input id="mkKey" placeholder="ssh-ed25519 AAAA... 在对方「设置 → 本机公钥」里复制">
+        </label>
+        <div class="row" style="margin-top:2px">
+          <button class="btn primary" onclick="trustKey()">信任这个公钥</button>
+        </div>
+        <div class="hint">粘进来就等于写进 authorized_keys，对方立刻能密钥登录本机（rsync 走的就是这条）。信任过的公钥会出现在下面「允许推数据到本机的设备」里，随时能移除。</div>
       </div>
-      <div class="hint">粘进来就等于写进 authorized_keys，对方立刻能密钥登录本机（rsync 走的就是这条）。信任过的公钥会出现在下面「允许推数据到本机的设备」里，随时能移除。</div>
+      <div class="hint" id="mkKeyWin" hidden>Windows 桌面版没有 SSH 接收端，这一步用不上：只能由这台电脑去连别人。</div>
     </div>
     <div class="card">
       <h3>已配对的设备 <span class="pill gray">下面都是本机主动连过的对端</span></h3>
       <div id="peerList2"></div>
-      <h3 style="margin-top:22px">允许推数据到本机的设备 <span class="pill gray" id="incomingCount">0</span></h3>
-      <div id="incomingList"></div>
+      <div id="incomingBox">
+        <h3 style="margin-top:22px">允许推数据到本机的设备 <span class="pill gray" id="incomingCount">0</span></h3>
+        <div id="incomingList"></div>
+      </div>
+      <div class="hint" id="incomingWin" hidden>Windows 桌面版不做接收端，所以这里没有可管理的设备。</div>
     </div>
       </div>
       <div class="gpane" id="c-cloud" hidden>
@@ -920,9 +926,10 @@
       <h3>基本设置 <span class="saved" id="svBasic"></span></h3>
       <label class="field"><span>设备名（对方会看到这个名字，改完离开输入框即保存）</span>
         <input id="setName" onchange="saveSettings(true)"></label>
-      <div class="switch" style="margin-bottom:14px">
+      <div class="switch" id="setRecvBox" style="margin-bottom:14px">
         <input type="checkbox" id="setRecv" onchange="saveSettings(true)"><label for="setRecv">允许其他设备把数据推送到本机</label>
       </div>
+      <div class="hint" id="setRecvWin" hidden style="margin-top:0">Windows 桌面版只作为发起端：往 NAS、别的电脑推 / 拉都能用，但不能让别人把数据推进这台电脑。要接收推送，请在那台机器上装同舟。</div>
       <div class="row">
         <button class="btn" onclick="regenCode()">重新生成配对码</button>
       </div>
@@ -948,7 +955,7 @@
         </select>
       </div>
       <div class="hint">把待传文件切成几份同时传，每一路占一个 CPU 核。小文件多时提升明显；只有一两个大文件时几乎没区别。自动档按链路档位给 2 / 4 / 4 / 6 路（百兆 / 千兆 / 2.5G / 万兆）——实测再加路数不会更快，2.5G 上 5 路反而略低。</div>
-      <div class="hint">开启后 rsync 会额外输出进度（<code>--info=progress2</code>），任务卡片上能看到实时百分比、速度和剩余时间；关掉就只有"同步中"三个字。</div>
+      <div class="hint" id="progHint">开启后 rsync 会额外输出进度（<code>--info=progress2</code>），任务卡片上能看到实时百分比、速度和剩余时间；关掉就只有"同步中"三个字。</div>
       <div class="hint" style="margin-top:12px">这一栏改完立刻生效并保存，不用再点按钮。</div>
     </div>
     <div class="card" id="s-modules">
@@ -1020,7 +1027,7 @@
       <div class="sub">浏览</div>
       <label class="field"><span>本机可浏览的目录（每行一个，选填）</span>
         <textarea id="setBrowseExtra" rows="3" placeholder="D:\照片&#10;E:\备份" onchange="saveBrowseExtra()"></textarea></label>
-      <div class="hint" style="margin:-6px 0 0">「浏览」默认只列数据根目录。想把其它盘也列进来，一行写一个（比如 <code>D:\照片</code>）。NAS 上填的必须是容器里已挂载的路径。</div>
+      <div class="hint" id="browseHint" style="margin:-6px 0 0">「浏览」默认只列数据根目录。想把其它盘也列进来，一行写一个（比如 <code>D:\照片</code>）。NAS 上填的必须是容器里已挂载的路径。</div>
     </div>
     <div class="card" id="s-maint">
       <h3>维护 <span class="saved" id="svMaint"></span></h3>
@@ -1125,7 +1132,7 @@
         <button class="btn danger" onclick="regenKeys()">重新生成密钥对</button>
       </div>
       <div class="hint">重新生成后，已配对的设备需要重新配对一次。</div>
-      <div class="hint">对方刚配对完却提示 Permission denied 时，让对方点一下「刷新已配对公钥」，公钥即时生效，不用重启容器。</div>
+      <div class="hint" id="keysHint">对方刚配对完却提示 Permission denied 时，让对方点一下「刷新已配对公钥」，公钥即时生效，不用重启容器。</div>
     </div>
     <div class="card" id="s-about">
       <h3>关于</h3>
@@ -1137,7 +1144,7 @@
         <div class="kv">运行系统<b id="aboutOs">—</b></div>
         <div class="kv">节点编号<b id="aboutNode">—</b></div>
       </div>
-      <div class="hint">数据目录 /data，配置、密钥与日志在 compose 的 ./config 目录下；升级只换镜像，这两个目录不动。</div>
+      <div class="hint" id="aboutPaths">数据目录 /data，配置、密钥与日志在 compose 的 ./config 目录下；升级只换镜像，这两个目录不动。</div>
       <div class="row" style="margin-top:10px">
         <button class="btn" onclick="loadAbout()">刷新信息</button>
         <a class="btn" href="https://github.com/yangdejun029/SyncArk" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center">项目主页</a>
@@ -1178,7 +1185,7 @@
       <div class="row" style="margin-top:10px">
         <button class="btn" onclick="loadSelfcheck()">重新检查</button>
       </div>
-      <div class="hint">主要看三个目录有没有真的挂到宿主机上——没挂的话容器一重建，配对记录和任务就没了。</div>
+      <div class="hint" id="selfcheckHint">主要看三个目录有没有真的挂到宿主机上——没挂的话容器一重建，配对记录和任务就没了。</div>
     </div>
       <div id="s-install" style="scroll-margin-top:90px">
     <div class="card" style="border-left:3px solid var(--blue)">
@@ -3270,8 +3277,51 @@ function insRebuild(silent){
   if (!silent) toast('已按现在的参数重算');
 }
 
+// Windows 桌面版的「安装与向导」：没有镜像、没有容器、没有探针，
+// 只给两件事——这台怎么升级、另一台 Windows 怎么装。
+function renderInstallWin(){
+  const ver = S.version || '—';
+  const base = `http://${S.ip || location.hostname}:${S.web_port || 18089}`;
+  const dl = 'https://github.com/yangdejun029/SyncArk/releases/latest';
+  $('s-install').innerHTML = `
+    <h3>这台机器已经装好 <span class="pill">${esc(winVer())}</span></h3>
+    <div class="hint" style="margin-top:0">Windows 版是绿色安装包：任务、设备配对、密钥都放在本机两个目录里，重装/升级不会动它们。</div>
+    <div class="grid" style="margin-top:12px">
+      <div class="kv">控制台地址<b id="insWinUrl">${esc(base)}</b></div>
+      <div class="kv">手机上传地址<b>${esc(base + '/m')}</b></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn" onclick="copyText('${esc(base)}')">复制控制台地址</button>
+      <button class="btn" onclick="copyText('${esc(base + '/m')}')">复制手机地址</button>
+      <button class="btn primary" onclick="window.open('${dl}','_blank')">打开下载页 · 看有没有新版</button>
+    </div>
+    <h3 style="margin-top:26px">怎么升级</h3>
+    <ol class="steps" style="margin:0;padding-left:20px">
+      <li>托盘图标右键 → 退出同舟（不然覆盖安装时文件占用，装不上）。</li>
+      <li>下载最新的 <code>SyncArk-Setup-x64.exe</code>，双击，一路下一步——它会覆盖旧版本。</li>
+      <li>装完从开始菜单打开，托盘出现「舟」就是起来了；任务、配对、密钥原样都在。</li>
+    </ol>
+    <div class="hint">不想装安装包也行：把 <code>SyncArk-win-x64.zip</code> 解压到任意目录，双击 <code>SyncArk.exe</code> 直接跑（配置还是在用户目录里，跟着你走）。</div>
+    <h3 style="margin-top:26px">给另一台电脑装</h3>
+    <div class="hint" style="margin-top:0">同一份安装包，装完在「设备与存储」里配对就能互相推拉。两台都在 Windows 上时，只能由一台主动去连另一台——Windows 版不做接收端。</div>
+    <div class="row">
+      <button class="btn primary" onclick="window.open('${dl}','_blank')">下载 Windows 安装包</button>
+      <button class="btn" onclick="window.open('https://yangdejun029.github.io/SyncArk/','_blank')">NAS 上怎么装（公开页）</button>
+    </div>
+    <h3 style="margin-top:26px">卡住了看这里</h3>
+    <details class="tilefold"><summary>任务报「连接被拒绝 / 超时」</summary>
+      <div class="hint">先确认那台 NAS 的 SSH 端口开着（飞牛：设置 → 远程访问 → 打开 SSH；群晖：控制面板 → 终端机和 SNMP）。再到任务卡上点「诊断」，它会依次查端口、密钥、目录。</div></details>
+    <details class="tilefold"><summary>托盘图标不见了</summary>
+      <div class="hint">点任务栏的「︿」看看是不是被折叠了；真没了就重新打开一次同舟——已经在跑的话它只把浏览器唤出来，不会再起第二个服务。</div></details>
+    <details class="tilefold"><summary>开机没有自动启动</summary>
+      <div class="hint">「设置 → 本机 → 开机自启」勾上（写的是当前用户的启动项，不需要管理员）。绿色免安装版也能开，但它记的是当前这个 exe 的路径，换目录就失效。</div></details>
+  `;
+}
+function winVer(){ return 'v' + (S.version || '—'); }
+
 function renderInstall(){
   if (!$('s-install')) return;
+  if (isWinHost()){ renderInstallWin(); return; }
   const ip = S.ip || location.hostname;
   const port = S.web_port || 18089;
   const base = `http://${ip}:${port}`;
@@ -3567,6 +3617,40 @@ async function onbGo(where){
 
 /* ---------- 登录/刷新 ---------- */
 // 界面偏好：这些按钮在列表/弹窗里是动态重建的，所以每次重建后都要再刷一遍
+// Windows 桌面版和 NAS 版共用这一份界面，平台差异集中在这里：
+// 没有 sshd（不做接收端）、升级不是换镜像而是覆盖安装、密钥不走容器挂载。
+function applyWinCopy(){
+  const w = isWinHost();
+  if ($('ovRecv')) $('ovRecv').textContent = w
+    ? '不接收（只作为发起端）'
+    : (S.allow_receive ? '已开启（端口 ' + S.ssh_port + '）' : '已关闭');
+  if ($('ovRecvHint')) $('ovRecvHint').textContent = w
+    ? 'Windows 桌面版可以主动同步到 NAS / 别的电脑，但别人不能把数据推进这台电脑。'
+    : '另一台设备在「设备配对」里填这台机器的 IP 和配对码，就能把数据推进来。';
+  ['setRecvBox','incomingBox','mkKeyBox'].forEach(id=>{ if ($(id)) $(id).style.display = w ? 'none' : ''; });
+  ['setRecvWin','incomingWin','mkKeyWin'].forEach(id=>{ if ($(id)) $(id).hidden = !w; });
+  if ($('progHint')) $('progHint').innerHTML = w
+    ? '开启后任务卡片上能看到实时百分比、速度和剩余时间（Windows 版用内置传输引擎，进度由程序自己统计）。关掉就只有“同步中”三个字。'
+    : '开启后 rsync 会额外输出进度（<code>--info=progress2</code>），任务卡片上能看到实时百分比、速度和剩余时间；关掉就只有“同步中”三个字。';
+  if ($('browseHint')) $('browseHint').innerHTML = w
+    ? '「浏览」从 C:、D: 这些盘符开始，可以直接选任意目录。想把别的目录也列进来，一行写一个（比如 <code>D:\\照片</code>）。'
+    : '「浏览」默认只列数据根目录。想把其它盘也列进来，一行写一个（比如 <code>D:\\照片</code>）。NAS 上填的必须是容器里已挂载的路径。';
+  if ($('keysHint')) $('keysHint').textContent = w
+    ? '对方刚配对完却提示 Permission denied 时，让对方点一下「刷新已配对公钥」，公钥即时生效，不用重启程序。'
+    : '对方刚配对完却提示 Permission denied 时，让对方点一下「刷新已配对公钥」，公钥即时生效，不用重启容器。';
+  if ($('aboutPaths')) $('aboutPaths').textContent = w
+    ? ('数据目录 ' + (S.data_dir || '') + '，配置、密钥与日志在 ' + (S.config_dir || '')
+       + '；升级就是退出后重装一次安装包，这两个目录都不动，任务、配对、密钥都还在。')
+    : '数据目录 /data，配置、密钥与日志在 compose 的 ./config 目录下；升级只换镜像，这两个目录不动。';
+  if ($('selfcheckHint')) $('selfcheckHint').textContent = w
+    ? 'Windows 原生版没有容器，这里检查的是配置/数据目录能不能读写、端口在不在听、防火墙有没有放行、rclone 在不在程序旁边。'
+    : '主要看三个目录有没有真的挂到宿主机上——没挂的话容器一重建，配对记录和任务就没了。';
+  const au = S.auth || {};
+  if ($('authHint') && !au.forced_off) $('authHint').textContent = w
+    ? ('忘了密码怎么办：托盘右键退出同舟，把 ' + (S.config_dir || '') + '\\config.json 里的 auth 段删掉再启动，就能重新设密码。')
+    : '忘了密码怎么办：在 compose 里给容器加环境变量 DISABLE_AUTH: "1" 重启，进控制台改完密码再把这个变量删掉。';
+}
+
 function applyUiPrefs(){
   document.querySelectorAll('.diagBtn').forEach(b=>{ b.style.display = (S.ui_diag === false) ? 'none' : ''; });
   document.querySelectorAll('.browseBtn').forEach(b=>{ b.style.display = (S.ui_browse === false) ? 'none' : ''; });
@@ -3634,6 +3718,7 @@ async function refresh(){
     $('authHint').textContent = '当前容器设了 DISABLE_AUTH=1，登录被强制关闭。去掉这个环境变量并重启才会生效。';
   }
   applyUiPrefs();
+  applyWinCopy();
   if (document.activeElement !== $('setOfflineHours')) $('setOfflineHours').value = nf.offline_hours || 24;
   if (document.activeElement !== $('setFailStreak')) $('setFailStreak').value = nf.fail_threshold || 3;
   $('setLocalOnly').checked = S.console_local_only !== false;
@@ -4218,7 +4303,7 @@ function openTask(id, fromVolume){
   } else if ($('fPeerDstWrap')) $('fPeerDstWrap').style.display = 'none';
   const t = id ? tl.find(x=>x.id===id) : null;
   $('fName').value = t?t.name:'';
-  $('fSrc').value = t?t.src:'/data';
+  $('fSrc').value = t?t.src:(isWinHost()?'':'/data');
   $('fDst').value = t?t.dst:'';
   $('fInt').value = t?t.interval:300;
   $('fExc').value = t?t.excludes:'.DS_Store @eaDir ._*';
@@ -5856,7 +5941,7 @@ function onCloudDirChangeCore(){
     if ($('fSrcLabel')) $('fSrcLabel').textContent = isWinHost() ? '本机这个目录（如 D:\\照片）' : '本机这个目录（容器内路径）';
     if ($('dstHint')) $('dstHint').style.display = 'none';
     if ($('dirHint')){ $('dirHint').style.display='none'; $('dirHint').textContent=''; }
-    if (!$('fSrc').value) $('fSrc').value = '/data';
+    if (!isWinHost() && !$('fSrc').value) $('fSrc').value = '/data';
     validateTask();
     return;
   }
@@ -5871,7 +5956,7 @@ function onCloudDirChangeCore(){
       : '本机这个目录会传到网盘上选的那层目录里。';
   }
   if (pull && !$('fDst').value) $('fDst').value = '/data/来自网盘';
-  if (!pull && !$('fSrc').value) $('fSrc').value = '/data';
+  if (!pull && !isWinHost() && !$('fSrc').value) $('fSrc').value = '/data';
   validateTask();
 }
 
@@ -5908,7 +5993,7 @@ function onDavDirChangeCore(){
   if ($('fConflict')) $('fConflict').parentElement.style.display = both ? '' : 'none';
   $('mkTwinBtn').style.display = 'none';
   if (pull && !$('fDst').value) $('fDst').value = '/data/来自WebDAV';
-  if (!pull && !$('fSrc').value) $('fSrc').value = '/data';
+  if (!pull && !isWinHost() && !$('fSrc').value) $('fSrc').value = '/data';
   validateTask();
 }
 function onTriggerChange(){
@@ -6330,8 +6415,9 @@ function renderUpdate(u){
   card.style.display = '';
   $('updVer').textContent = 'v' + (u.latest || '');
   $('updBody').innerHTML = `当前 <b>v${esc(S.version)}</b>，仓库里已经有 <b>v${esc(u.latest||'')}</b>。
-    升级方式：NAS 上重新拉镜像（<code>docker pull ghcr.io/yangdejun029/syncark:${esc(u.latest||'')}</code>）后重建容器；
-    Windows 装新版安装包。` +
+    升级方式：` + (isWinHost()
+      ? '退出同舟（托盘右键退出）后下载新的 <code>SyncArk-Setup-x64.exe</code> 覆盖安装，任务、配对、密钥都不动。'
+      : `NAS 上重新拉镜像（<code>docker pull ghcr.io/yangdejun029/syncark:${esc(u.latest||'')}</code>）后重建容器。`) +
     (u.url ? `<div style="margin-top:6px"><a href="${esc(u.url)}" target="_blank" rel="noopener">打开发版记录</a></div>` : '');
 }
 
