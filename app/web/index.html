@@ -1328,7 +1328,7 @@
       </select></label>
     <label class="field"><span>任务名</span><input id="fName" placeholder="例如：照片备份"></label>
     <label class="field"><span id="fSrcLabel">源目录（本机，容器内路径）</span>
-      <div class="row" style="gap:8px"><input id="fSrc" placeholder="/data/photos" style="flex:1" oninput="updateTwinBtn()">
+      <div class="row" style="gap:8px"><input id="fSrc" placeholder="/data/photos" data-winph="D:\照片" style="flex:1" oninput="updateTwinBtn()">
         <button class="btn browseBtn" onclick="openPicker('fSrc')" style="white-space:nowrap">浏览</button></div>
     </label>
     <div class="hint" id="srcMountHint" style="margin:-6px 0 12px;display:none"></div>
@@ -1953,6 +1953,7 @@ function tileStatus(t){
     const n = st.volumes;
     const agOn = !!(S.agent && S.agent.online) || S.volumes_from === 'local';
     if (n > 0) return {cls:'ok', text:`认出 ${n} 个外接卷 · ${st.tasks?`${st.tasks} 个任务`:'点开建任务'}`};
+    if (isWinHost()) return {cls:'', text:'Windows 只列可移动盘 · 插上 U 盘或移动硬盘就认得'};
     if (!agOn) return {cls:'', text:'容器里看不到盘 → 把挂载点 bind 进来，或装主机代理'};
     return {cls:'', text:'现在没插盘 · 插上就认出来'};
   }
@@ -2031,6 +2032,7 @@ function tileClick(key){
     return openTask(null, 'webdav');
   }
   if (key === 'removable' || key === 'sdcard'){
+    if (isWinHost()) return openTask(null, 'removable');
     if (!(S.agent && S.agent.online) && S.volumes_from !== 'local')
       return toast('容器现在还看不到外接盘：把 /media 这类挂载点 bind 进容器（或装主机代理）');
     return openTask(null, 'removable');
@@ -2065,6 +2067,7 @@ function moduleStatusText(k){
     const agOn = !!(S.agent && S.agent.online) || (n > 0 && S.volumes_from === 'local');
     if (n > 0) return {cls:'ok', text:`认到 ${n} 个外接卷 · ${agOn?'插上就跑已生效':'主机代理没跑，只能手动点'}${st.tasks?` · ${st.tasks} 个卷任务`:''}`};
     if (n === 0) return {cls:'', text:'已开启 · 现在没插外接盘，插一块它就能认出来'};
+    if (isWinHost()) return {cls:'', text:'已开启 · 只列可移动盘，插上 U 盘就能建任务'};
     return {cls:'', text:'已开启，但这台机器上看不到块设备（容器里需要挂 /dev 或用主机代理）'};
   }
   if (k === 'cloud'){
@@ -2308,11 +2311,22 @@ function renderDiskPane(){
       </div>
       <div class="s">${esc(v.mountpoint)}${v.writable ? '' : ' · 只读'}${v.exists === false ? ' · 挂载点容器里看不到，需要 bind mount 进来' : ''}</div>
     </div>`).join('')
-    : `<div class="empty">现在没插盘。插上一块，几秒内就会出现在这里。
-        <div class="cta" style="margin-top:8px"><button class="btn" onclick="showTab('settings');setTimeout(()=>{try{setGroup('inst')}catch(e){}},60)">看怎么让容器认到盘</button></div></div>`;
+    : (isWinHost()
+      ? `<div class="empty">现在没插盘。插上 U 盘或移动硬盘，几秒内就会出现在这里。
+          <div class="hint" style="margin-top:8px">Windows 版只列可移动盘，C:、D: 这类固定盘不在这里出现；本机固定盘直接在建任务里填盘符。</div></div>`
+      : `<div class="empty">现在没插盘。插上一块，几秒内就会出现在这里。
+        <div class="cta" style="margin-top:8px"><button class="btn" onclick="showTab('settings');setTimeout(()=>{try{setGroup('inst')}catch(e){}},60)">看怎么让容器认到盘</button></div></div>`);
 
   const online = !!ag.online;
   $('diskAgentState').textContent = online ? '在线' : '没跑';
+  if (isWinHost()){
+    // Windows 上不存在「主机代理」这一层，盘符由本进程直接枚举，别给用户一条不存在的安装命令
+    $('diskAgentState').textContent = '—';
+    $('diskAgent').innerHTML = `<div class="item">
+        <div class="s">Windows 版由程序自己读盘符，不需要另外装代理。U 盘插上就会出现在上面。</div>
+      </div>`;
+    return;
+  }
   $('diskAgent').innerHTML = online
     ? `<div class="item"><div class="t">● 代理在线<span class="hint" style="margin:0 0 0 auto">${esc(ag.host || '?')} · ${esc(ag.platform || '')}</span></div>
         <div class="s">插拔盘由它上报，识别比容器自己看更准。</div></div>`
@@ -3650,6 +3664,8 @@ function applyWinCopy(){
     ? 'Windows 原生版没有容器，这里检查的是配置/数据目录能不能读写、端口在不在听、防火墙有没有放行、rclone 在不在程序旁边。'
     : '主要看三个目录有没有真的挂到宿主机上——没挂的话容器一重建，配对记录和任务就没了。';
   const au = S.auth || {};
+  const fs = $('fSrc');
+  if (fs && fs.dataset.winph) fs.placeholder = w ? fs.dataset.winph : '/data/photos';
   if ($('pairLead')) $('pairLead').textContent = w
     ? '同局域网可以自动发现；跨网段直接在对方控制台填地址和配对码；对方只开 SSH 时用「添加」登记一条。Windows 版只能主动去连别人。'
     : '同局域网的自动发现；跨网段走控制台配对；对方只开 SSH 时用公钥配对。';
