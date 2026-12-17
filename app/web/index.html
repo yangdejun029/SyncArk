@@ -1083,7 +1083,7 @@
       <div class="switch" style="margin:14px 0 6px">
         <input type="checkbox" id="setDone" onchange="notifySubOn(this)"><label for="setDone">同步跑完后提醒「可以关机带走了」</label>
       </div>
-      <label class="field" style="margin:6px 0 14px"><span>安静多少分钟后才发（防止 rsync 还在收尾）</span><input id="setDoneIdle" value="3" onchange="notifySubOn(this)"></label>
+      <label class="field" style="margin:6px 0 14px"><span data-wintxt="安静多少分钟后才发（防止传输还在收尾）">安静多少分钟后才发（防止 rsync 还在收尾）</span><input id="setDoneIdle" value="3" onchange="notifySubOn(this)"></label>
       <div class="switch" style="margin:14px 0 10px">
         <input type="checkbox" id="setOffline" onchange="notifySubOn(this)"><label for="setOffline">对端离线提醒（设备关机或掉线太久时提醒我）</label>
       </div>
@@ -1455,9 +1455,9 @@
     <div class="switch" style="margin-bottom:6px"><input type="checkbox" id="fSkipJunk" checked><label for="fSkipJunk">跳过系统垃圾目录（@eaDir、#recycle、回收站、缩略图缓存等）</label></div>
     <div class="hint" style="margin:-2px 0 14px">群晖每个目录都带一个 <code>@eaDir</code> 缩略图目录，飞牛有 <code>#recycle</code>，Windows 有 <code>System Volume Information</code>。不挡掉的话，从 NAS 往别处同步会把它们一起搬走。默认挡掉，需要原样搬运时可以关。</div>
     <div class="switch" style="margin-bottom:10px"><input type="checkbox" id="fHist"><label for="fHist">记录每轮文件明细（历史里能看具体哪些文件变了）</label></div>
-    <div class="hint" style="margin:-4px 0 12px">默认关闭。开启后 rsync 会额外输出每个变更项，几十万小文件的任务会多一点日志量；关着时历史只记时间、数量、结果。</div>
+    <div class="hint" data-wintxt="Windows 版逐文件记录本来就是默认行为，这个开关对它没有影响；几十万小文件的任务日志会多一点。" style="margin:-4px 0 12px">默认关闭。开启后 rsync 会额外输出每个变更项，几十万小文件的任务会多一点日志量；关着时历史只记时间、数量、结果。</div>
     <div class="switch" style="margin-bottom:6px"><input type="checkbox" id="fResume"><label for="fResume">断点续传（中断后从上次停下的地方接着传）</label></div>
-    <div class="hint" style="margin:-2px 0 12px">跨公网或链路不稳时打开，几十 G 的文件断了不用从头再来。半截文件放在 <code>.rsync-partial</code> 目录里，完成才落到正式位置。局域网里开着也没坏处，只是每轮多几次 stat。</div>
+    <div class="hint" data-wintxt="跨公网或链路不稳时打开，几十 G 的文件断了不用从头再来；半截文件不会落到正式位置。局域网里开着也没坏处。" style="margin:-2px 0 12px">跨公网或链路不稳时打开，几十 G 的文件断了不用从头再来。半截文件放在 <code>.rsync-partial</code> 目录里，完成才落到正式位置。局域网里开着也没坏处，只是每轮多几次 stat。</div>
     <div class="switch" style="margin-bottom:6px"><input type="checkbox" id="fChecksum"><label for="fChecksum">按文件内容校验（慢一些，但 U 盘、FAT32 盘不出错判）</label></div>
     <div class="hint" style="margin:-2px 0 12px">FAT32 / exFAT 盘的时间戳只有 2 秒精度，经常出现「大小一样、时间差两秒」被判成改过、每轮重传一遍。打开后改成逐文件比对内容，代价是每轮要完整读一遍源和目标，几万个小文件会明显变慢。只在时间戳不可靠的盘上开。</div>
     <label class="field"><span>传输压缩</span>
@@ -1626,7 +1626,7 @@
 <div class="mask" id="rcMask">
   <div class="modal" style="width:min(600px,100%)">
     <h3 style="margin-bottom:6px">添加网盘</h3>
-    <div class="hint" style="margin:0 0 12px">不需要进容器敲命令。选类型、填几项，存在 /config/rclone/rclone.conf，重启不丢。</div>
+    <div class="hint" data-wintxt="选类型、填几项就行，配置存在程序自己的配置目录里（跟 config.json 放一起），重启不丢。" style="margin:0 0 12px">不需要进容器敲命令。选类型、填几项，存在 /config/rclone/rclone.conf，重启不丢。</div>
     <label class="field"><span>起个名字（任务里显示这个）</span>
       <input id="rcName" placeholder="比如 aliyun、onedrive、nas-webdav"></label>
     <label class="field"><span>哪种网盘</span>
@@ -2020,7 +2020,7 @@ function tileClick(key){
   if (key === 'cloud'){
     if (!((S.cloud||{}).remotes||[]).length){
       showTab('settings'); setTimeout(()=>jumpTo('s-modules'), 60);
-      return toast('先在设置里配一个网盘（容器里跑 rclone config）');
+      return toast(isWinHost() ? '先在设置里配一个网盘' : '先在设置里配一个网盘（容器里跑 rclone config）');
     }
     return openTask(null, 'cloud');
   }
@@ -2196,7 +2196,7 @@ function taskFixBar(t){
   if (kind === 'hostkey'){
     return `
       <div class="fixbar">
-        <span>⚠ 对端主机指纹变了<em>——那台机器多半重装过或容器重建过。确认是你自己的机器，就点右边信任新指纹。</em></span>
+        <span>⚠ 对端主机指纹变了<em data-wintxt="——那台机器多半重装过、程序重装过，或换了个网络出口。确认是你自己的机器，就点右边信任新指纹。">——那台机器多半重装过或容器重建过。确认是你自己的机器，就点右边信任新指纹。</em></span>
         <span class="row" style="gap:6px;margin-left:auto">
           <button class="btn primary" onclick="trustNewHostKey('${t.id}','${t.peer_id||''}')">信任新指纹</button>
           <button class="btn ghost" onclick="diagTask('${t.id}')">看诊断</button>
@@ -3643,6 +3643,11 @@ async function onbGo(where){
 // 没有 sshd（不做接收端）、升级不是换镜像而是覆盖安装、密钥不走容器挂载。
 function applyWinCopy(){
   const w = isWinHost();
+  // 一处声明、两处生效：带 data-wintxt 的静态说明在这里统一切平台，Linux 原文只备份一次
+  document.querySelectorAll('[data-wintxt]').forEach(el=>{
+    if (el.dataset.linuxtxt === undefined) el.dataset.linuxtxt = el.innerHTML;
+    el.innerHTML = w ? el.dataset.wintxt : el.dataset.linuxtxt;
+  });
   if ($('ovRecv')) $('ovRecv').textContent = w
     ? '不接收（只作为发起端）'
     : (S.allow_receive ? '已开启（端口 ' + S.ssh_port + '）' : '已关闭');
