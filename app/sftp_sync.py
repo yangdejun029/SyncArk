@@ -39,6 +39,49 @@ PROFILES = {
 PAR_MIN = PROFILES["1000m"]["min"]      # 兼容旧引用
 
 
+def _parse_bw(v):
+    """把界面上的限速翻成字节/秒。空值或看不懂就返回 0（不限速）。
+
+    和 rsync 一样按 KB 记：填 500 就是 500KB/s，也可以写 10M、1G。
+    """
+    t = str(v or "").strip().upper().replace("B", "")
+    if not t:
+        return 0
+    mul = 1024                      # 不带后缀按 KB 算，和 rsync --bwlimit 一致
+    if t[-1] in "KMG":
+        mul = {"K": 1024, "M": 1024 ** 2, "G": 1024 ** 3}[t[-1]]
+        t = t[:-1]
+    try:
+        n = float(t)
+    except ValueError:
+        return 0
+    if n <= 0:
+        return 0
+    return int(n * mul)
+
+
+class _Limiter:
+    """全局限速：所有分片共用一条额度，按「已经过的时间 vs 应该过的时间」追平。
+
+    故意在锁里睡，这样多路并行加起来也不会超速；限速为 0 时完全不走这条路。
+    """
+
+    def __init__(self, bytes_per_sec):
+        self.rate = bytes_per_sec or 0
+        self.t0 = time.time()
+        self.sent = 0
+        self.lock = threading.Lock()
+
+    def add(self, n):
+        if not self.rate:
+            return
+        with self.lock:
+            self.sent += n
+            ahead = self.sent / self.rate - (time.time() - self.t0)
+            if ahead > 0:
+                time.sleep(min(ahead, 0.5))
+
+
 def profile(task):
     key = (task or {}).get("_bw") or "1000m"
     return PROFILES.get(key, PROFILES["1000m"])
@@ -506,6 +549,7 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
         return _run_local(task, pats, log, on_progress, should_stop)
 
     pr = profile(task)
+    limiter = _Limiter(_parse_bw(task.get("bwlimit")))
     state = {"resume": bool(task.get("resume")), "stop": False}
     cli = None
     items, files_n, bytes_n, del_n, errors = [], 0, 0, 0, 0
@@ -515,6 +559,7 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
 
     def on_bytes(n):
         nonlocal done_bytes
+        limiter.add(n)
         done_bytes += n
         if on_progress and total_target:
             el = max(time.time() - t0, 0.001)

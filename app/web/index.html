@@ -1448,6 +1448,7 @@
     <button type="button" class="tsec-h tsec-tog" id="tsAdvToggle" onclick="setAdv($('tsAdvBody').hidden)">
       <b><span class="arw">▸</span> ③ 高级设置</b><span>排除规则、校验、限速、版本、镜像删除</span></button>
     <div id="tsAdvBody" hidden>
+    <div class="hint" id="winEngineHint" style="display:none;margin:0 0 12px">Windows 版走内置 SFTP 引擎：限速、断点续传、排除规则、实时进度都生效；传输压缩和「按文件内容校验」对它不起作用（引擎按大小 + 修改时间判断），多流由引擎自己按文件切段并发，设置里的并行分片只管 Linux 那边的 rsync。</div>
     <label class="field"><span>排除规则（空格分隔）</span><input id="fExc" placeholder=".DS_Store @eaDir ._*"></label>
     <div class="switch" style="margin-bottom:10px"><input type="checkbox" id="fSkipTemp" checked onchange="$('fTempWrap').style.display=this.checked?'':'none'"><label for="fSkipTemp">跳过下载器没写完的文件（同步时不会把半截文件搬走）</label></div>
     <label class="field" id="fTempWrap"><span>不同步的扩展名（空格分隔，可加自己的）</span><input id="fTempPat" placeholder=".!qB .part .tmp .aria2"></label>
@@ -3673,6 +3674,7 @@ function applyWinCopy(){
     ? 'Windows 原生版没有容器，这里检查的是配置/数据目录能不能读写、端口在不在听、防火墙有没有放行、rclone 在不在程序旁边。'
     : '主要看三个目录有没有真的挂到宿主机上——没挂的话容器一重建，配对记录和任务就没了。';
   const au = S.auth || {};
+  if ($('winEngineHint')) $('winEngineHint').style.display = w ? '' : 'none';
   const fs = $('fSrc');
   if (fs && fs.dataset.winph) fs.placeholder = w ? fs.dataset.winph : '/data/photos';
   if ($('pairLead')) $('pairLead').textContent = w
