@@ -782,7 +782,7 @@
       </div>
 
       <div class="gpane" id="c-pair">
-        <div class="lead" style="margin:0 0 12px">同局域网的自动发现；跨网段走控制台配对；对方只开 SSH 时用公钥配对。</div>
+        <div class="lead" id="pairLead" style="margin:0 0 12px">同局域网的自动发现；跨网段走控制台配对；对方只开 SSH 时用公钥配对。</div>
     <div class="card">
       <h3>自动发现同局域网设备</h3>
       <div class="row">
@@ -3283,7 +3283,11 @@ function renderInstallWin(){
   const ver = S.version || '—';
   const base = `http://${S.ip || location.hostname}:${S.web_port || 18089}`;
   const dl = 'https://github.com/yangdejun029/SyncArk/releases/latest';
-  $('s-install').innerHTML = `
+  const box = $('s-install');
+  const sig = ver + '|' + base;
+  if (box.dataset.winSig === sig) return;     // 版本和地址都没变就别重刷，免得把展开的折叠块收起来
+  box.dataset.winSig = sig;
+  box.innerHTML = `
     <h3>这台机器已经装好 <span class="pill">${esc(winVer())}</span></h3>
     <div class="hint" style="margin-top:0">Windows 版是绿色安装包：任务、设备配对、密钥都放在本机两个目录里，重装/升级不会动它们。</div>
     <div class="grid" style="margin-top:12px">
@@ -3646,6 +3650,9 @@ function applyWinCopy(){
     ? 'Windows 原生版没有容器，这里检查的是配置/数据目录能不能读写、端口在不在听、防火墙有没有放行、rclone 在不在程序旁边。'
     : '主要看三个目录有没有真的挂到宿主机上——没挂的话容器一重建，配对记录和任务就没了。';
   const au = S.auth || {};
+  if ($('pairLead')) $('pairLead').textContent = w
+    ? '同局域网可以自动发现；跨网段直接在对方控制台填地址和配对码；对方只开 SSH 时用「添加」登记一条。Windows 版只能主动去连别人。'
+    : '同局域网的自动发现；跨网段走控制台配对；对方只开 SSH 时用公钥配对。';
   if ($('authHint') && !au.forced_off) $('authHint').textContent = w
     ? ('忘了密码怎么办：托盘右键退出同舟，把 ' + (S.config_dir || '') + '\\config.json 里的 auth 段删掉再启动，就能重新设密码。')
     : '忘了密码怎么办：在 compose 里给容器加环境变量 DISABLE_AUTH: "1" 重启，进控制台改完密码再把这个变量删掉。';
