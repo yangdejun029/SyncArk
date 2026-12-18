@@ -1866,7 +1866,7 @@ def index_local_scan(root, log=None, max_seconds=300):
 
 def _peer_http(peer, path, timeout=30):
     """在对端容器里 curl 本地接口，复用同步那条 SSH 信任，不受网页登录影响。"""
-    url = f"http://127.0.0.1:{WEB_PORT}{path}"
+    url = f"http://127.0.0.1:{peer.get('web_port') or WEB_PORT}{path}"
     rc, out, err = remote_shell(peer, f"curl -s -m {max(5, timeout - 5)} '{url}'", timeout=timeout)
     if rc != 0:
         raise RuntimeError((err or out or "连不上对端索引接口").strip()[:200])
@@ -4217,6 +4217,15 @@ def run_task(task_id, manual=False):
                       "kind": ("sftp" if a is None else ("cloud" if is_cloud else "cmd")),
                       "args": a, "task": task, "peer": peer}
                      for l, a in cmds]
+            # 内置引擎得自己拿私钥和 known_hosts：网盘中转那条路在 sftp_task() 里补过，
+            # 但「本机 ↔ 对端」这条主路径漏了，Windows 上直接报“没有可用的认证方式”。
+            for _s in steps:
+                if _s.get("kind") == "sftp" and not (_s["task"] or {}).get("_key_file"):
+                    _sub = dict(_s["task"] or {})
+                    _sub["_key_file"] = str(KEY_FILE)
+                    _sub["_known_hosts"] = str(KNOWN_HOSTS)
+                    _sub["_bw"] = cfg.get("bw_profile") or "1000m"
+                    _s["task"] = _sub
 
             # 索引加速（alpha155）：只对「单方向 + 对端 rsync」生效。
             # 用索引算出候选清单，交给 rsync --files-from，对端只 stat 清单内文件，

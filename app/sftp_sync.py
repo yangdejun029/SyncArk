@@ -61,25 +61,29 @@ def _parse_bw(v):
 
 
 class _Limiter:
-    """全局限速：所有分片共用一条额度，按「已经过的时间 vs 应该过的时间」追平。
+    """全局限速：所有分片共用一条额度，靠「下一片最早能走的时刻」排队。
 
-    故意在锁里睡，这样多路并行加起来也不会超速；限速为 0 时完全不走这条路。
+    锁里只算时间、不睡觉：旧实现在锁内 sleep，几路分片互相把对方堵在锁外，
+    实测只跑到标称值的七成多（200MB@10M 用了 27 秒）。现在每路拿到自己的
+    放行时刻就到锁外等，合起来正好贴住限速。限速为 0 时完全不走这条路。
     """
 
     def __init__(self, bytes_per_sec):
         self.rate = bytes_per_sec or 0
-        self.t0 = time.time()
-        self.sent = 0
+        self.next_t = time.time()
         self.lock = threading.Lock()
 
     def add(self, n):
-        if not self.rate:
+        if not self.rate or not n:
             return
         with self.lock:
-            self.sent += n
-            ahead = self.sent / self.rate - (time.time() - self.t0)
-            if ahead > 0:
-                time.sleep(min(ahead, 0.5))
+            now = time.time()
+            if self.next_t < now:
+                self.next_t = now          # 空闲时别把额度攒起来，下一波立刻放行
+            self.next_t += n / float(self.rate)
+            wait = self.next_t - now
+        if wait > 0:
+            time.sleep(wait)
 
 
 def profile(task):
