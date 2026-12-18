@@ -16,6 +16,16 @@ from concurrent.futures import ThreadPoolExecutor
 
 import paramiko
 
+def _par_mod():
+    """多进程分片模块（只有 Windows 用得上）。拿不到就当没有，自动退回线程版。"""
+    if os.name != "nt":
+        return None
+    try:
+        import sftp_par
+        return sftp_par
+    except Exception:
+        return None
+
 # 单条 SFTP 通道吃掉一个 CPU 核、一次只能跑一个请求循环，实测单流被压在 4~7MB/s。
 # 大文件切成几段、每段一条独立连接并发跑，实测：
 #   下行 200MB 单流 3.7MB/s → 8 段 15.2MB/s（scp 27MB/s）
@@ -380,8 +390,24 @@ def _get_par(peer, key_file, known, remote, local, size, state, on_bytes,
                 except Exception:
                     pass
 
-    with ThreadPoolExecutor(max_workers=n) as ex:
-        list(ex.map(lambda s: one(*s), segs))
+    pm = _par_mod()
+    if pm is not None and n >= 2:
+        rate = int(state.get("rate") or 0)
+        groups = pm.split_segs(segs, pm.max_procs())
+        specs = [{"mode": "down", "peer": peer, "key_file": key_file, "known": known,
+                  "remote": remote, "local": local, "segs": [list(x) for x in g],
+                  "resume": resume,
+                  "rate": (rate // len(groups)) if rate else 0}
+                 for g in groups]
+        state["_in_procs"] = True
+        try:
+            _pok, _perrs = pm.run_segments(specs, on_bytes, should_stop)
+        finally:
+            state["_in_procs"] = False
+        errs.extend(_perrs)
+    else:
+        with ThreadPoolExecutor(max_workers=n) as ex:
+            list(ex.map(lambda s: one(*s), segs))
     if errs:
         for i, _, _ in segs:
             try:
@@ -487,8 +513,24 @@ def _put_par(peer, key_file, known, cli, local, remote, size, state, on_bytes,
             except Exception:
                 pass
 
-    with ThreadPoolExecutor(max_workers=n) as ex:
-        list(ex.map(lambda s: one(*s), segs))
+    pm = _par_mod()
+    if pm is not None and n >= 2:
+        rate = int(state.get("rate") or 0)
+        groups = pm.split_segs(segs, pm.max_procs())
+        specs = [{"mode": "up", "peer": peer, "key_file": key_file, "known": known,
+                  "local": local, "remote_dir": d, "base": base, "segs": [list(x) for x in g],
+                  "resume": resume,
+                  "rate": (rate // len(groups)) if rate else 0}
+                 for g in groups]
+        state["_in_procs"] = True
+        try:
+            _pok, _perrs = pm.run_segments(specs, on_bytes, should_stop)
+        finally:
+            state["_in_procs"] = False
+        errs.extend(_perrs)
+    else:
+        with ThreadPoolExecutor(max_workers=n) as ex:
+            list(ex.map(lambda s: one(*s), segs))
 
     names = [f"{base}.sk{i}" for i in range(n)]
 
@@ -554,7 +596,8 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
 
     pr = profile(task)
     limiter = _Limiter(_parse_bw(task.get("bwlimit")))
-    state = {"resume": bool(task.get("resume")), "stop": False}
+    state = {"resume": bool(task.get("resume")), "stop": False,
+             "rate": _parse_bw(task.get("bwlimit")), "_in_procs": False}
     cli = None
     items, files_n, bytes_n, del_n, errors = [], 0, 0, 0, 0
     total_target = 0
@@ -563,7 +606,8 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
 
     def on_bytes(n):
         nonlocal done_bytes
-        limiter.add(n)
+        if not state.get("_in_procs"):
+            limiter.add(n)          # 多进程阶段由子进程各自按分摊额度限，父进程不再重复限
         done_bytes += n
         if on_progress and total_target:
             el = max(time.time() - t0, 0.001)

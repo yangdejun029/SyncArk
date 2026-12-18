@@ -43,6 +43,17 @@ if os.name == "nt":
 
     _sp.Popen = _HiddenPopen
 
+# 多进程分片的子进程入口：父进程把自己再拉起来一次，只跑分给自己的那几段就退出。
+# 放在起服务之前，免得子进程也去抢端口、开托盘。
+if "--sftp-worker" in sys.argv[1:]:
+    _i = sys.argv.index("--sftp-worker")
+    if _i + 1 >= len(sys.argv):
+        sys.exit("缺少 spec 文件参数")
+    import sftp_par  # noqa: E402
+
+    sftp_par.worker_main(sys.argv[_i + 1])
+    sys.exit(0)
+
 import plat  # noqa: E402
 
 os.environ.setdefault("CONFIG_DIR", str(plat.app_home()))
