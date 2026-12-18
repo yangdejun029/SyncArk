@@ -393,7 +393,7 @@ def _get_par(peer, key_file, known, remote, local, size, state, on_bytes,
     pm = _par_mod()
     if pm is not None and n >= 2:
         rate = int(state.get("rate") or 0)
-        groups = pm.split_segs(segs, pm.max_procs())
+        groups = pm.split_segs(segs, pm.max_procs((pr or {}).get("lanes")))
         specs = [{"mode": "down", "peer": peer, "key_file": key_file, "known": known,
                   "remote": remote, "local": local, "segs": [list(x) for x in g],
                   "resume": resume,
@@ -516,7 +516,7 @@ def _put_par(peer, key_file, known, cli, local, remote, size, state, on_bytes,
     pm = _par_mod()
     if pm is not None and n >= 2:
         rate = int(state.get("rate") or 0)
-        groups = pm.split_segs(segs, pm.max_procs())
+        groups = pm.split_segs(segs, pm.max_procs((pr or {}).get("lanes")))
         specs = [{"mode": "up", "peer": peer, "key_file": key_file, "known": known,
                   "local": local, "remote_dir": d, "base": base, "segs": [list(x) for x in g],
                   "resume": resume,

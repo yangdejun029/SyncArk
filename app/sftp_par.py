@@ -15,8 +15,16 @@ import tempfile
 import threading
 import time
 
-def max_procs():
-    """子进程个数：按 CPU 核数，2~8 之间。"""
+def max_procs(lanes=None):
+    """子进程个数：按 CPU 核数取，上限 8。
+
+    实测（千兆有线下拉 1GB）：4 进程 50MB/s、8 进程 78MB/s、12 进程反而掉到
+    49MB/s —— 12 核机器上 12 个 paramiko 进程加上主进程和线程已经超额订阅，
+    NAS 侧并发连接也被打散。8 是这台机器的甜点，所以上限固定 8。
+    lanes <= 2 的低带宽档位（100m）网络本来就吃不掉，只开 2 个，省 CPU。
+    """
+    if lanes is not None and lanes <= 2:
+        return 2
     n = os.cpu_count() or 4
     return max(2, min(8, n))
 
