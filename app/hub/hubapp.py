@@ -12,12 +12,13 @@ import os
 import secrets
 import threading
 import time
+import socketserver
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import db
 
-HUB_VERSION = "1.6.0-alpha164"
+HUB_VERSION = "1.6.0-alpha165"
 WEB_DIR = Path(__file__).resolve().parent / "web"
 CONFIG_FILE = db.CONFIG_DIR / "hub.json"
 PORT = int(os.environ.get("HUB_PORT") or os.environ.get("WEB_PORT") or "18443")
@@ -664,6 +665,17 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json({"ok": True})
 
 
+
+class Srv(ThreadingHTTPServer):
+    """同 app.py：不反查主机名，避免打包缺 encodings.idna 时起不来。"""
+    daemon_threads = True
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = "syncark-hub"
+        self.server_port = self.server_address[1]
+
+
 def main():
     db.init()
     cfg = load_cfg()
@@ -673,7 +685,7 @@ def main():
         print(f"[首次启动] 管理员密码：{gen}（请登录后立刻改掉）", flush=True)
     if PUBLIC and not DOMAIN:
         print("[警告] 开了公网模式但没配 HUB_DOMAIN，证书签不下来", flush=True)
-    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    Srv(("0.0.0.0", PORT), Handler).serve_forever()
 
 if __name__ == "__main__":
     main()

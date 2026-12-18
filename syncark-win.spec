@@ -3,7 +3,8 @@
 import sys
 from PyInstaller.utils.hooks import collect_submodules
 
-hidden = ["plat", "sftp_sync", "sftp_par", "cloud", "tray", "pystray", "PIL"] + collect_submodules("paramiko") + collect_submodules("cryptography")
+hidden = ["plat", "sftp_sync", "sftp_par", "cloud", "tray", "pystray", "PIL",
+          "encodings.idna"]   # getfqdn 会用到，漏了会启动即崩 + collect_submodules("paramiko") + collect_submodules("cryptography")
 
 a = Analysis(
     ["app/run_win.py"],

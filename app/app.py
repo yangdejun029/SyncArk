@@ -20,6 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import deque
+import socketserver
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -44,7 +45,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha164"
+APP_VERSION = "1.6.0-alpha165"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -7659,6 +7660,21 @@ def recover_interrupted():
         log_line("system", f"发现 {hit} 个任务上次是被中途打断的，已标记成「未跑完」")
 
 
+class Srv(ThreadingHTTPServer):
+    """跳过 socket.getfqdn —— 打包后没带 encodings.idna 时它会让启动直接崩。
+
+    http.server.HTTPServer.server_bind 会拿监听地址去反查主机名，内网里 DNS
+    一抽风就抛 `LookupError: unknown encoding: idna`，进程连端口都没起来（用户看到
+    的就是「装完打不开」）。server_name 只用于回写响应头，给个固定值即可。
+    """
+    daemon_threads = True
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = "syncark"
+        self.server_port = self.server_address[1]
+
+
 def main():
     load_config()
     if effective_role() == "hub" or "--hub" in _sys.argv[1:]:
@@ -7724,7 +7740,7 @@ def main():
         except Exception as e:
             log_line("system", f"总舵客户端没起来：{e}")
     print(f"同舟 SyncArk {APP_VERSION} 启动：http://{local_ip()}:{WEB_PORT}", flush=True)
-    ThreadingHTTPServer(("0.0.0.0", WEB_PORT), Handler).serve_forever()
+    Srv(("0.0.0.0", WEB_PORT), Handler).serve_forever()
 
 
 if __name__ == "__main__":
