@@ -46,7 +46,7 @@ def _worker_cmd(spec_path):
     return [exe, os.path.abspath(__file__), spec_path]
 
 
-def run_segments(specs, on_bytes, should_stop=None):
+def run_segments(specs, on_bytes, should_stop=None, journal=None):
     """起 len(specs) 个子进程各传自己那份。返回 (ok, errs)。"""
     errs, lock = [], threading.Lock()
     procs, tmp = [], []
@@ -74,6 +74,13 @@ def run_segments(specs, on_bytes, should_stop=None):
                         continue
                     if "b" in d:
                         on_bytes(int(d["b"]))
+                    if journal and "i" in d:
+                        try:
+                            with open(journal, "a", encoding="utf-8") as jf:
+                                jf.write(f"{int(d['i'])}\n")
+                                jf.flush()
+                        except Exception:
+                            pass
                     elif "err" in d:
                         with lock:
                             errs.append(str(d["err"])[:300])
@@ -259,7 +266,7 @@ def _pwrite_group(sf, spec, lim):
                         rrec.flush()
                     except Exception:
                         pass
-                _emit({"b": want})
+                _emit({"b": want, "i": seg[0]})
     finally:
         if rrec is not None:
             try:

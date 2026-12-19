@@ -544,7 +544,7 @@ def _put_direct(peer, key_file, known, cli, local, remote, size, state,
                       "segs": [list(x) for x in g], "resume": resume,
                       "rate": (rate // len(groups)) if rate else 0}
                      for g in groups]
-            ok, _errs = pm.run_segments(specs, on_bytes, should_stop)
+            ok, _errs = pm.run_segments(specs, on_bytes, should_stop, journal=jpath)
         else:
             ok = True
     finally:
