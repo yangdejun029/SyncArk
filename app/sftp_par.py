@@ -220,30 +220,44 @@ def _pwrite_group(sf, spec, lim):
     """
     local, part, rec = spec["local"], spec["remote_part"], spec["record"]
     blk = 2 * 1024 * 1024
-    with open(local, "rb") as f, sf.open(part, "r+b") as o:
-        try:
-            o.set_pipelined(True)
-        except Exception:
-            pass
-        for seg in spec["segs"]:
-            a, b = seg[1], seg[2]
-            want = b - a
-            f.seek(a)
-            o.seek(a)
-            got = 0
-            while got < want:
-                chunk = f.read(min(blk, want - got))
-                if not chunk:
-                    break
-                o.write(chunk)
-                got += len(chunk)
-                lim.add(len(chunk))
-            _emit({"b": want})
+    # 段号一段一记：进程被中断（关窗/断电/手动停）时，已经写完的段才不会白传。
+    # 早先是「整组写完才一次性追加」，一中断整组都当没写，续传等于从头再来。
     try:
-        with sf.open(rec, "a") as r:
-            r.write("".join(f"{x[0]}\n" for x in spec["segs"]))
+        rrec = sf.open(rec, "a")
     except Exception:
-        pass
+        rrec = None
+    try:
+        with open(local, "rb") as f, sf.open(part, "r+b") as o:
+            try:
+                o.set_pipelined(True)
+            except Exception:
+                pass
+            for seg in spec["segs"]:
+                a, b = seg[1], seg[2]
+                want = b - a
+                f.seek(a)
+                o.seek(a)
+                got = 0
+                while got < want:
+                    chunk = f.read(min(blk, want - got))
+                    if not chunk:
+                        break
+                    o.write(chunk)
+                    got += len(chunk)
+                    lim.add(len(chunk))
+                if rrec is not None:
+                    try:
+                        rrec.write(f"{seg[0]}\n")
+                        rrec.flush()
+                    except Exception:
+                        pass
+                _emit({"b": want})
+    finally:
+        if rrec is not None:
+            try:
+                rrec.close()
+            except Exception:
+                pass
 
 
 def _down_seg(sf, spec, i, a, b, resume, lim):
