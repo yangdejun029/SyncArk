@@ -132,6 +132,12 @@ class _Iface(SFTPServerInterface):
         super().__init__(server, *largs, **kwargs)
 
     def canonicalize(self, path):
+        # 客户端连上来第一件事就是 realpath(".") 当自己的初始目录；不特殊处理就会
+        # 落到"进程启动时的工作目录"（可能是某个 exe 所在目录或快捷方式的起始位置），
+        # 对外看着莫名其妙。统一给系统盘根。
+        p = (path or "").strip()
+        if p in ("", ".", "./", "/", "\\"):
+            return _abs("")
         return _abs(path)
 
     def list_folder(self, path):

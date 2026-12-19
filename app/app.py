@@ -1261,13 +1261,45 @@ def firewall_recv_exists(refresh=False):
     return ok
 
 
+def firewall_recv_ports():
+    """这条规则实际放行了哪些端口（读 netsh 输出，兼容中英文）。"""
+    try:
+        r = subprocess.run(["netsh", "advfirewall", "firewall", "show", "rule",
+                            f"name={FIREWALL_RULE_RECV}"],
+                           capture_output=True, timeout=15,
+                           creationflags=0x08000000)
+        out = ((r.stdout or b"") + (r.stderr or b"")).decode("utf-8", "ignore")
+    except Exception:
+        return []
+    found = []
+    for line in out.splitlines():
+        if "LocalPort" in line or "本地端口" in line:
+            tail = line.split(":", 1)[-1].split("：", 1)[-1].strip()
+            for part in re.split(r"[,\s]+", tail):
+                if part.isdigit():
+                    found.append(int(part))
+    return found
+
+
 def firewall_recv_open():
     """放行接收端口。普通权限加不上就提权弹一次 UAC；失败不拦功能，只提示。"""
     if not IS_WIN:
         return True, "不是 Windows，不需要放行"
-    if firewall_recv_exists(refresh=True):
-        return True, "已经放行过了"
     port = serve_cfg()["port"]
+    if firewall_recv_exists(refresh=True):
+        # 规则在，但端口可能还是上一次的（改过 SERVE_PORT / 端口被占用换过），
+        # 端口对不上时用户看着"已放行"，实际上外面连不进来。
+        cur = firewall_recv_ports()
+        if not cur or port in cur:
+            return True, "已经放行过了"
+        try:
+            subprocess.run(["netsh", "advfirewall", "firewall", "delete", "rule",
+                            f"name={FIREWALL_RULE_RECV}"],
+                           capture_output=True, timeout=20,
+                           creationflags=0x08000000)
+        except Exception:
+            pass
+        _FW_CACHE_RECV["ok"] = None
     parts = ["advfirewall", "firewall", "add", "rule", f"name={FIREWALL_RULE_RECV}",
              "dir=in", "action=allow", "protocol=TCP",
              f"localport={port}", "profile=any"]
@@ -7378,6 +7410,11 @@ class Handler(BaseHTTPRequestHandler):
                     rotated = True
                 save_config()
             log_line("system", f"{name} 已配对进来，现在可以把数据推给本机了")
+            # 别人配对进来时接收端还没起（常见：先开了「允许接收」，但当时没有
+            # 任何公钥，服务按设计拒启；配完对又得手动重启一次才发现能收）。这里
+            # 直接补起，配对完就能收，不用重启。
+            if IS_WIN and serve_cfg()["enabled"] and not serve_running():
+                sftpd_ctl("start")
             if rotated:
                 log_line("system", f"配对码已自动换成新的（概览页可看），旧码立即失效")
             return self.send_json({"ok": True, "node_name": cfg["node_name"], "ssh_port": recv_port()})
