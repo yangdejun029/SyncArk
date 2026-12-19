@@ -807,12 +807,12 @@
       <label class="field" style="margin-top:12px"><span>① 本机要连的对方：地址 / SSH 端口 / 备注名</span>
         <div class="row" style="gap:8px">
           <input id="mpHost" placeholder="nas-b.example.com 或 1.2.3.4" style="flex:2">
-          <input id="mpPort" value="19722" style="flex:1">
+          <input id="mpPort" placeholder="端口（可留空）" style="flex:1">
           <input id="mpName" placeholder="备注名" style="flex:1">
           <button class="btn" onclick="addPeerManual()" style="white-space:nowrap">添加</button>
         </div>
       </label>
-      <div class="hint" style="margin:-6px 0 16px">只在本机登记一条记录，不会去连对方，也不验证对端身份。所以第一次同步时请核对一下指纹（诊断里能看到）。</div>
+      <div class="hint" style="margin:-6px 0 16px">端口可以留空，会自动去问对方（Windows 和 Linux 默认端口不一样）。添加只是登记，不验证对方身份，所以第一次同步时请核对一下指纹（诊断里能看到）。</div>
       <div id="mkKeyBox">
         <label class="field"><span>② 对方要连本机：把对方的公钥粘进来</span>
           <input id="mkKey" placeholder="ssh-ed25519 AAAA... 在对方「设置 → 本机公钥」里复制">
@@ -6629,13 +6629,15 @@ async function pairFromScan(ip, port, key){
 async function addPeerManual(){
   const host = $('mpHost').value.trim();
   if (!host) return toast('先填对方地址');
+  const pv = $('mpPort').value.trim();
   const r = await api('/api/peers/add_manual', {
     host, name: $('mpName').value.trim(),
-    port: parseInt($('mpPort').value || '19722', 10)
+    port: pv ? parseInt(pv, 10) : 0
   });
   if (!r.ok) return toast(r.error || '添加失败');
-  $('mpHost').value = ''; $('mpName').value = '';
-  toast('已添加，建任务时就能选到它');
+  $('mpHost').value = ''; $('mpName').value = ''; $('mpPort').value = '';
+  toast(r.found ? '已添加，也连上了对方；还没配对，建任务前先配对一次'
+                : '已添加（暂时连不上对方，先按离线显示）');
   refresh();
 }
 

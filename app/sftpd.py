@@ -199,8 +199,10 @@ class _Iface(SFTPServerInterface):
     def mkdir(self, path, attr):
         try:
             p = _abs(path)
+            # 有的客户端（含自家老版本）只会发一次整条 mkdir，父目录不存在就失败；
+            # 这里按递归建，少了父目录也能建出来。
             if not os.path.isdir(p):
-                os.mkdir(p)
+                os.makedirs(p, exist_ok=True)
             if attr is not None:
                 self.chattr(p, attr)
             return SFTP_OK

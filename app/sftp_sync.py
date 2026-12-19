@@ -8,6 +8,7 @@ NAS 侧仍是 rsync（快、成熟）；Windows 侧拿不到干净的 rsync.exe�
 """
 import fnmatch
 import os
+import re
 import shlex
 import stat as statmod
 import threading
@@ -220,14 +221,23 @@ def _dirs_remote(sftp, root, pats):
 
 def _ensure_remote_dir(sftp, path):
     """逐级把远端目录建出来；建不动就把话说清楚，别留一个 No such file 让人猜。"""
-    raw = (path or "").strip()
+    # Windows 对端的路径是反斜杠（C:\Users\x\y）：以前只按 "/" 切，
+    # 整条路径被当成一级，父目录不存在就报 [Errno 2] No such file。
+    raw = (path or "").strip().replace("\\", "/")
     if not raw.strip("/"):
         return
     # 相对路径必须保持相对：以前这里无条件补 "/"，"data" 会变成 "/data"，
     # 对端账号对它没权限，报的却是"目录建不出来"，其实是路径被改了。
-    absolute = raw.startswith("/")
+    drive = ""
+    m = re.match(r"^([A-Za-z]:)(/|$)", raw)
+    if m:
+        drive = m.group(1)
+        raw = raw[2:]
+        absolute = True
+    else:
+        absolute = raw.startswith("/")
     parts = [x for x in raw.split("/") if x not in ("", ".")]
-    cur = "/" if absolute else ""
+    cur = (drive + "/") if drive else ("/" if absolute else "")
     for p in parts:
         if p == "..":
             cur = cur.rstrip("/").rsplit("/", 1)[0] or ("/" if absolute else "")
@@ -713,7 +723,10 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
         snap = task.get("_index") or {}
         if direction == "push":
             if snap.get("local_files") is not None:
-                local_map = {k: tuple(v) for k, v in snap["local_files"].items()}
+                # 索引按目录缓存，不带任务自己的排除规则；这里必须再筛一遍，
+                # 否则配了排除也照传（以前就是这个问题）。
+                local_map = {k: tuple(v) for k, v in snap["local_files"].items()
+                             if not _is_excluded(k, pats)}
                 log("本机文件清单取自索引（不再遍历本地磁盘）")
             else:
                 _walk_local(src, pats, local_map)
@@ -722,9 +735,11 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
             except IOError:
                 _ensure_remote_dir(sftp, dst)
             if snap.get("remote_files") is not None:
-                remote_map = {k: tuple(v) for k, v in snap["remote_files"].items()}
+                remote_map = {k: tuple(v) for k, v in snap["remote_files"].items()
+                              if not _is_excluded(k, pats)}
                 have_dirs = set(snap.get("remote_dirs") or [])
-                need_dirs = [d for d in (snap.get("local_dirs") or []) if d not in have_dirs]
+                need_dirs = [d for d in (snap.get("local_dirs") or [])
+                             if d not in have_dirs and not _is_excluded(d, pats)]
                 log(f"对端清单取自索引（{len(remote_map)} 个文件、{len(have_dirs)} 个目录，"
                     f"没有连上去遍历对端）")
             else:
@@ -737,13 +752,15 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
                     or abs(remote_map[rel][1] - mt) > 2]
         elif direction == "pull":
             if snap.get("remote_files") is not None:
-                remote_map = {k: tuple(v) for k, v in snap["remote_files"].items()}
+                remote_map = {k: tuple(v) for k, v in snap["remote_files"].items()
+                              if not _is_excluded(k, pats)}
                 log(f"对端清单取自索引（{len(remote_map)} 个文件），没有连上去遍历对端")
             else:
                 _walk_remote(sftp, src, pats, remote_map)
             _ensure_local_dir(dst)
             if snap.get("local_files") is not None:
-                local_map = {k: tuple(v) for k, v in snap["local_files"].items()}
+                local_map = {k: tuple(v) for k, v in snap["local_files"].items()
+                             if not _is_excluded(k, pats)}
             else:
                 _walk_local(dst, pats, local_map)
             if snap.get("remote_dirs") is not None:

@@ -689,7 +689,7 @@ def build_cloud_to_cloud_cmds(task, dst_kind):
         raise RuntimeError("容器里没装 rclone，网盘同步用不了")
     src_spec = _remote_spec_of(task, "src")
     dst_spec = _remote_spec_of(task, "dst")
-    excludes = [x for x in str(task.get("excludes") or "").split() if x]
+    excludes = split_excludes(task.get("excludes"))
     if task.get("skip_sysjunk", DEFAULT_SKIP_SYSJUNK):
         excludes += SYSJUNK_PATTERNS
     if task.get("skip_temp", DEFAULT_SKIP_TEMP):
@@ -736,8 +736,20 @@ def relay_keep_failed():
     return bool((cfg.get("relay") or {}).get("keep_failed", True))
 
 
+def split_excludes(raw):
+    """排除规则拆分：空格、英文逗号、中文逗号、换行都当分隔符。
+
+    以前只按空白拆，用户从别处粘一份逗号分隔的清单会整条当一个模式，
+    看着保存成功了其实一条都没生效。
+    """
+    txt = str(raw or "")
+    for ch in (",", "，", "、", "\n", "\r", "\t"):
+        txt = txt.replace(ch, " ")
+    return [x for x in txt.split(" ") if x]
+
+
 def _relay_excludes(task):
-    pats = [x for x in str(task.get("excludes") or "").split() if x]
+    pats = split_excludes(task.get("excludes"))
     if task.get("skip_sysjunk", DEFAULT_SKIP_SYSJUNK):
         pats += SYSJUNK_PATTERNS
     if task.get("skip_temp", DEFAULT_SKIP_TEMP):
@@ -829,7 +841,7 @@ def build_cloud_cmds(task, direction):
         raise RuntimeError("这个任务还没选网盘（远端）")
     cpath = (task.get("cloud_path") or "").strip().lstrip("/")
     spec = cloud_mod.join_remote(remote, cpath)
-    excludes = [x for x in str(task.get("excludes") or "").split() if x]
+    excludes = split_excludes(task.get("excludes"))
     # 网盘一侧同样要把 NAS 系统目录和下载中的半截文件挡掉
     if task.get("skip_sysjunk", DEFAULT_SKIP_SYSJUNK):
         excludes += SYSJUNK_PATTERNS
@@ -1587,7 +1599,10 @@ def preflight(task, peer=None):
     elif wants_peer and peer and (dst_kind in ("", "peer", "ssh")):
         pd = os.path.dirname((task.get("dst") or "").rstrip("/")) or "/"
         if _peer_dir_exists(peer, pd) is False:
-            add("error", f"对端上目标目录的上级不存在：{peer.get('name')}:{pd}", "no_remote_parent")
+            # 目标机没这个目录不算错：同步时会自动逐级建（含 Windows 反斜杠路径）。
+            # 只有真没权限建不动时才在日志里报，别在这里先把人拦住。
+            add("warn", f"目标机上还没有这个目录：{peer.get('name')}:{pd}，第一次同步会自动建出来",
+                "no_remote_parent")
     elif dst_kind == "removable":
         mp0 = volume_mount(task.get("dst_vol_key"))
         if not mp0:
@@ -2214,7 +2229,7 @@ def index_plan(task, peer, direction, log=None, want_snap=False):
             return _files_from(idx, local_root, rels), stats, None
         lf, ld = idx.local_listing(local_root)
         rf, rd = idx.peer_listing(peer["id"], remote_root)
-        _pats = [x.strip() for x in str(task.get("excludes") or "").splitlines() if x.strip()]
+        _pats = split_excludes(task.get("excludes"))
         if _pats:
             from sftp_sync import _is_excluded as _exc
             lf = {k: v for k, v in lf.items() if not _exc(k, _pats)}
@@ -3028,7 +3043,7 @@ def exclude_patterns(task):
             pats.append(pat if any(c in pat for c in "*?") else f"*{pat}")
     if task.get("skip_sysjunk", DEFAULT_SKIP_SYSJUNK):
         pats += list(SYSJUNK_PATTERNS)
-    pats += str(task.get("excludes", "")).split()
+    pats += split_excludes(task.get("excludes", ""))
     return pats
 
 
@@ -4124,7 +4139,8 @@ def repair_peer(peer_id, code):
     with cfg_lock:
         peer = next((p for p in cfg.get("peers", []) if p["id"] == peer_id), None)
     if not peer:
-        return {"ok": False, "error": "对端不存在"}
+        return {"ok": False,
+                "error": "没找到这个设备，先刷新页面再试" if peer_id else "先选一个设备再点修复"}
     base = f"http://{peer['host']}:{int(peer.get('web_port') or WEB_PORT)}"
     try:
         resp = http_json(base + "/api/pair_request",
@@ -4884,7 +4900,7 @@ def run_task(task_id, manual=False):
                 pass
             last_code = code
             keep = [l for l in out.splitlines() if not l.lstrip().startswith("{") and re.search(
-                r"transferred file size|regular files transferred|error|denied|failed|No space|Broken pipe", l, re.I)]
+                r"transferred file size|regular files transferred|deleted files|error|denied|failed|No space|Broken pipe", l, re.I)]
             if keep:
                 log_line(task_id, "\n".join(keep))
             if relay:
@@ -7661,20 +7677,36 @@ class Handler(BaseHTTPRequestHandler):
             host = str(d.get("host") or "").strip()
             if not host:
                 return self.send_json({"ok": False, "error": "对端地址必须填"})
+            web_port = int(d.get("web_port") or WEB_PORT)
+            # 先问对端一句：拿它的名字和接收端口（Win 默认 19723、Linux 默认 19722，不一样，别让用户自己猜）
+            disc = {}
             try:
-                port = int(d.get("port") or SSH_PORT)
+                disc = http_json(f"http://{host}:{web_port}/api/info", timeout=4) or {}
+            except Exception:
+                disc = {}
+            try:
+                port = int(d.get("port") or disc.get("ssh_port") or SSH_PORT)
             except Exception:
                 port = SSH_PORT
-            name = str(d.get("name") or "").strip()[:40] or host
-            peer = {"id": new_id("p"), "name": name, "host": host, "port": port,
-                    "web_port": int(d.get("web_port") or WEB_PORT),
-                    "online": False, "checked": 0, "manual": True}
+            name = (str(d.get("name") or "").strip()[:40]
+                    or str(disc.get("node_name") or "").strip()[:40] or host)
             with cfg_lock:
-                cfg["peers"] = [x for x in cfg["peers"] if x.get("host") != host]
+                old = next((x for x in cfg.get("peers", []) if x.get("host") == host), None)
+                if old and not old.get("manual"):
+                    return self.send_json({"ok": False,
+                                           "error": f"这个地址上已经有「{old.get('name')}」了，不用再加。"
+                                                    f"要是它换了端口，先删掉它再重新添加"})
+                peer = {"id": (old or {}).get("id") or new_id("p"), "name": name, "host": host,
+                        "port": port, "web_port": web_port, "online": False, "checked": 0,
+                        "manual": True}
+                cfg["peers"] = [x for x in cfg.get("peers", []) if x.get("host") != host]
                 cfg["peers"].append(peer)
                 save_config()
-            log_line("system", f"手动添加设备 {name}（{host}:{port}），没有联系对端")
-            return self.send_json({"ok": True, "peer": peer})
+            if disc and not d.get("port"):
+                log_line("system", f"手动添加设备 {name}（{host}:{port}），端口是从对端问到的")
+            else:
+                log_line("system", f"手动添加设备 {name}（{host}:{port}），没有联系上对端，先当作离线")
+            return self.send_json({"ok": True, "peer": peer, "found": bool(disc)})
 
         if p == "/api/keys/trust":
             key = str(d.get("key") or "").strip()
@@ -7692,16 +7724,39 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "fp": fp})
 
         if p == "/api/peers/delete":
+            keys = []
+            gone = None
             with cfg_lock:
                 gone = next((x for x in cfg["peers"] if x["id"] == d.get("id")), None)
                 cfg["peers"] = [x for x in cfg["peers"] if x["id"] != d.get("id")]
                 cfg["tasks"] = [t for t in cfg["tasks"] if t["peer_id"] != d.get("id")]
+                # 解除配对要真把对方放进来的路子堵上：对端记录里存过公钥就按公钥删，
+                # 没存（老记录）就按 host / 名字把 incoming 里对应这台机器的公钥一起摘掉。
+                if gone:
+                    if gone.get("pubkey"):
+                        keys.append(gone["pubkey"])
+                    gh = (gone.get("host") or "").strip()
+                    gn = (gone.get("name") or "").strip()
+                    for i in cfg.get("incoming") or []:
+                        hit = ((gh and (i.get("host") or "").strip() == gh)
+                               or (gn and (i.get("name") or "").strip() == gn))
+                        if hit and i.get("key"):
+                            keys.append(i["key"])
+                    keys = list(dict.fromkeys(keys))
+                    if keys:
+                        cfg["incoming"] = [i for i in (cfg.get("incoming") or [])
+                                           if i.get("key") not in keys]
                 save_config()
-            removed = remove_authorized_key((gone or {}).get("pubkey", "")) if gone else False
+            removed = False
+            for k in keys if gone else []:
+                try:
+                    removed = remove_authorized_key(k) or removed
+                except Exception:
+                    pass
             if gone:
                 log_line("system", f"已解除与 {gone.get('name')} 的配对"
-                                    + ("，并摘掉了它的公钥" if removed else ""))
-            return self.send_json({"ok": True, "key_removed": removed})
+                                    + (f"，并摘掉了它 {len(keys)} 把公钥" if keys else "，它没留公钥"))
+            return self.send_json({"ok": True, "key_removed": removed, "keys_removed": len(keys)})
 
         if p == "/api/incoming/delete":
             name = str(d.get("name") or "").strip()
