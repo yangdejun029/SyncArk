@@ -49,7 +49,8 @@ APP_VERSION = "1.6.9"
 def _build_stamp():
     """构建时间。冻结成 exe 后 __file__ 指不到源码（onedir 里没有 .py），
     退回 exe 自己的 mtime —— 打包和覆盖安装都保时间戳，跟构建时间一致。"""
-    for p in (globals().get("__file__"), getattr(sys, "executable", None)):
+    import sys as _sys        # 这个函数在模块最前面就跑，此时顶部的 import sys 还没执行到
+    for p in (globals().get("__file__"), getattr(_sys, "executable", None)):
         try:
             if p and os.path.exists(p):
                 return time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(p)))
