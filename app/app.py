@@ -1344,8 +1344,49 @@ def _peer_run(peer, script, timeout=8):
         return None, str(e)[:160]
 
 
+# 对端能不能跑 shell 命令。Windows 当接收端时只有内置 SFTP，没有 shell；
+# 探测一次记 5 分钟，免得每轮都白跑一次 ssh。
+_SHELL_PROBE = {}
+
+
+def _peer_has_shell(peer, timeout=8):
+    key = peer.get("id") or f"{peer.get('host')}:{peer.get('port')}"
+    ent = _SHELL_PROBE.get(key)
+    now = time.time()
+    if ent and now - ent[1] < 300:
+        return ent[0]
+    out, _err = _peer_run(peer, "echo LAN_SYNC_OK", timeout=timeout)
+    ok = bool(out) and "LAN_SYNC_OK" in out
+    _SHELL_PROBE[key] = (ok, now)
+    return ok
+
+
+def peer_sftp(peer, timeout=10):
+    """开一条到对端的 SFTP 会话，返回 (cli, sftp)。对端没有 shell 时用它判目录、建目录。"""
+    import sftp_sync as _ss
+    cli = _ss._connect(peer, str(KEY_FILE), str(KNOWN_HOSTS), timeout=timeout)
+    return cli, cli.open_sftp()
+
+
+def _peer_stat(peer, path):
+    """用 SFTP 看对端这个路径：返回 stat / None（不存在）/ 抛异常（连不上）。"""
+    cli, sftp = peer_sftp(peer)
+    try:
+        return sftp.stat(path)
+    except IOError:
+        return None
+    finally:
+        for _c in (sftp, cli):
+            try:
+                _c.close()
+            except Exception:
+                pass
+
+
 def _peer_free_bytes(peer, path):
     """对端目标盘还剩多少：目标目录可能还没建，脚本会自己往上找到存在的祖先。"""
+    if not _peer_has_shell(peer):
+        return None, "对端只有 SFTP，问不到剩余空间"
     script = ('p=' + shlex.quote(path or "/") +
               '; while [ ! -d "$p" ] && [ "$p" != "/" ]; do p=$(dirname "$p"); done; '
               'df -Pk "$p" 2>/dev/null | tail -1 | awk \'{print $4}\'')
@@ -1359,6 +1400,14 @@ def _peer_free_bytes(peer, path):
 
 
 def _peer_dir_exists(peer, path):
+    if not _peer_has_shell(peer):
+        try:
+            st = _peer_stat(peer, path)
+        except Exception:
+            return None
+        if st is None:
+            return False
+        return (st.st_mode & 0o170000) == 0o040000
     out, err = _peer_run(peer, 'test -d ' + shlex.quote(path) + ' && echo yes || echo no')
     if out is None:
         return None
@@ -1513,13 +1562,13 @@ def preflight(task, peer=None):
         src_total, exact = _dir_size_capped(local_path)
         need = src_total
         _dstp = (task.get("dst") or "").rstrip("/")
-        if wants_peer and peer and dst_kind in ("", "peer", "ssh") and _dstp:
+        if wants_peer and peer and dst_kind in ("", "peer", "ssh") and _dstp and _peer_has_shell(peer):
             out, _err = _peer_run(peer, 'du -sk ' + shlex.quote(_dstp) + ' 2>/dev/null | cut -f1', timeout=6)
             if out and out.isdigit():
                 dst_have, dst_known = int(out) * 1024, True
         elif _dstp and os.path.isdir(_dstp):
             dst_have, dst_known = _dir_size_capped(_dstp)
-    elif d == "pull" and wants_peer and peer and src_kind in ("ssh", "peer") and (task.get("src") or ""):
+    elif d == "pull" and wants_peer and peer and src_kind in ("ssh", "peer") and (task.get("src") or "") and _peer_has_shell(peer):
         out, _err = _peer_run(peer, 'du -sk ' + shlex.quote((task.get("src") or "").rstrip("/") or "/") +
                               ' 2>/dev/null | cut -f1', timeout=6)
         if out and out.isdigit():
@@ -1929,12 +1978,26 @@ def index_local_scan(root, log=None, max_seconds=300):
 
 
 def _peer_http(peer, path, timeout=30):
-    """在对端容器里 curl 本地接口，复用同步那条 SSH 信任，不受网页登录影响。"""
-    url = f"http://127.0.0.1:{peer.get('web_port') or WEB_PORT}{path}"
-    rc, out, err = remote_shell(peer, f"curl -s -m {max(5, timeout - 5)} '{url}'", timeout=timeout)
-    if rc != 0:
-        raise RuntimeError((err or out or "连不上对端索引接口").strip()[:200])
-    return json.loads(out)
+    """问对端的 HTTP 接口（主要是索引）。优先直连那台机器的网页端口；
+    直连不通再退回「在对端容器里 curl 本地口」，照顾只映射了 SSH 端口的部署。"""
+    host = peer.get("host") or "127.0.0.1"
+    port = peer.get("web_port") or WEB_PORT
+    url = f"http://{host}:{port}{path}"
+    err = ""
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8", "ignore"))
+    except Exception as e:
+        err = str(e)[:160]
+    if _peer_has_shell(peer):
+        local_url = f"http://127.0.0.1:{port}{path}"
+        rc, out, _err = remote_shell(peer, f"curl -s -m {max(5, timeout - 5)} '{local_url}'", timeout=timeout)
+        if rc == 0 and out:
+            try:
+                return json.loads(out)
+            except Exception:
+                pass
+    raise RuntimeError(f"连不上对端索引接口（{url}）：{err or '无输出'}")
 
 
 def peer_index_sync(peer, remote_root, log=None):
@@ -2124,8 +2187,69 @@ def remote_shell(peer, cmd, timeout=15):
     return pr.returncode, pr.stdout or "", pr.stderr or ""
 
 
+def _browse_remote_sftp(peer, raw, show_hidden=False):
+    """对端只有 SFTP 时（Windows 当接收端）列目录：全用 SFTP 原语，不依赖对端 shell。"""
+    path = (raw or "").strip()
+    win_path = bool(re.match(r"^[A-Za-z]:[\\/]", path))
+    if not path:
+        path = "/"
+    if win_path:
+        path = path.rstrip("\\") if len(path.rstrip("\\")) > 3 else path
+    else:
+        if not path.startswith("/"):
+            path = "/" + path
+        path = re.sub(r"/{2,}", "/", path)
+        if len(path) > 1:
+            path = path.rstrip("/") or "/"
+    cli, sftp = peer_sftp(peer)
+    try:
+        try:
+            st = sftp.stat(path)
+        except IOError:
+            raise RuntimeError(f"对端没有这个目录：{path}")
+        if (st.st_mode & 0o170000) != 0o040000:
+            raise RuntimeError(f"对端这不是目录：{path}")
+        dirs, n_files, hidden_n = [], 0, 0
+        for a in sftp.listdir_attr(path):
+            name = a.filename
+            is_dir = (a.st_mode & 0o170000) == 0o040000
+            if name.startswith("."):
+                if is_dir:
+                    hidden_n += 1
+                if not show_hidden:
+                    continue
+            if not is_dir:
+                n_files += 1
+                continue
+            sep = "\\" if win_path else "/"
+            dirs.append({"name": name, "path": path.rstrip("\\/") + sep + name,
+                         "items": -1, "mtime": a.st_mtime or 0})
+        dirs.sort(key=lambda x: x["name"].lower())
+        writable = bool(st.st_mode & 0o200)
+        own_mtime = st.st_mtime or 0
+    finally:
+        for _c in (sftp, cli):
+            try:
+                _c.close()
+            except Exception:
+                pass
+    if win_path:
+        root = path[:3]
+        parent = "" if path.rstrip("\\") == root.rstrip("\\") else os.path.dirname(path.rstrip("\\"))
+        roots = [root]
+    else:
+        root, roots = "/", ["/"]
+        parent = "" if path == "/" else os.path.dirname(path)
+    return {"ok": True, "path": path, "root": root, "roots": roots, "parent": parent,
+            "writable": writable, "dirs": dirs, "remote": True, "peer": peer.get("name"),
+            "stat": {"dirs": len(dirs), "files": n_files, "mtime": own_mtime},
+            "hidden": hidden_n, "show_hidden": show_hidden}
+
+
 def browse_remote(peer, raw, show_hidden=False):
     """在对端容器里列目录：走同步用的那条 SSH 密钥，不依赖对端控制台。"""
+    if not _peer_has_shell(peer):
+        return _browse_remote_sftp(peer, raw, show_hidden)
     path = (raw or "/").strip() or "/"
     if not path.startswith("/"):
         path = "/" + path
@@ -2169,6 +2293,13 @@ def browse_remote(peer, raw, show_hidden=False):
 
 def remote_isdir(peer, path):
     """问一下对端这个目录在不在。拉取时源在对端，本机没有它很正常。"""
+    if not _peer_has_shell(peer):
+        try:
+            st = _peer_stat(peer, path)
+        except Exception as e:
+            raise RuntimeError(
+                f"连不上对端 {peer.get('name')}（{peer.get('host')}:{peer.get('port')}）：{str(e)[:200]}")
+        return bool(st) and (st.st_mode & 0o170000) == 0o040000
     code, out, err = remote_shell(peer, f"test -d {shlex.quote(path)} && echo YES || echo NO")
     out, err = (out or "").strip(), (err or "").strip()
     if "YES" in out:
@@ -2198,6 +2329,20 @@ def remote_isdir(peer, path):
 
 
 def mkdir_remote(peer, path):
+    if not _peer_has_shell(peer):
+        cli, sftp = peer_sftp(peer)
+        try:
+            from sftp_sync import _ensure_remote_dir
+            _ensure_remote_dir(sftp, path)
+            return True
+        except Exception as e:
+            raise RuntimeError(f"目标机建目录失败：{path}（{str(e)[:160]}）")
+        finally:
+            for _c in (sftp, cli):
+                try:
+                    _c.close()
+                except Exception:
+                    pass
     code, out, err = remote_shell(peer, f"mkdir -p -- {shlex.quote(path)} && echo OK")
     if "OK" not in out:
         raw = ((err or out).strip() or "建目录失败")[:200]
@@ -3105,6 +3250,8 @@ def prune_archive(path, keep_days=ARCHIVE_KEEP_DAYS):
 
 def prune_remote(peer, dst, keep_days=ARCHIVE_KEEP_DAYS):
     """顺手清掉对方那边过期的冲突留档。失败不影响主流程。"""
+    if not _peer_has_shell(peer):
+        return          # 对端只有 SFTP：没有 find/rm，留档就先不清理
     root = f"{dst.rstrip('/')}/{ARCHIVE_NAME}"
     try:
         subprocess.run(ssh_prefix(peer) + [
@@ -3615,6 +3762,17 @@ def diagnose_task(task_id):
                        capture_output=True, text=True, timeout=30)
     raw = (p.stderr or "").strip()
     authed = p.returncode == 0 and "LAN_SYNC_OK" in (p.stdout or "")
+    if not authed:
+        # 对端可能没有 shell（Windows 当接收端只开 SFTP）：能开起 SFTP 就说明密钥是通的
+        try:
+            _cli, _sftp = peer_sftp(peer, timeout=10)
+            try:
+                _sftp.close()
+            finally:
+                _cli.close()
+            authed = True
+        except Exception:
+            pass
     if authed and http_unreachable:
         # 公网上通常只映射 SSH，控制台根本不对外，这一项不该算失败
         for it in steps:
@@ -3648,6 +3806,19 @@ def diagnose_task(task_id):
                 "can_fix": can_fix}
 
     remote_dir = dst if direction in ("push", "both") else src
+    if not _peer_has_shell(peer):
+        # 对端只有 SFTP（Windows 当接收端）：用 SFTP 判在不在、能不能写
+        exists, writable = False, False
+        try:
+            _st = _peer_stat(peer, remote_dir)
+            exists = bool(_st) and (_st.st_mode & 0o170000) == 0o040000
+            writable = exists and bool(_st.st_mode & 0o200)
+        except Exception:
+            pass
+        add("对端目录存在", exists, remote_dir if exists else f"{remote_dir}（不存在，推送时会自动建，但父目录必须在）")
+        if exists:
+            add("对端目录可写", writable, "可写" if writable else "只读，检查这个目录的权限")
+        return {"ok": all(x["ok"] for x in steps), "steps": steps, "need_repair": need_repair["v"]}
     q = subprocess.run(ssh_prefix(peer) + [
         f"{SYNC_USER}@{host}",
         f"test -d {shlex.quote(remote_dir)} && echo YES || echo NO; "
@@ -5230,6 +5401,17 @@ def done_loop():
 
 
 def peer_online(peer):
+    # 没有 shell 的对端（Windows 当接收端）：SSH 能连上、SFTP 能开，就算在线
+    if not _peer_has_shell(peer, timeout=6):
+        try:
+            _cli, _sftp = peer_sftp(peer, timeout=8)
+            try:
+                _sftp.close()
+            finally:
+                _cli.close()
+            return True
+        except Exception:
+            return False
     try:
         r = subprocess.run(ssh_prefix(peer) + [f"{SYNC_USER}@{peer['host']}", "echo LAN_SYNC_OK"],
                            capture_output=True, text=True, timeout=10)
