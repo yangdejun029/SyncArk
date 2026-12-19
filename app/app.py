@@ -7731,12 +7731,14 @@ class Handler(BaseHTTPRequestHandler):
                     if IS_WIN:
                         s = cfg.setdefault("serve", {})
                         if want != bool(s.get("enabled")):
+                            s["enabled"] = want
+                            ok = sftpd_ctl("start" if want else "stop")
                             if want:
+                                # 每次打开都对一遍规则：端口换过（SERVE_PORT 改过 / 被占用
+                                # 自动换）时旧规则还留着旧端口，界面显示"已放行"但外面进不来。
                                 fw_ok, fw_msg = firewall_recv_open()
                                 if not fw_ok:
                                     log_line("system", f"接收端口没放行：{fw_msg}")
-                            s["enabled"] = want
-                            ok = sftpd_ctl("start" if want else "stop")
                             if want and not ok:
                                 # 起不来（没配过对 / 端口被占）就别显示"已开启"，免得对方一直连不上
                                 s["enabled"] = False
