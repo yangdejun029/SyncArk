@@ -776,7 +776,7 @@
         </div>
         <div class="card">
           <h3>主机代理 <span class="pill gray" id="diskAgentState">—</span></h3>
-          <div class="hint" style="margin:-4px 0 10px">容器看不见宿主机新插进来的盘。装个小探针（NAS 上一条命令、自动开机自启），插盘这件事它来盯；不装也能用，前提是盘自动挂到了已经 bind 进容器的目录。</div>
+          <div class="hint" style="margin:-4px 0 10px" data-wintxt="Windows 版直接读盘符：U 盘、移动硬盘插上就出现在上面的列表里，不用装探针，也没有「容器」这一层。">容器看不见宿主机新插进来的盘。装个小探针（NAS 上一条命令、自动开机自启），插盘这件事它来盯；不装也能用，前提是盘自动挂到了已经 bind 进容器的目录。</div>
           <div id="diskAgent"></div>
         </div>
       </div>
@@ -835,7 +835,7 @@
     </div>
       </div>
       <div class="gpane" id="c-cloud" hidden>
-        <div class="lead" style="margin:0 0 12px">WebDAV 是别人给地址的存储，网盘走 rclone 原生后端。这里只看状态，新增和改密码在设置里。</div>
+        <div class="lead" style="margin:0 0 12px" data-wintxt="WebDAV 是别人给地址的存储。这里只看状态，新增和改密码在设置里。Windows 版目前不带 rclone（网盘那一路要先有它），想用网盘可以先用 OpenList 转成 WebDAV。">WebDAV 是别人给地址的存储，网盘走 rclone 原生后端。这里只看状态，新增和改密码在设置里。</div>
     <div class="card">
       <h3>WebDAV 服务器 <span class="pill gray" id="connDavN">0 台</span>
         <button class="btn" style="margin-left:auto" onclick="gotoStorageDetail('dav')">去设置里加 / 测</button></h3>
@@ -1235,7 +1235,7 @@
       <div class="hint">同一个局域网里，也可以直接在这台机器的「设备与存储 → 扫描局域网」里点一下，会自己找出来。</div>
     </div>
 
-    <div class="card">
+    <div class="card" id="step3DiskCard">
       <h3>第 3 步（可选）· U 盘插上自动同步 <span class="pill gray">NAS 专用</span></h3>
       <div class="hint" style="margin:-4px 0 8px">容器看不见宿主机新插进来的盘。在 NAS 本机上再跑一条命令装个小探针，它就能替你盯着 U 盘。群晖、飞牛、普通 Linux 都是同一条命令，装完自动开机自启。</div>
       <div class="mono" id="insAgent" style="white-space:pre-wrap;word-break:break-all">点下面按钮生成，会自动带上令牌</div>
@@ -3675,10 +3675,12 @@ function applyWinCopy(){
     : '主要看三个目录有没有真的挂到宿主机上——没挂的话容器一重建，配对记录和任务就没了。';
   const au = S.auth || {};
   if ($('winEngineHint')) $('winEngineHint').style.display = w ? '' : 'none';
+  // 「U 盘自动同步（NAS 专用）」在 Windows 上没意义：盘符直接可见，也不需要探针
+  if ($('step3DiskCard')) $('step3DiskCard').style.display = w ? 'none' : '';
   const fs = $('fSrc');
   if (fs && fs.dataset.winph) fs.placeholder = w ? fs.dataset.winph : '/data/photos';
   if ($('pairLead')) $('pairLead').textContent = w
-    ? '同局域网可以自动发现；跨网段直接在对方控制台填地址和配对码；对方只开 SSH 时用「添加」登记一条。Windows 版只能主动去连别人。'
+    ? '同局域网可以自动发现；跨网段直接在对方控制台填地址和配对码；对方只开 SSH 时用「添加」登记一条。Windows 版既能主动连别人，也能在「设置 → 允许接收」里当接收端。'
     : '同局域网的自动发现；跨网段走控制台配对；对方只开 SSH 时用公钥配对。';
   if ($('authHint') && !au.forced_off) $('authHint').textContent = w
     ? ('忘了密码怎么办：托盘右键退出同舟，把 ' + (S.config_dir || '') + '\\config.json 里的 auth 段删掉再启动，就能重新设密码。')
