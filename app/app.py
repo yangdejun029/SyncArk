@@ -45,11 +45,18 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.8"
-try:
-    BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
-except Exception:
-    BUILD_TIME = "—"
+APP_VERSION = "1.6.9"
+def _build_stamp():
+    """构建时间。冻结成 exe 后 __file__ 指不到源码（onedir 里没有 .py），
+    退回 exe 自己的 mtime —— 打包和覆盖安装都保时间戳，跟构建时间一致。"""
+    for p in (globals().get("__file__"), getattr(sys, "executable", None)):
+        try:
+            if p and os.path.exists(p):
+                return time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(p)))
+        except Exception:
+            continue
+    return "—"
+BUILD_TIME = _build_stamp()
 try:
     import platform as _plat_mod
     RUNTIME_DESC = f"{_plat_mod.system()} {_plat_mod.release()} · Python {_plat_mod.python_version()}"
@@ -4899,7 +4906,13 @@ def run_task(task_id, manual=False):
             except Exception:
                 pass
             last_code = code
-            keep = [l for l in out.splitlines() if not l.lstrip().startswith("{") and re.search(
+            # rsync 的英文统计行不进日志：调用方已经写了「结束：成功，本次传输 X 个文件 / Y」，
+            # 混进 "Number of regular files transferred: 1" 对小白是噪音（删/改数量另算在 deleted_total）。
+            _statre = re.compile(r"^(Number of (regular )?files transferred|Total transferred file size|"
+                                 r"Total file size|Number of created files|Number of deleted files)\s*:", re.I)
+            keep = [l for l in out.splitlines() if not l.lstrip().startswith("{")
+                    and not _statre.match(l.strip())
+                    and re.search(
                 r"transferred file size|regular files transferred|deleted files|error|denied|failed|No space|Broken pipe", l, re.I)]
             if keep:
                 log_line(task_id, "\n".join(keep))
@@ -5195,6 +5208,15 @@ def start_task_async(task_id, manual=False):
         # 交给 run_task 在 running[task_id] = True 的同一刻清（见下）。
         try:
             run_task(task_id, manual)
+        except Exception as e:
+            # 线程里抛出去的异常只会打到 stderr，打包成 exe 后连控制台都没有，
+            # 表现就是「点了没反应」。至少留一行日志 + 错误原因。
+            import traceback
+            try:
+                log_line(task_id, f"这一轮没跑起来：{type(e).__name__}: {e}")
+                traceback.print_exc()
+            except Exception:
+                pass
         finally:
             with start_lock:
                 pending_start.discard(task_id)
@@ -7925,6 +7947,12 @@ class Handler(BaseHTTPRequestHandler):
 
         if p == "/api/tasks/run":
             tid = d.get("id")
+            # 页面上的按钮如果指向一个已删除/不存在的任务，不校验就会一路走到底：
+            # run_task 抛异常被 daemon 线程静默吞掉，接口照样回 ok，前端弹「已开始同步」，
+            # 实际什么都没跑，用户只能干瞪着一个不动的任务（真机上踩过）。
+            _known = {t.get("id") for t in (cfg.get("tasks") or [])}
+            if not tid or tid not in _known:
+                return self.send_json({"ok": False, "error": "找不到这个任务（可能已经被删了），刷新页面再来一次"})
             if running.get(tid) or tid in pending_start:
                 return self.send_json({"ok": False, "error": "这一轮还没跑完，等它结束"})
             if start_task_async(tid, manual=True):

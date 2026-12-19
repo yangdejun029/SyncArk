@@ -192,7 +192,7 @@
   .stat b{display:block;font-size:20px;font-weight:750;margin-top:3px;line-height:1.25}
   .stat b.err{color:var(--red)} .stat b.ok{color:var(--green)} .stat b.run{color:var(--amber)}
   /* 设置页内部分区 */
-  .subnav{position:sticky;top:64px;z-index:9;display:flex;gap:7px;overflow-x:auto;padding:8px 0 12px;
+  .subnav{position:sticky;top:calc(var(--hh,64px) + 2px);z-index:9;display:flex;gap:7px;overflow-x:auto;padding:8px 0 12px;
     background:linear-gradient(var(--bg) 70%,transparent);scrollbar-width:none}
   .subnav::-webkit-scrollbar{display:none}
   .subnav button{border:1px solid var(--line);background:var(--card);color:var(--muted);font-size:12.5px;
@@ -496,7 +496,7 @@
 
   /* 设置页：左分组树 + 右单页 */
   .setwrap{display:grid;grid-template-columns:212px 1fr;gap:16px;align-items:start}
-  .tree{position:sticky;top:76px;background:var(--card);border:1px solid var(--line);border-radius:14px;
+  .tree{position:sticky;top:calc(var(--hh,76px) + 8px);max-height:calc(100vh - var(--hh,76px) - 24px);overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:14px;
     padding:7px;box-shadow:inset 0 1px 0 rgba(255,255,255,.6), 0 3px 10px -8px rgba(16,24,40,.4)}
   .tree .grp{font-size:10.5px;font-weight:800;color:var(--muted);letter-spacing:.9px;padding:11px 10px 5px}
   .tree button{display:flex;align-items:center;gap:9px;width:100%;border:0;background:transparent;
@@ -1403,7 +1403,7 @@
         <option value="removable">U 盘、移动硬盘</option>
       </select></label>
     <label class="field"><span id="fDstLabel">目标目录（对端机器上，留空则与源目录相同）</span>
-      <div class="row" style="gap:8px"><input id="fDst" placeholder="/data/photos" style="flex:1" oninput="updateTwinBtn();updatePeerDstHint()">
+      <div class="row" style="gap:8px"><input id="fDst" placeholder="/data/photos" data-winph="D:\备份\照片" style="flex:1" oninput="updateTwinBtn();updatePeerDstHint()">
         <button class="btn browseBtn" onclick="openPicker('fDst')" style="white-space:nowrap">浏览</button>
         <button class="btn" id="mkTwinBtn" onclick="mkTwinDir()" style="white-space:nowrap;display:none">在这边建同名目录</button></div>
       <div class="hint" style="margin-top:6px" id="dstHint">「浏览」会连到对端那台机器上列目录，选的是对方的路径。</div>
@@ -1926,6 +1926,17 @@ async function doLogin(){
 function fmtTime(ts){ if(!ts) return '—'; const d = new Date(ts*1000);
   const p = n => String(n).padStart(2,'0');
   return `${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; }
+/* 体积统一走这里：后端给的是原始字节字符串，直接显示 1073741824 没人看得懂。
+   口径跟后端 fmt_bytes 一致（1.2G / 512B），日志和列表才对得上。 */
+function fmtBytes(v){
+  if (v === null || v === undefined || v === '') return '0B';
+  const n = Number(String(v).replace(/[,\s]/g,''));
+  if (!isFinite(n)) return String(v);          // 已经是 1.2G 这种就直接放过
+  if (n < 1024) return Math.round(n) + 'B';
+  const u = [['T',1<<40],['G',1<<30],['M',1<<20],['K',1<<10]];
+  for (const [k, sz] of u) if (n >= sz) return (n / sz).toFixed(2) + k;
+  return Math.round(n) + 'B';
+}
 function esc(s){ return String(s??'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
 /* ---------- 数据从哪来（1.1.0） ---------- */
@@ -2378,7 +2389,7 @@ function renderTaskPhone(){
     <div class="item">
       <div class="t">${esc(r.name || '收件箱')}
         ${okBadge(r.state)}
-        <span class="hint" style="margin:0 0 0 auto">${fmtTime(r.at)} · ${r.files || 0} 个文件${r.size && r.size !== '0' ? ' / ' + esc(r.size) : ''}</span></div>
+        <span class="hint" style="margin:0 0 0 auto">${fmtTime(r.at)} · ${r.files || 0} 个文件${r.size && r.size !== '0' ? ' / ' + fmtBytes(r.size) : ''}</span></div>
       <div class="s">${r.error ? '原因：' + esc(r.error) : '传完后自动同步到目标目录'}</div>
     </div>`).join('');
 }
@@ -3236,7 +3247,7 @@ function showTaskErr(id){
   errTaskId = id;
   $('errTask').textContent = t.name;
   $('errMeta').innerHTML = '上次 ' + fmtTime(t.last_run) + ' · ' + (t.last_files||0) + ' 个文件 / ' +
-    esc(t.last_size||'0') + (t.last_code && t.last_code!==0 && t.last_code!==24 ? ' · 退出码 ' + t.last_code : '');
+    fmtBytes(t.last_size) + (t.last_code && t.last_code!==0 && t.last_code!==24 ? ' · 退出码 ' + t.last_code : '');
   $('errMsg').textContent = t.last_error;
   $('errMask').classList.add('on');
   $('errPop').classList.add('on');
@@ -3271,7 +3282,15 @@ function initHPop(){
     closeHPop();
   });
   document.addEventListener('keydown', e=>{ if (e.key === 'Escape') closeHPop(); });
-  window.addEventListener('resize', ()=>{ closeHPop(); });
+  /* header 是 sticky 且会换行（窄屏/手机上高度能到 130px+）。侧栏和子导航按写死的
+     76px 去 sticky，就会被 header 压住，最上面几个入口点不到。这里把真实高度写进 --hh。 */
+  function syncHeaderHeight(){
+    const h = document.querySelector('header');
+    if (h) document.documentElement.style.setProperty('--hh', h.offsetHeight + 'px');
+  }
+  syncHeaderHeight();
+  setTimeout(syncHeaderHeight, 300);
+  window.addEventListener('resize', ()=>{ closeHPop(); syncHeaderHeight(); });
   const mask = $('hMask'); if (mask) mask.addEventListener('click', closeHPop);
 }
 
@@ -3683,6 +3702,8 @@ function applyWinCopy(){
   if ($('step3DiskCard')) $('step3DiskCard').style.display = w ? 'none' : '';
   const fs = $('fSrc');
   if (fs && fs.dataset.winph) fs.placeholder = w ? fs.dataset.winph : '/data/photos';
+  const fd = $('fDst');
+  if (fd && fd.dataset.winph && !window.peerMode) fd.placeholder = w ? fd.dataset.winph : '/data/photos';
   if ($('pairLead')) $('pairLead').textContent = w
     ? '同局域网可以自动发现；跨网段直接在对方控制台填地址和配对码；对方只开 SSH 时用「添加」登记一条。Windows 版既能主动连别人，也能在「设置 → 允许接收」里当接收端。'
     : '同局域网的自动发现；跨网段走控制台配对；对方只开 SSH 时用公钥配对。';
@@ -3865,7 +3886,7 @@ async function refresh(){
   scheduleRefresh(anyRunning ? 1000 : 3000);
   // 已经建过任务或配过对端的老用户，不再拿引导挡在前面
   if (!S.onboarded && !onbShown && !(S.tasks||[]).length && !(S.peers||[]).length){ onbShown = true; openOnboard(); }
-  $('ovSize').textContent = lastT ? `${lastT.last_files||0} 个文件 / ${lastT.last_size||'0'}` : '—';
+  $('ovSize').textContent = lastT ? `${lastT.last_files||0} 个文件 / ${fmtBytes(lastT.last_size)}` : '—';
 
   // 最近同步：一块大字
   const box = $('ovLastBox');
@@ -3877,7 +3898,7 @@ async function refresh(){
   } else if (lastT){
     if (lastT.last_result === 'ok'){
       bcls = 'ok'; bnum = '已同步';
-      bsub = `${lastT.last_files||0} 个文件 / ${lastT.last_size||'0'} · ${fmtTime(lastT.last_run)}`;
+      bsub = `${lastT.last_files||0} 个文件 / ${fmtBytes(lastT.last_size)} · ${fmtTime(lastT.last_run)}`;
     } else if (lastT.last_result === 'waiting'){
       bcls = ''; bnum = '等待上线';
       bsub = '对端不在线，便携模式下不算失败，它回来会自动补';
@@ -3903,7 +3924,7 @@ async function refresh(){
     const running = st.running || st.state === 'running';
     if (prev !== undefined && t.last_run && prev !== t.last_run && !running){
       if (t.last_result === 'ok')
-        showBanner(`「${t.name}」同步完成 · ${t.last_files||0} 个文件 / ${t.last_size||'0'}`, 'ok');
+        showBanner(`「${t.name}」同步完成 · ${t.last_files||0} 个文件 / ${fmtBytes(t.last_size)}`, 'ok');
       else if (t.last_result === 'error')
         showBanner(`「${t.name}」同步失败：${(t.last_error||'').slice(0,70)}`, 'err');
     }
@@ -4003,7 +4024,7 @@ async function refresh(){
           ${mediaTag}
         </div>
         <div class="dr">${dirLabel(t)}<span class="cellsub">${trig}</span></div>
-        <div class="lst"><b>${fmtTime(t.last_run)}</b><span class="cellsub">${t.last_files||0} 个文件 / ${t.last_size||'0'}</span></div>
+        <div class="lst"><b>${fmtTime(t.last_run)}</b><span class="cellsub">${t.last_files||0} 个文件 / ${fmtBytes(t.last_size)}</span></div>
         <div class="st">${badge}${errBtn}</div>
         <div class="act">
           ${key==='running'
@@ -4031,7 +4052,7 @@ async function refresh(){
         ${routeHtml(t, peer)}
         <div class="detail">
           <div class="s">方向：${dirLabel(t)}${t.keep_versions?' · 留档 '+ (t.keep_days||7) +' 天':''}${t.hist_files?' · 记录文件明细':''}</div>
-          <div class="s">上次：${fmtTime(t.last_run)} · ${t.last_files||0} 个文件 / ${t.last_size||'0'}${t.last_code && t.last_code!==0 && t.last_code!==24 ? ' · 退出码 '+t.last_code : ''}</div>
+          <div class="s">上次：${fmtTime(t.last_run)} · ${t.last_files||0} 个文件 / ${fmtBytes(t.last_size)}${t.last_code && t.last_code!==0 && t.last_code!==24 ? ' · 退出码 '+t.last_code : ''}</div>
           <div class="s">下次：${nextRunText(t, st)}</div>
         </div>
       </div>
@@ -4159,7 +4180,7 @@ function renderHistory(){
     const files = items.length ? `<div class="files">${items.map(x=>`<div><span class="op">${esc(x.op)}</span>${esc(x.path)}</div>`).join('')}${more}</div>` : '';
     return `<div class="hrow" onclick="toggleHist(${i})">
       <div class="top">${when} ${state}
-        <span style="font-weight:500;color:var(--muted)">${e.files||0} 个文件 / ${esc(e.size||'0')}${e.deleted?` · 删除 ${e.deleted}`:''} · 用时 ${dur}</span>
+        <span style="font-weight:500;color:var(--muted)">${e.files||0} 个文件 / ${fmtBytes(e.size)}${e.deleted?` · 删除 ${e.deleted}`:''} · 用时 ${dur}</span>
         ${items.length?`<span class="linkbtn" style="margin-left:auto">${op?'收起':'看文件'}</span>`:''}
       </div>
       ${e.error?`<div class="meta" style="color:var(--red)">退出码 ${e.code||''} · ${esc(e.error)}</div>`:''}
@@ -4239,7 +4260,7 @@ function renderHistAll(){
     return `<div class="hrow" onclick="histAllToggle(${i})">
       <div class="top">${when} ${ok}
         <span style="font-weight:600">${esc(head)}</span>
-        <span style="font-weight:500;color:var(--muted)">${e.files||0} 个文件 / ${esc(e.size||'0')}${e.deleted?` · 删除 ${e.deleted}`:''} · 用时 ${dur}</span>
+        <span style="font-weight:500;color:var(--muted)">${e.files||0} 个文件 / ${fmtBytes(e.size)}${e.deleted?` · 删除 ${e.deleted}`:''} · 用时 ${dur}</span>
         ${items.length?`<span class="linkbtn" style="margin-left:auto">${op?'收起':'看文件'}</span>`:''}
       </div>
       ${e.error?`<div class="meta" style="color:var(--red)">退出码 ${e.code||''} · ${esc(e.error)}</div>`:''}
