@@ -45,7 +45,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.3"
+APP_VERSION = "1.6.4"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -3989,6 +3989,29 @@ def _rclone_status():
     return False, "没找到 rclone"
 
 
+def _sec_suite():
+    """装了第三方安全软件的话，它的网络防护跑在 Windows 防火墙前面：
+    防火墙规则明明全是放行，别的电脑还是连不进来。这里只认目录，不跑进程查询，自检才够快。"""
+    if not IS_WIN:
+        return ""
+    for name, path in (
+        ("联想电脑管家", r"C:\Program Files (x86)\Lenovo\PCManager"),
+        ("360 安全卫士", r"C:\Program Files (x86)\360\360Safe"),
+        ("360 安全卫士", r"C:\Program Files\360\360Safe"),
+        ("火绒安全", r"C:\Program Files\Huorong"),
+        ("腾讯电脑管家", r"C:\Program Files (x86)\Tencent\QQPCMgr"),
+        ("腾讯电脑管家", r"C:\Program Files\Tencent\QQPCMgr"),
+        ("金山毒霸", r"C:\Program Files (x86)\Kingsoft"),
+        ("McAfee", r"C:\Program Files\McAfee"),
+    ):
+        try:
+            if Path(path).exists():
+                return name
+        except Exception:
+            continue
+    return ""
+
+
 def selfcheck_win(items):
     """Windows 原生版没有容器，挂载/sshd 那套检查在这里全都不成立，换成本机该看的几项。"""
     def add(name, ok, detail, fix=""):
@@ -4014,6 +4037,27 @@ def selfcheck_win(items):
     add(f"控制台端口 {WEB_PORT} 在监听", listening,
         "本机能连上自己的控制台" if listening else "端口没起来，界面可能也打不开",
         "" if listening else "退出 SyncArk（托盘右键退出）再启动一次")
+
+    lan = local_ip()
+    lan_ok = False
+    if listening and lan and not lan.startswith("127."):
+        try:
+            _c = socket.create_connection((lan, int(WEB_PORT)), timeout=1.5)
+            _c.close()
+            lan_ok = True
+        except Exception:
+            lan_ok = False
+    add(f"局域网地址能连上控制台（{lan}:{WEB_PORT}）", lan_ok,
+        f"别的电脑和手机用 http://{lan}:{WEB_PORT} 就能打开" if lan_ok
+        else "这个地址连不上，本机能开也只是本机能开，别的设备打不开",
+        "" if lan_ok else "托盘右键退出同舟再启动一次，让端口和放行规则重新加载；还不行就看下面安全软件那条")
+
+    suite = _sec_suite()
+    if suite:
+        add(f"发现第三方安全软件：{suite}", True,
+            f"{suite} 有自己的网络防护，跑在 Windows 防火墙前面——规则全是放行也可能连不进来。"
+            f"如果别的电脑打不开控制台，先在「{suite}」的程序联网 / 网络防护里把 SyncArk 设为允许"
+            f"（第一次拦的时候它可能弹过一次窗，被点了「阻止」并记住了）")
 
     fw = firewall_rule_exists()
     add("防火墙已放行手机上传", fw,

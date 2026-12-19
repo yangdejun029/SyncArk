@@ -210,6 +210,11 @@ docker run -d --name syncark-hub --restart unless-stopped \
       <div class="body">数据目录的属主和容器里的 PUID 不一致。在宿主机执行 <code>sudo chown -R 1000:1000 /你的数据目录</code>，数字换成你填的 PUID/PGID。群晖常见 <code>1000:100</code>，飞牛是 <code>1000:1000</code>。</div></details>
     <details><summary>装完页面打不开</summary>
       <div class="body">先在那台机器上执行 <code>curl -I http://127.0.0.1:18089</code>：有响应对应防火墙或网段问题，没响应就看 <code>docker logs --tail 50 syncark</code>。NAS 自带防火墙、路由器 AP 隔离都可能挡住局域网访问。</div></details>
+    <details><summary>装好了，别的设备却打不开控制台</summary>
+      <div class="body">在装的那台机器上执行 <code>curl -I http://127.0.0.1:18089</code>：没响应就是服务没起来；有响应、别的设备打不开，看这三处——<br>
+      ① 系统防火墙没放行这个端口（Windows 桌面版在控制台的手机卡片里点「一键放行防火墙」）；<br>
+      ② 机器上装了 <b>联想电脑管家、360、火绒、腾讯电脑管家</b> 这类安全软件，它们有自己的网络防护，跑在系统防火墙前面，规则全放行也可能连不进来，去它的「程序联网 / 网络防护」里把 SyncArk 设为允许；<br>
+      ③ 设备不在同一个网段：路由器开了 AP 隔离、用了访客 WiFi 或不同 VLAN。</div></details>
     <details><summary>插上了，探针却看不到盘（Linux 服务器 / 无桌面环境）</summary>
       <div class="body">这类系统插上盘<b>不会自动挂载</b>：<code>lsblk</code> 里能看到 <code>/dev/sdb1</code>，但它没有挂载点，探针只认「已经挂载」的盘。手动挂一句：<code>sudo mkdir -p /media/usb &amp;&amp; sudo mount /dev/sdb1 /media/usb</code>（盘符按 <code>lsblk</code> 显示的换）。想以后自动挂，装 <code>udisks2</code>。群晖、飞牛这类成品 NAS 会自动挂载，不受影响。</div></details>
     <details><summary>看不到 U 盘 / 插上没反应</summary>

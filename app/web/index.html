@@ -3334,6 +3334,9 @@ function renderInstallWin(){
     <h3 style="margin-top:26px">卡住了看这里</h3>
     <details class="tilefold"><summary>任务报「连接被拒绝 / 超时」</summary>
       <div class="hint">先确认那台 NAS 的 SSH 端口开着（飞牛：设置 → 远程访问 → 打开 SSH；群晖：控制面板 → 终端机和 SNMP）。再到任务卡上点「诊断」，它会依次查端口、密钥、目录。</div></details>
+    <details class="tilefold"><summary>别的电脑 / 手机打不开控制台</summary>
+      <div class="hint">先看「设置 → 维护与关于 → 环境自检」里的「局域网地址能连上控制台」，红了说明端口没绑到局域网地址，托盘右键退出同舟再启动一次。<br>
+      这项绿的、外面还是打不开，多半是机器上的安全软件拦的：<b>联想电脑管家、360、火绒、腾讯电脑管家</b>这类都有自己的网络防护，跑在 Windows 防火墙前面，规则全是放行也照样挡。在它的「程序联网」或「网络防护」里把 SyncArk 设为允许就行（第一次联网时它弹的窗如果点了「阻止」，会一直记着）。</div></details>
     <details class="tilefold"><summary>托盘图标不见了</summary>
       <div class="hint">点任务栏的「︿」看看是不是被折叠了；真没了就重新打开一次同舟——已经在跑的话它只把浏览器唤出来，不会再起第二个服务。</div></details>
     <details class="tilefold"><summary>开机没有自动启动</summary>
