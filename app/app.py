@@ -7413,8 +7413,17 @@ class Handler(BaseHTTPRequestHandler):
             # 别人配对进来时接收端还没起（常见：先开了「允许接收」，但当时没有
             # 任何公钥，服务按设计拒启；配完对又得手动重启一次才发现能收）。这里
             # 直接补起，配对完就能收，不用重启。
-            if IS_WIN and serve_cfg()["enabled"] and not serve_running():
-                sftpd_ctl("start")
+            # 「配对」这个动作本身就说明对方要把数据推过来：把接收端打开。
+            # 之前常见的坑是先点了「允许接收」→ 当时没有公钥按设计拒启、开关
+            # 被打回关闭 → 配完对又得手动再点一次，用户以为功能坏了。
+            if IS_WIN and not serve_running():
+                with cfg_lock:
+                    cfg.setdefault("serve", {})["enabled"] = True
+                    save_config()
+                if sftpd_ctl("start"):
+                    log_line("system", f"[接收端] {name} 配对进来，已自动打开接收端（端口 {recv_port()}）")
+                else:
+                    log_line("system", "[接收端] 自动打开失败，请到设置里手动开启")
             if rotated:
                 log_line("system", f"配对码已自动换成新的（概览页可看），旧码立即失效")
             return self.send_json({"ok": True, "node_name": cfg["node_name"], "ssh_port": recv_port()})
