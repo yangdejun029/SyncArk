@@ -7,10 +7,12 @@ NAS 侧仍是 rsync（快、成熟）；Windows 侧拿不到干净的 rsync.exe�
 所以上层 run_task 里那套解析、通知、历史统计一行都不用改。
 """
 import fnmatch
+import hashlib
 import os
 import re
 import shlex
 import stat as statmod
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -470,18 +472,39 @@ def _put_direct(peer, key_file, known, cli, local, remote, size, state,
     part = f"{d}/{base}.ls-part" if d else f"{base}.ls-part"
     rec = part + ".segs"
     resume = bool(state.get("resume"))
+    # 段完成记录写在本机临时目录：进程被强杀（关窗/断电/手动停）时远端文件可能一个字都没落，
+    # 本机的文件已经写完并 flush，续传时以它为准。
+    jdir = os.path.join(tempfile.gettempdir(), "syncark-resume")
+    try:
+        os.makedirs(jdir, exist_ok=True)
+    except Exception:
+        pass
+    jkey = hashlib.sha1((str(peer.get("id") or peer.get("node_id") or peer.get("host"))
+                         + "|" + remote).encode("utf-8")).hexdigest()[:16]
+    jpath = os.path.join(jdir, jkey + ".segs")
 
     sf = cli.open_sftp()
     done = set()
     try:
         if resume:
-            try:
-                with sf.open(rec, "r") as f:
-                    for ln in ((f.read() or b"")).decode("utf-8", "ignore").split():
-                        if ln.strip().isdigit():
-                            done.add(int(ln))
-            except IOError:
-                done = set()
+            got_any = False
+            if os.path.exists(jpath):
+                try:
+                    with open(jpath, encoding="utf-8") as jf:
+                        for ln in jf.read().split():
+                            if ln.strip().isdigit():
+                                done.add(int(ln))
+                                got_any = True
+                except Exception:
+                    pass
+            if not got_any:
+                try:
+                    with sf.open(rec, "r") as f:
+                        for ln in ((f.read() or b"")).decode("utf-8", "ignore").split():
+                            if ln.strip().isdigit():
+                                done.add(int(ln))
+                except IOError:
+                    done = set()
             try:
                 _ps = sf.stat(part).st_size
             except IOError:
@@ -517,6 +540,7 @@ def _put_direct(peer, key_file, known, cli, local, remote, size, state,
             groups = pm.split_segs(todo, pm.max_procs((pr or {}).get("lanes")))
             specs = [{"mode": "pwrite", "peer": peer, "key_file": key_file, "known": known,
                       "local": local, "remote_part": part, "record": rec,
+                      "journal": jpath,
                       "segs": [list(x) for x in g], "resume": resume,
                       "rate": (rate // len(groups)) if rate else 0}
                      for g in groups]
@@ -551,6 +575,11 @@ def _put_direct(peer, key_file, known, cli, local, remote, size, state,
         try:
             sf.remove(rec)
         except IOError:
+            pass
+        try:
+            if os.path.exists(jpath):
+                os.remove(jpath)
+        except Exception:
             pass
         if mtime:
             try:

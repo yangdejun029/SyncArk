@@ -222,10 +222,18 @@ def _pwrite_group(sf, spec, lim):
     blk = 2 * 1024 * 1024
     # 段号一段一记：进程被中断（关窗/断电/手动停）时，已经写完的段才不会白传。
     # 早先是「整组写完才一次性追加」，一中断整组都当没写，续传等于从头再来。
-    try:
-        rrec = sf.open(rec, "a")
-    except Exception:
-        rrec = None
+    jpath = spec.get("journal") or ""
+    rrec = None
+    if jpath:
+        try:
+            rrec = open(jpath, "a", encoding="utf-8")
+        except Exception:
+            rrec = None
+    if rrec is None:
+        try:
+            rrec = sf.open(rec, "a")       # 本地写不了才退回远端
+        except Exception:
+            rrec = None
     try:
         with open(local, "rb") as f, sf.open(part, "r+b") as o:
             try:
