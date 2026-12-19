@@ -45,7 +45,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.4"
+APP_VERSION = "1.6.5"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -4787,7 +4787,7 @@ def run_task(task_id, manual=False):
                     sub, sub_peer, exclude_patterns(sub),
                     log=lambda m: log_line(task_id, m),
                     on_progress=on_progress,
-                    should_stop=lambda: not running.get(task_id))
+                    should_stop=lambda: (not running.get(task_id)) or (task_id in cancel_requested))
                 if code == 255:
                     kind, hint = _classify_ssh_error(out)
                     fail_kind = kind
@@ -6115,6 +6115,11 @@ def apply_hub_action(a):
         if kind == "cancel":
             proc = running_procs.get(tid)
             if not proc:
+                if running.get(tid) or tid in pending_start:
+                    cancel_requested.add(tid)
+                    retry_state.pop(tid, None)
+                    log_line(tid, "总舵要求停止本轮（内置引擎）")
+                    return True, "已停止"
                 return False, "这个任务当前没在跑"
             cancel_requested.add(tid)
             retry_state.pop(tid, None)
@@ -7870,6 +7875,13 @@ class Handler(BaseHTTPRequestHandler):
             tid = d.get("id", "")
             proc = running_procs.get(tid)
             if not proc:
+                # 内置同步引擎（SFTP，Windows↔Windows 默认）不拉起外部进程，
+                # 靠 cancel_requested 让传输循环自己收尾。
+                if running.get(tid) or tid in pending_start:
+                    cancel_requested.add(tid)
+                    retry_state.pop(tid, None)
+                    log_line(tid, "收到停止指令，正在中断本轮（内置引擎）")
+                    return self.send_json({"ok": True})
                 return self.send_json({"ok": False, "error": "这个任务当前没在跑"})
             cancel_requested.add(tid)
             retry_state.pop(tid, None)

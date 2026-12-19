@@ -261,7 +261,7 @@ def _ensure_local_dir(path):
     os.makedirs(path, exist_ok=True)
 
 
-def _put(sftp, local, remote, size, state, on_bytes, mtime=None):
+def _put(sftp, local, remote, size, state, on_bytes, mtime=None, should_stop=None):
     """上传并支持断点续传：先写 .part，续传时从已有字节接着写。"""
     part = remote + ".part"
     done = 0
@@ -287,6 +287,8 @@ def _put(sftp, local, remote, size, state, on_bytes, mtime=None):
                 except Exception:
                     pass
             while True:
+                if should_stop and should_stop():
+                    raise IOError("已停止")
                 chunk = fsrc.read(4194304)
                 if not chunk:
                     break
@@ -305,7 +307,7 @@ def _put(sftp, local, remote, size, state, on_bytes, mtime=None):
             pass
 
 
-def _get(sftp, remote, local, size, state, on_bytes, mtime=None):
+def _get(sftp, remote, local, size, state, on_bytes, mtime=None, should_stop=None):
     part = local + ".part"
     done = 0
     if state.get("resume") and os.path.exists(part):
@@ -323,6 +325,8 @@ def _get(sftp, remote, local, size, state, on_bytes, mtime=None):
                 pass
         with open(part, "ab" if done else "wb") as fdst:
             while True:
+                if should_stop and should_stop():
+                    raise IOError("已停止")
                 chunk = fsrc.read(4194304)
                 if not chunk:
                     break
@@ -479,10 +483,17 @@ def _put_direct(peer, key_file, known, cli, local, remote, size, state,
             except IOError:
                 done = set()
             try:
-                if sf.stat(part).st_size != size:
-                    done = set()          # 尺寸不对，前面的段不能信
+                _ps = sf.stat(part).st_size
             except IOError:
-                done = set()
+                _ps = 0
+            if _ps > size:
+                done = set()              # 比源文件还大，记录不可信
+            elif _ps < size and done:
+                # 预分配没成功时 .ls-part 只有真正写到的那一段；超过这个位置的段不能信
+                _end = {}
+                for _i, _a, _b in segs:
+                    _end[_i] = _b
+                done = {i for i in done if _end.get(i, size + 1) <= _ps}
         try:
             sf.stat(part)
         except IOError:
@@ -801,7 +812,7 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
                 if use_par and _put_par(peer, key_file, known, cli, lf, rf, size, state,
                                         on_bytes, mt, should_stop, pr):
                     return
-                _put(sf, lf, rf, size, state, on_bytes, mt)
+                _put(sf, lf, rf, size, state, on_bytes, mt, should_stop)
             else:
                 base = src if direction == "pull" else dst
                 lf = os.path.join(dst if direction == "pull" else src, rel)
@@ -809,7 +820,7 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
                 if use_par and _get_par(peer, key_file, known, rm, lf, size, state,
                                         on_bytes, mt, should_stop, pr):
                     return
-                _get(sf, rm, lf, size, state, on_bytes, mt)
+                _get(sf, rm, lf, size, state, on_bytes, mt, should_stop)
 
         def _ok(job):
             nonlocal files_n, bytes_n
