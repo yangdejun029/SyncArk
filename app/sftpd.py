@@ -45,10 +45,24 @@ def _err(e: OSError) -> int:
     return SFTP_FAILURE
 
 
+_DRIVE_LEAD = re.compile(r"^[\\/]+([A-Za-z]):(.*)$")
+
+
 def _abs(path: str) -> str:
+    """把 SFTP 客户端给的路径落到本机绝对路径。
+
+    标准 OpenSSH sftp / WinSCP 会把 C:/a/b 规范化成 /C:/a/b 再发过来，
+    直接 os.path.abspath 会拼成当前盘符根下的怪路径（写不进去），所以先把
+    前导斜杠 + 盘符的写法还原成 C:\\a\\b。
+    """
     p = (path or "").strip()
+    if os.name == "nt" and p:
+        m = _DRIVE_LEAD.match(p)
+        if m:
+            p = m.group(1).upper() + ":" + (m.group(2) or "\\")
+        p = p.replace("/", "\\")
     if not p:
-        p = os.getcwd()
+        p = os.environ.get("SystemDrive", "C:") + "\\" if os.name == "nt" else os.getcwd()
     return os.path.abspath(p)
 
 
