@@ -3737,9 +3737,18 @@ def diagnose_task(task_id):
             pass
         try:
             sc = http_json(base + "/api/selfcheck", {}, timeout=8)
-            bad = [x["name"] for x in (sc.get("items") or []) if not x["ok"]]
-            add("对端目录已挂到宿主机", not bad, "正常" if not bad else "未通过：" + "；".join(bad),
-                "" if not bad else "对端 compose 里补上 /config、/ssh 的 volumes 映射")
+            _all = sc.get("items") or []
+            # 只关心「对端目录能不能正常读写」这件事：rclone、手机、防火墙这些
+            # 跟目录无关的检查项别混进来，否则一台 Windows 对端会因为没装 rclone
+            # 被误判成「目录没挂载」，还给出改 compose 的错误建议。
+            _skip = ("rclone", "网盘", "WebDAV", "手机", "防火墙")
+            rel = [x for x in _all if not any(w in (x.get("name") or "") for w in _skip)]
+            bad = [x["name"] for x in rel if not x["ok"]]
+            _win_peer = peer.get("shell") is False
+            add("对端目录能读能写" if _win_peer else "对端目录已挂到宿主机", not bad,
+                "正常" if not bad else "未通过：" + "；".join(bad),
+                "" if not bad else ("对端是 Windows：在它上面打开「设置 → 允许接收」再试一次" if _win_peer
+                                    else "对端 compose 里补上 /config、/ssh 的 volumes 映射"))
         except Exception:
             pass
     except Exception as e:
@@ -3783,7 +3792,11 @@ def diagnose_task(task_id):
                 it["detail"] = "对端控制台端口没开（只映射了 SSH 时会这样），不影响同步"
                 it["hint"] = ""
                 it["optional"] = True
-    add("SSH 免密钥登录", authed, raw.splitlines()[-1] if raw else f"退出码 {p.returncode}")
+    _ssh_det = raw.splitlines()[-1] if raw else f"退出码 {p.returncode}"
+    if authed and "LAN_SYNC_OK" not in (p.stdout or ""):
+        # 对端是 Windows 接收端时只开 SFTP 不开 shell，echo 跑不了但链路是通的
+        _ssh_det = "连上了（对端只开 SFTP 接收端口，不需要 shell，不影响同步）"
+    add("SSH 免密钥登录", authed, _ssh_det)
     if not authed:
         kind, hint = _classify_ssh_error(raw)
         can_fix = False
@@ -4475,6 +4488,7 @@ def run_task(task_id, manual=False):
                 if _fp is not None or _snap:
                     if _ist:
                         status.update({"files_total": _ist["need"],
+                                       "files_done": 0,
                                        "need_bytes": _ist["need_bytes"],
                                        "index_used": True})
                         # 索引算出来的是精确增量，比预检里"源体积减目标已有"准得多。
@@ -5506,6 +5520,7 @@ def pair_with(host, code, web_port=WEB_PORT):
         "port": int(resp.get("ssh_port") or SSH_PORT),
         "web_port": web_port,
         "shell": bool(info.get("shell", True)),
+        "os": info.get("os") or "linux",
         "online": True,
         "checked": time.time(),
     }
@@ -6951,6 +6966,7 @@ class Handler(BaseHTTPRequestHandler):
                 "web_port": cfg["web_port"], "version": APP_VERSION,
                 # Windows 当接收端只有内置 SFTP，没有 shell：对端据此别去跑 test/du/mkdir
                 "shell": not IS_WIN,
+                "os": "windows" if IS_WIN else "linux",
             })
         if p == "/api/agent/ping":
             # 代理自检用，不需要 token，只回版本，不泄露任何配置
@@ -7543,6 +7559,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": False, "error": "这份文件里没有任务列表"})
             added, skipped = [], []
             with cfg_lock:
+                _names = set((t.get("name") or "") for t in cfg["tasks"])
                 for raw in incoming[:200]:
                     if not isinstance(raw, dict):
                         skipped.append({"name": "", "reason": "不是一条任务"})
@@ -7551,9 +7568,15 @@ class Handler(BaseHTTPRequestHandler):
                     if not (raw.get("src") or raw.get("cloud_remote") or raw.get("dav_id")):
                         skipped.append({"name": name, "reason": "缺少源目录或远端"})
                         continue
+                    # 重名的自动加后缀，否则界面上两个同名任务分不清哪个是哪个
+                    nm, k = name, 2
+                    while nm in _names:
+                        nm = f"{name}（导入）" if k == 2 else f"{name}（导入{k}）"
+                        k += 1
+                    _names.add(nm)
                     n = _task_clean_copy(raw)
                     n["id"] = new_id("t")
-                    n["name"] = name
+                    n["name"] = nm
                     n["paused"] = True      # 导入的先停着，确认路径对得上再开
                     if (n.get("direction") or "push") not in DIRECTIONS:
                         n["direction"] = "push"

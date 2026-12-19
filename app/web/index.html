@@ -3965,7 +3965,7 @@ async function refresh(){
       <div style="margin:8px 0 2px;height:6px;border-radius:4px;background:#e8eef7;overflow:hidden">
         <div class="${scanning?'indet':''}" style="height:100%;width:${scanning?100:pct}%;${scanning?'':'background:linear-gradient(90deg,#4b7bec,#2ecc71);transition:width .4s'}"></div>
       </div>
-      <div class="s" style="margin-top:2px">${esc(st.phase||'准备中')}${scanning?'':' · '+pct+'%'}${st.speed?' · '+esc(st.speed):''}${st.eta?' · 剩 '+esc(st.eta):''}${st.files_total?' · 已处理 '+st.files_done+'/'+st.files_total+' 项':''}${(st.started&&S.now)?' · 已等 '+Math.max(0,Math.round(S.now-st.started))+'s':(st.elapsed?' · 已等 '+st.elapsed+'s':'')}${st.step_total>1?' · 第'+st.step_no+'/'+st.step_total+'步':''}</div>` : '';
+      <div class="s" style="margin-top:2px">${esc(st.phase||'准备中')}${scanning?'':' · '+pct+'%'}${st.speed?' · '+esc(st.speed):''}${st.eta?' · 剩 '+esc(st.eta):''}${st.files_total?' · 已处理 '+(st.files_done||0)+'/'+st.files_total+' 项':''}${(st.started&&S.now)?' · 已等 '+Math.max(0,Math.round(S.now-st.started))+'s':(st.elapsed?' · 已等 '+st.elapsed+'s':'')}${st.step_total>1?' · 第'+st.step_no+'/'+st.step_total+'步':''}</div>` : '';
     const errBtn = (t.last_result==='error' && t.last_error)
       ? `<button class="errdot" title="看失败原因" aria-label="看失败原因"
            onclick="event.stopPropagation();showTaskErr('${t.id}')">!</button>` : '';
@@ -4438,7 +4438,9 @@ function openTask(id, fromVolume){
   if (t && (t.dst_kind === 'cloud' || t.dst_kind === 'webdav')){
     if (!cloudMode && !davMode) $('fPeer').value = (t.dst_kind === 'cloud') ? CLOUD_TARGET : DAV_TARGET;
     $('fDstRemotePath').value = (t.dst_kind === 'cloud') ? (t.dst_cloud_path || '') : (t.dst_dav_path || '');
-  } else if (t) $('fPeer').value = (t.src_kind === 'local' || !t.peer_id) ? LOCAL_PEER : t.peer_id;
+  } else if (t) $('fPeer').value = (t.dst_kind === 'peer' || t.dst_kind === 'ssh')
+      ? (t.peer_id || LOCAL_PEER)
+      : ((t.src_kind === 'local' || !t.peer_id) ? LOCAL_PEER : t.peer_id);
   if (peerMode){
     if (t && t.peer_id) $('fPeer').value = t.peer_id;
     $('fPeerDst').value = (t && (t.dst_kind === 'cloud' || t.dst_kind === 'webdav')) ? t.dst_kind : 'local';
@@ -4566,7 +4568,8 @@ function routeHtml(t, peer){
         <b>${esc(spec)}</b></div>
         <div class="pth">存到网盘上</div></div></div>`;
   }
-  if (!t.peer_id || t.src_kind === 'local'){
+  const toPeer = !!t.peer_id && (t.dst_kind === 'peer' || t.dst_kind === 'ssh');
+  if ((!t.peer_id || t.src_kind === 'local') && !toPeer){
     const ld = t.direction || 'push';
     const la = ld === 'both' ? '↔' : (ld === 'pull' ? '←' : '→');
     return `<div class="route">
@@ -5917,7 +5920,7 @@ function onPeerChangeCore(){
     del.disabled = false;
     del.parentElement.style.opacity = 1;
   } else {
-    $('fDst').placeholder = '/data/photos';   // 对端一般是 NAS/Linux，别拿本机盘符当示例
+    $('fDst').placeholder = peerIsWin($('fPeer').value) ? 'D:\\备份' : '/data/photos';   // 对端是 Windows 就给盘符示例
     if ($('fDstLabel')) $('fDstLabel').textContent = '目标目录（对端机器上的路径）';
     updatePeerDstHint();
   }
@@ -5941,12 +5944,25 @@ function onPeerChangeCore(){
 /* 对端路径写错是新手最常见的坑：填的是 NAS 宿主机的 /vol1/xxx，
    但同舟在对端容器里跑，看到的只有挂载进去的那几个目录 */
 const HOSTPATH_RE = /^\/(vol\d*|volume\d*|share|mnt|home|disk|sata|media)(\/|$)/i;
+
+/* 对端是不是 Windows：新配对带 os；老记录里 shell===false 也是 Windows 接收端 */
+function peerIsWin(pid){
+  const p = (S.peers || []).find(x => x.id === pid);
+  if (!p) return false;
+  return p.os === 'windows' || p.shell === false;
+}
+
 function updatePeerDstHint(){
   const el = $('dstHint');
   if (!el || window.cloudMode || window.volMode || window.davMode) return;
   if (dstKind() !== 'peer'){   // 目标在本机 / 盘 / 网盘时，这句“对端路径”提示是错的，别乱贴
     el.style.color = '';
     if (window.peerMode) el.textContent = '目录不存在会先建好；「浏览」列的就是本机目录。';
+    return;
+  }
+  if (peerIsWin($('fPeer') && $('fPeer').value)){
+    el.style.color = '';
+    el.textContent = '这是那台 Windows 电脑上的路径（例如 D:\\备份），不是网址。点「浏览」会连过去列它的目录。';
     return;
   }
   const v = ($('fDst').value || '').trim();
@@ -6279,7 +6295,7 @@ function validateTask(){
   if (!src){ errs.push('源目录要填'); bad.add('fSrc'); }
   else if (!isLocalPath(src)){ errs.push(isWinHost() ? '源目录要写绝对路径，例如 D:\\照片' : '源目录要写绝对路径，以 / 开头，例如 /data/photos'); bad.add('fSrc'); }
   if (dst && isLocalTarget() && !isLocalPath(dst)){ errs.push(isWinHost() ? '目标目录要写绝对路径，例如 D:\\备份' : '目标目录要以 / 开头'); bad.add('fDst'); }
-  else if (dst && !isLocalTarget() && /^[A-Za-z]:[\\/]/.test(dst)){ errs.push('对端是 NAS / Linux，路径不能写成 C:\\ 这样，要写 /data/xxx'); bad.add('fDst'); }
+  else if (dst && !isLocalTarget() && /^[A-Za-z]:[\\/]/.test(dst) && !peerIsWin($('fPeer').value)){ errs.push('对端是 NAS / Linux，路径不能写成 C:\\ 这样，要写 /data/xxx'); bad.add('fDst'); }
   const manual = $('fTrigger') && $('fTrigger').value === 'manual';
   if (!manual && (!int || int < 30)){ errs.push('检查间隔最少 30 秒'); bad.add('fInt'); }
   if (bw && !/^\d+$/.test(bw)){ errs.push('限速只填数字（KB/s），留空就是不限速'); bad.add('fBw'); }
@@ -6346,7 +6362,7 @@ async function saveTaskCore(){
     dst_cloud_path: (dkSave === 'cloud') ? dstRemotePath : '',
     dst_dav_id: (dkSave === 'webdav') ? dstRemoteVal.replace(/^dav:/, '') : '',
     dst_dav_path: (dkSave === 'webdav') ? dstRemotePath : '',
-    src_kind: davMode ? 'webdav' : (cloudMode ? 'cloud' : (volMode ? 'removable' : ((peerMode || !isLocalTarget()) ? 'ssh' : 'local'))),
+    src_kind: davMode ? 'webdav' : (cloudMode ? 'cloud' : (volMode ? 'removable' : (peerMode ? 'ssh' : 'local'))),
     trigger: $('fTrigger').value,
     direction: (dkSave === 'removable' && !volMode)
              ? ((peerMode || cloudMode || davMode) ? 'pull' : 'push')
