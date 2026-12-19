@@ -1933,7 +1933,8 @@ function fmtBytes(v){
   const n = Number(String(v).replace(/[,\s]/g,''));
   if (!isFinite(n)) return String(v);          // 已经是 1.2G 这种就直接放过
   if (n < 1024) return Math.round(n) + 'B';
-  const u = [['T',1<<40],['G',1<<30],['M',1<<20],['K',1<<10]];
+  // 注意：JS 的位移是 32 位，1<<40 会变成 1<<8=256（真机上把 1GB 显示成 4194304T 就是这个坑）
+  const u = [['T',1099511627776],['G',1073741824],['M',1048576],['K',1024]];
   for (const [k, sz] of u) if (n >= sz) return (n / sz).toFixed(2) + k;
   return Math.round(n) + 'B';
 }
