@@ -45,7 +45,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.1"
+APP_VERSION = "1.6.2"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -1237,43 +1237,54 @@ def firewall_open():
 
 
 FIREWALL_RULE_RECV = "SyncArk-Receive"
-_FW_CACHE_RECV = {"at": 0.0, "ok": None}
+_FW_CACHE_RECV = {}   # 规则名 -> (查询时间, 在不在)
 
 
-def firewall_recv_exists(refresh=False):
+def firewall_recv_name(port=None):
+    """一条规则只放行一个端口。
+
+    之前全机共用一条 SyncArk-Receive：同机跑两个实例（正式安装版 + 绿色版）、
+    或者端口换过（改过 SERVE_PORT / 被占用自动换）时，后来的那个会把规则改成
+    自己的端口，前一个实例明明在监听、界面也显示"已开启"，外面就是连不进来。
+    改成带端口号的名字，各放各自的。
+    """
+    if port is None:
+        port = serve_cfg()["port"]
+    return f"{FIREWALL_RULE_RECV}-{int(port)}"
+
+
+def firewall_rule_show(name):
+    """读一条防火墙规则的 netsh 原始输出（字符串，兼容中英文）。"""
+    try:
+        r = subprocess.run(["netsh", "advfirewall", "firewall", "show", "rule",
+                            f"name={name}"],
+                           capture_output=True, timeout=15,
+                           creationflags=0x08000000)
+        return ((r.stdout or b"") + (r.stderr or b"")).decode("utf-8", "ignore"), r.returncode
+    except Exception:
+        return "", -1
+
+
+def firewall_recv_exists(refresh=False, name=None):
     """接收端（内置 SFTP）那一条入站规则在不在。"""
     if not IS_WIN:
         return True
+    name = name or firewall_recv_name()
     now = time.time()
-    if not refresh and _FW_CACHE_RECV["ok"] is not None and now - _FW_CACHE_RECV["at"] < 60:
-        return _FW_CACHE_RECV["ok"]
-    ok = False
-    try:
-        r = subprocess.run(["netsh", "advfirewall", "firewall", "show", "rule",
-                            f"name={FIREWALL_RULE_RECV}"],
-                           capture_output=True, timeout=15,
-                           creationflags=0x08000000)
-        blob = (r.stdout or b"") + (r.stderr or b"")
-        ok = FIREWALL_RULE_RECV.encode() in blob and r.returncode == 0
-    except Exception:
-        ok = False
-    _FW_CACHE_RECV["at"] = now
-    _FW_CACHE_RECV["ok"] = ok
+    hit = _FW_CACHE_RECV.get(name)
+    if not refresh and hit and now - hit[0] < 60:
+        return hit[1]
+    blob, rc = firewall_rule_show(name)
+    ok = bool(blob) and name in blob and rc == 0
+    _FW_CACHE_RECV[name] = (now, ok)
     return ok
 
 
-def firewall_recv_ports():
+def firewall_recv_ports(name=None):
     """这条规则实际放行了哪些端口（读 netsh 输出，兼容中英文）。"""
-    try:
-        r = subprocess.run(["netsh", "advfirewall", "firewall", "show", "rule",
-                            f"name={FIREWALL_RULE_RECV}"],
-                           capture_output=True, timeout=15,
-                           creationflags=0x08000000)
-        out = ((r.stdout or b"") + (r.stderr or b"")).decode("utf-8", "ignore")
-    except Exception:
-        return []
+    blob, _rc = firewall_rule_show(name or firewall_recv_name())
     found = []
-    for line in out.splitlines():
+    for line in blob.splitlines():
         if "LocalPort" in line or "本地端口" in line:
             tail = line.split(":", 1)[-1].split("：", 1)[-1].strip()
             for part in re.split(r"[,\s]+", tail):
@@ -1287,21 +1298,22 @@ def firewall_recv_open():
     if not IS_WIN:
         return True, "不是 Windows，不需要放行"
     port = serve_cfg()["port"]
-    if firewall_recv_exists(refresh=True):
+    name = firewall_recv_name(port)
+    if firewall_recv_exists(refresh=True, name=name):
         # 规则在，但端口可能还是上一次的（改过 SERVE_PORT / 端口被占用换过），
         # 端口对不上时用户看着"已放行"，实际上外面连不进来。
-        cur = firewall_recv_ports()
+        cur = firewall_recv_ports(name)
         if not cur or port in cur:
             return True, "已经放行过了"
         try:
             subprocess.run(["netsh", "advfirewall", "firewall", "delete", "rule",
-                            f"name={FIREWALL_RULE_RECV}"],
+                            f"name={name}"],
                            capture_output=True, timeout=20,
                            creationflags=0x08000000)
         except Exception:
             pass
-        _FW_CACHE_RECV["ok"] = None
-    parts = ["advfirewall", "firewall", "add", "rule", f"name={FIREWALL_RULE_RECV}",
+        _FW_CACHE_RECV.pop(name, None)
+    parts = ["advfirewall", "firewall", "add", "rule", f"name={name}",
              "dir=in", "action=allow", "protocol=TCP",
              f"localport={port}", "profile=any"]
     try:
@@ -1309,7 +1321,7 @@ def firewall_recv_open():
                        creationflags=0x08000000)
     except Exception:
         pass
-    if firewall_recv_exists(refresh=True):
+    if firewall_recv_exists(refresh=True, name=name):
         return True, "已放行"
     arg = ",".join("'" + x.replace("'", "''") + "'" for x in parts)
     ps = f"Start-Process -FilePath netsh -ArgumentList {arg} -Verb RunAs -Wait -WindowStyle Hidden"
@@ -1319,10 +1331,10 @@ def firewall_recv_open():
                        creationflags=0x08000000)
     except Exception as e:
         return False, f"提权没成功：{e}"
-    if firewall_recv_exists(refresh=True):
+    if firewall_recv_exists(refresh=True, name=name):
         return True, "已放行（刚才那个弹窗点是就对了）"
     return False, ("没放行成功。可以手动执行：netsh advfirewall firewall add rule "
-                   f"name={FIREWALL_RULE_RECV} dir=in action=allow protocol=TCP localport={port}")
+                   f"name={name} dir=in action=allow protocol=TCP localport={port}")
 
 
 def ssh_prefix(peer, key=KEY_FILE):
@@ -5810,7 +5822,24 @@ def sftpd_ctl(action):
         if not AUTH_KEYS.exists() or not AUTH_KEYS.read_text("utf-8").strip():
             log_line("system", "接收端没开：还没有任何对端配对过，先让别人用配对码连进来")
             return False
-        return m.start(serve_cfg()["port"], KEY_FILE, AUTH_KEYS, _say)
+        started = m.start(serve_cfg()["port"], KEY_FILE, AUTH_KEYS, _say)
+        if started:
+            # 起监听之后必须对一遍防火墙：端口换过（改过 SERVE_PORT / 被占用自动换）
+            # 或同机多实例时，放行规则可能还指着老端口，界面显示"已开启"但外面连不进来。
+            # 以前只有设置页手动开关那一处会放行，配对自动开、开机自愈这两条路都漏了。
+            # 放行可能弹 UAC（最长等 180 秒），扔后台线程，别把响应卡住。
+            # 失败只记日志，不影响接收端本身。
+            def _fw_bg():
+                try:
+                    ok, msg = firewall_recv_open()
+                    if ok:
+                        log_line("system", f"[接收端] 端口 {serve_cfg()['port']} 已放行（{msg}）")
+                    else:
+                        log_line("system", f"[接收端] 端口 {serve_cfg()['port']} 没放行：{msg}")
+                except Exception as e:
+                    log_line("system", f"[接收端] 检查防火墙时出错：{e}")
+            threading.Thread(target=_fw_bg, daemon=True).start()
+        return started
     return m.stop(_say)
 
 
