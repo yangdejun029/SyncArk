@@ -305,9 +305,11 @@ def _exec_guarded(channel, cmd, log):
 
 
 class _Server(paramiko.ServerInterface):
-    def __init__(self, allowed, log):
+    def __init__(self, allowed, log, peer=""):
         self.allowed = allowed
         self.log = log
+        self.peer = peer                 # 对端 IP，只用来在日志里说清「是谁」
+        self._denied = {}                # 同一把钥刷屏只记一次
 
     def check_channel_request(self, kind, chanid):
         if kind == "session":
@@ -321,7 +323,22 @@ class _Server(paramiko.ServerInterface):
         want = f"{key.get_name()} {key.get_base64()}"
         if want in self.allowed:
             return paramiko.AUTH_SUCCESSFUL
-        self.log(f"[接收端] 拒绝未授权的公钥（{username}，{key.get_base64()[:20]}…）")
+        # 同一把没授权的钥匙每 20 秒来敲一次是常态（对端在重试），别把日志刷满：
+        # 第一次记清楚「谁 IP、哪把钥」，之后 10 分钟内的重复只记次数，不再逐条打。
+        tag = (self.peer, username, key.get_base64()[:20])
+        ent = self._denied.get(tag)
+        now = time.time()
+        if ent is None:
+            self._denied[tag] = {"n": 1, "t": now}
+            self.log(f"[接收端] 拒绝未授权的公钥（{username}@{self.peer or '未知'}"
+                     f"，{key.get_base64()[:20]}…）")
+        else:
+            ent["n"] += 1
+            if now - ent["t"] > 600:
+                self.log(f"[接收端] 还在用同一把没授权的公钥试探（{username}@{self.peer or '未知'}"
+                         f"，{key.get_base64()[:20]}…，已试 {ent['n']} 次）")
+                ent["t"] = now
+                ent["n"] = 1
         return paramiko.AUTH_FAILED
 
     def check_channel_exec_request(self, channel, command):
@@ -373,7 +390,7 @@ def _serve_conn(conn, addr, host_key, auth_file, log):
             return
         t = paramiko.Transport(conn)
         t.add_server_key(host_key)
-        srv = _Server(allowed, log)
+        srv = _Server(allowed, log, peer=addr[0] if addr else "")
         t.set_subsystem_handler("sftp", SFTPServer, _Iface)
         t.start_server(server=srv)
         deadline = time.time() + 24 * 3600

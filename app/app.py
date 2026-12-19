@@ -353,6 +353,7 @@ def default_config():
         # 关着的时候行为跟以前完全一样，出问题一键退回。
         "index_enabled": True,
         "index_dir_cache": True,
+        "index_cache_min_entries": 50000,
         "index_full_scan_hours": 6,
         "index_peer_refresh_secs": 0,
         "streams": 0,
@@ -1991,6 +1992,21 @@ def index_local_scan(root, log=None, max_seconds=300):
         # 代价是「文件被就地改写、父目录时间戳不变」这种情况要等下一次全量核对才发现，
         # 所以隔一段时间（默认 6 小时）一定会老老实实逐文件扫一次。
         use_cache = bool(cfg.get("index_dir_cache", True))
+        # 小树不吃目录缓存：几万文件全量 stat 也就一两秒，省下来的时间不值得
+        # 冒「文件被就地改写、父目录时间戳没变 → 这一轮直接漏传」的风险。
+        # 只有真正的超大目录（默认 ≥5 万条）才用目录时间戳跳子树。
+        if use_cache:
+            try:
+                min_n = int(cfg.get("index_cache_min_entries", 50000) or 0)
+            except Exception:
+                min_n = 50000
+            if min_n > 0:
+                try:
+                    n_now = (idx.head(root) or {}).get("entries") or 0
+                except Exception:
+                    n_now = 0
+                if 0 < n_now < min_n:
+                    use_cache = False
         hours = float(cfg.get("index_full_scan_hours", 6) or 0)
         if use_cache and hours > 0:
             last_full = (idx.head(root) or {}).get("last_full") or 0
@@ -6219,6 +6235,7 @@ def snapshot():
         "progress_enabled": bool(cfg.get("progress_enabled", True)),
         "index_enabled": bool(cfg.get("index_enabled", True)),
         "index_dir_cache": bool(cfg.get("index_dir_cache", True)),
+        "index_cache_min_entries": int(cfg.get("index_cache_min_entries", 50000) or 0),
         "index_peer_refresh_secs": float(cfg.get("index_peer_refresh_secs", 0) or 0),
         "streams": streams_count(),
         "whole_file": bool(cfg.get("whole_file", True)),
@@ -7396,14 +7413,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": False, "error": str(e)})
             name = d.get("from_name") or "未命名设备"
             with cfg_lock:
-                prev = next((i for i in cfg.get("incoming", []) if i.get("name") == name), None)
-                if prev and prev.get("key") and prev["key"] != newkey:
-                    try:
-                        remove_authorized_key(prev["key"])
-                    except Exception:
-                        pass
-                cfg["incoming"] = [i for i in cfg.get("incoming", []) if i.get("name") != name]
-                cfg["incoming"].append({"name": name, "at": time.time(), "key": newkey})
+                # 按「公钥」去重，不按设备名去重。
+                # 同一台机器上可能同时跑着两个实例（正式安装版 + 测试版/绿色版），
+                # 它们的节点名都是主机名，所以名字会撞。以前按名字去重会把先配对的
+                # 那把公钥从 authorized_keys 删掉 —— 表现是那台一直连不上，本机日志
+                # 每 20 秒刷一条「拒绝未授权的公钥」。名字只用来显示，不去重。
+                inc = list(cfg.get("incoming") or [])
+                same = next((i for i in inc if i.get("key") == newkey), None)
+                if same:
+                    same["name"] = name
+                    same["at"] = time.time()
+                    same["host"] = self.client_address[0]
+                else:
+                    inc.append({"name": name, "at": time.time(), "key": newkey,
+                                "host": self.client_address[0]})
+                if len(inc) > 50:                      # 兜个上限，避免无脑堆积
+                    inc = inc[-50:]
+                cfg["incoming"] = inc
                 rotated = False
                 if cfg.get("pair_rotate", True):
                     cfg["pair_code"] = new_pair_code()
@@ -7535,7 +7561,7 @@ class Handler(BaseHTTPRequestHandler):
             fp = key_fingerprint(key)
             name = str(d.get("name") or "").strip()[:40] or f"手动信任 {fp[:16]}"
             with cfg_lock:
-                cfg["incoming"] = [i for i in cfg.get("incoming", []) if i.get("name") != name]
+                cfg["incoming"] = [i for i in cfg.get("incoming", []) if i.get("key") != key]
                 cfg["incoming"].append({"name": name, "at": time.time(), "key": key, "manual": True})
                 save_config()
             log_line("system", f"手动信任了一个公钥（{name}）：{fp}")
@@ -7555,16 +7581,29 @@ class Handler(BaseHTTPRequestHandler):
 
         if p == "/api/incoming/delete":
             name = str(d.get("name") or "").strip()
+            key = str(d.get("key") or "").strip()
             with cfg_lock:
-                ent = next((i for i in cfg.get("incoming", []) if i.get("name") == name), None)
-                cfg["incoming"] = [i for i in cfg.get("incoming", []) if i.get("name") != name]
+                inc = list(cfg.get("incoming") or [])
+                if key:
+                    # 同名设备可能有多把公钥（同一台机器的多个实例），按公钥精确删
+                    ents = [i for i in inc if i.get("key") == key]
+                    inc = [i for i in inc if i.get("key") != key]
+                else:
+                    ents = [i for i in inc if i.get("name") == name]
+                    inc = [i for i in inc if i.get("name") != name]
+                cfg["incoming"] = inc
                 save_config()
-            removed = remove_authorized_key((ent or {}).get("key", "")) if ent else False
-            if ent:
+            removed = False
+            for e in ents:
+                try:
+                    removed = remove_authorized_key(e.get("key", "")) or removed
+                except Exception:
+                    pass
+            if ents:
                 log_line("system", f"已移除允许推送的设备 {name}"
                                     + ("，它的公钥也一并删掉了" if removed else "（没找到对应公钥，可能已经不是最新）"))
-            return self.send_json({"ok": bool(ent), "key_removed": removed,
-                                   "error": "" if ent else "没有这台设备"})
+            return self.send_json({"ok": bool(ents), "key_removed": removed,
+                                   "error": "" if ents else "没有这台设备"})
 
         if p == "/api/tasks/save":
             return self.send_json(api_task_save(d.get("task") or {}))
@@ -7821,6 +7860,11 @@ class Handler(BaseHTTPRequestHandler):
                     cfg["index_enabled"] = bool(d["index_enabled"])
                 if "index_dir_cache" in d:
                     cfg["index_dir_cache"] = bool(d["index_dir_cache"])
+                if "index_cache_min_entries" in d:
+                    try:
+                        cfg["index_cache_min_entries"] = max(0, int(d["index_cache_min_entries"]))
+                    except Exception:
+                        pass
                 if "rsync_inplace" in d:
                     cfg["rsync_inplace"] = bool(d["rsync_inplace"])
                 if "sock_buf_kb" in d:

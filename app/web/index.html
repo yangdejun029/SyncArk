@@ -3798,16 +3798,23 @@ async function refresh(){
   renderDiskPane();
   const inc = S.incoming || [];
   $('incomingCount').textContent = inc.length;
-  $('incomingList').innerHTML = inc.length ? inc.map(i=>`
+  // 同一台机器可能同时跑两个实例（正式安装版 + 绿色版），节点名会一样。
+  // 名字撞了就给每一条补个公钥尾号，否则用户分不清哪条是哪条。
+  const nameCount = {};
+  inc.forEach(i => { nameCount[i.name] = (nameCount[i.name] || 0) + 1; });
+  $('incomingList').innerHTML = inc.length ? inc.map(i=>{
+    const dup = nameCount[i.name] > 1;
+    const fpTail = (i.key || '').replace(/^ssh-\S+\s+/, '').slice(-8);
+    return `
     <div class="item">
-      <div class="t">${esc(i.name)}
+      <div class="t">${esc(i.name)}${dup && fpTail ? `<span class="hint" style="margin-left:8px">…${esc(fpTail)}</span>` : ''}
         <span class="badge ok">已接受</span>
         <span style="margin-left:auto;display:flex;align-items:center;gap:10px">
           <span class="hint" style="margin:0">${fmtTime(i.at)}</span>
-          <button class="btn ghost" style="color:var(--red)" onclick="delIncoming(decodeURIComponent('${encodeURIComponent(i.name)}'))">移除</button>
+          <button class="btn ghost" style="color:var(--red)" onclick="delIncoming(decodeURIComponent('${encodeURIComponent(i.name)}'), decodeURIComponent('${encodeURIComponent(i.key||'')}'))">移除</button>
         </span></div>
       <div class="s">这台设备可以把数据推到本机；在本机建「拉取」任务或让对方建「推送」任务都能用。移除会同时删掉它的公钥。</div>
-    </div>`).join('') : `<div class="empty">还没有设备配对进来
+    </div>`; }).join('') : `<div class="empty">还没有设备配对进来
       <div class="cta" style="margin-top:8px">让对方在「设备配对」里填本机 IP 和配对码，或者把对方的公钥粘到上面第 ② 步。</div>`;
 
   $('peerList2').innerHTML = peers.length ? peers.map(p=>`
@@ -5302,10 +5309,10 @@ async function toggleLocalOnly(){
   await saveSec({localOnly: want});
 }
 
-async function delIncoming(name){
+async function delIncoming(name, key){
   if (!await askConfirm({title:'移除这台设备', ok:'移除',
       text:'移除「' + esc(name) + '」？它会立刻失去推送权限，对应的公钥也会从本机删掉。'})) return;
-  const r = await api('/api/incoming/delete', {name});
+  const r = await api('/api/incoming/delete', key ? {name, key} : {name});
   toast(r.ok ? (r.key_removed ? '已移除，公钥也删掉了' : '已移除') : (r.error || '移除失败'));
   refresh();
 }
