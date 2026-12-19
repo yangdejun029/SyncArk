@@ -267,7 +267,8 @@ def _exec_guarded(channel, cmd, log):
     rc = 1
     try:
         rc = _run_allowed(cmd)
-        if rc == 127:
+        if rc == 127 and "LAN_SYNC_OK" not in cmd:
+            # 发起方每 5 分钟探一次「对端有没有 shell」，这不是错误，别写进日志吓人
             log(f"[接收端] 拒绝执行命令：{cmd[:120]}")
     except Exception:
         log("[接收端] exec 异常：" + traceback.format_exc(limit=2))
@@ -359,7 +360,10 @@ def _serve_conn(conn, addr, host_key, auth_file, log):
         while t.is_active() and time.time() < deadline:
             time.sleep(1)
     except Exception as e:
-        log(f"[接收端] {addr[0]} 连接异常：{e}")
+        # 端口探活（连上就断）会抛 banner/EOF/10053，这不是故障
+        _low = str(e).lower()
+        if not any(x in _low for x in ("banner", "aborted", "eof", "10053", "10054", "10038")):
+            log(f"[接收端] {addr[0]} 连接异常：{e}")
     finally:
         try:
             if t is not None:

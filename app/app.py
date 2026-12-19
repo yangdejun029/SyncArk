@@ -1350,6 +1350,8 @@ _SHELL_PROBE = {}
 
 
 def _peer_has_shell(peer, timeout=8):
+    if peer.get("shell") is False:
+        return False        # 配对时就问清楚了，不用再探
     key = peer.get("id") or f"{peer.get('host')}:{peer.get('port')}"
     ent = _SHELL_PROBE.get(key)
     now = time.time()
@@ -5503,6 +5505,7 @@ def pair_with(host, code, web_port=WEB_PORT):
         "host": host,
         "port": int(resp.get("ssh_port") or SSH_PORT),
         "web_port": web_port,
+        "shell": bool(info.get("shell", True)),
         "online": True,
         "checked": time.time(),
     }
@@ -6946,6 +6949,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({
                 "node_name": cfg["node_name"], "ssh_port": recv_port(),
                 "web_port": cfg["web_port"], "version": APP_VERSION,
+                # Windows 当接收端只有内置 SFTP，没有 shell：对端据此别去跑 test/du/mkdir
+                "shell": not IS_WIN,
             })
         if p == "/api/agent/ping":
             # 代理自检用，不需要 token，只回版本，不泄露任何配置
