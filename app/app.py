@@ -45,7 +45,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.2"
+APP_VERSION = "1.6.3"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -5563,6 +5563,53 @@ def discover(port=WEB_PORT):
     return found
 
 
+def accept_peer_key(key, name, host):
+    """出站配对时把对端回给我们的公钥收进本机：写 authorized_keys + 记 incoming。
+
+    以前只有「别人配进来」这条路才收公钥，自己主动配别人时对端公钥根本没留下，
+    结果同一个配对码只打通单向，反向往回推必须对方再来配一次。
+    按公钥去重（同名多实例各自一把钥），上限 50。
+    """
+    key = (key or "").strip()
+    if not key.startswith("ssh-"):
+        return False
+    try:
+        add_authorized_key(key)
+    except Exception as e:
+        log_line("system", f"保存对端公钥失败：{e}")
+        return False
+    added = False
+    with cfg_lock:
+        inc = list(cfg.get("incoming") or [])
+        same = next((i for i in inc if i.get("key") == key), None)
+        if same:
+            same["name"] = name
+            same["at"] = time.time()
+            same["host"] = host
+        else:
+            inc.append({"name": name, "at": time.time(), "key": key, "host": host})
+            added = True
+        if len(inc) > 50:
+            inc = inc[-50:]
+        cfg["incoming"] = inc
+        save_config()
+    return added
+
+
+def auto_serve(reason):
+    """配对成功就说明有对端要往这台推：Windows 上把内置接收端拉起来（含端口放行）。"""
+    if not IS_WIN or serve_running():
+        return False
+    with cfg_lock:
+        cfg.setdefault("serve", {})["enabled"] = True
+        save_config()
+    if sftpd_ctl("start"):
+        log_line("system", f"[接收端] {reason}，已自动打开接收端（端口 {recv_port()}）")
+        return True
+    log_line("system", "[接收端] 自动打开失败，请到设置里手动开启")
+    return False
+
+
 def pair_with(host, code, web_port=WEB_PORT):
     """主动向对端发起配对：把本机公钥交给对端，对端校验配对码后加入 authorized_keys。"""
     info = http_json(f"http://{host}:{web_port}/api/info", timeout=4)
@@ -5592,6 +5639,15 @@ def pair_with(host, code, web_port=WEB_PORT):
     log_line("system", f"已与 {peer['name']}（{host}）配对"
                        + ("，连接正常" if peer["online"] else
                           "，但登录还被拒：对方需要重启容器或刷新已配对公钥（对方是 2.6.0 及更早版本时会出现）"))
+    # 1.6.3：出站配对也要把反向通道建起来
+    #   ① 对端在 /api/pair_request 里回了它自己的公钥 → 收下（对方 1.6.3+ 才有）
+    #   ② 本机接收端顺手打开，这样对方立刻能往这台推，不用再拿本机配对码配一次
+    peer_key = str(resp.get("pubkey") or "").strip()
+    if peer_key:
+        accept_peer_key(peer_key, peer["name"], host)
+        auto_serve(f"已与 {peer['name']} 配对")
+    else:
+        log_line("system", f"{peer['name']} 版本较旧，没回公钥：反向往回推需要对方也用本机的配对码配一次")
     with cfg_lock:
         save_config()
     return peer
@@ -7468,20 +7524,15 @@ class Handler(BaseHTTPRequestHandler):
             # 别人配对进来时接收端还没起（常见：先开了「允许接收」，但当时没有
             # 任何公钥，服务按设计拒启；配完对又得手动重启一次才发现能收）。这里
             # 直接补起，配对完就能收，不用重启。
-            # 「配对」这个动作本身就说明对方要把数据推过来：把接收端打开。
-            # 之前常见的坑是先点了「允许接收」→ 当时没有公钥按设计拒启、开关
-            # 被打回关闭 → 配完对又得手动再点一次，用户以为功能坏了。
-            if IS_WIN and not serve_running():
-                with cfg_lock:
-                    cfg.setdefault("serve", {})["enabled"] = True
-                    save_config()
-                if sftpd_ctl("start"):
-                    log_line("system", f"[接收端] {name} 配对进来，已自动打开接收端（端口 {recv_port()}）")
-                else:
-                    log_line("system", "[接收端] 自动打开失败，请到设置里手动开启")
+            # 1.6.3 起这段和「我主动配别人」共用同一个 auto_serve()。
+            auto_serve(f"{name} 配对进来")
             if rotated:
                 log_line("system", f"配对码已自动换成新的（概览页可看），旧码立即失效")
-            return self.send_json({"ok": True, "node_name": cfg["node_name"], "ssh_port": recv_port()})
+            # 1.6.3：把本机公钥一起回给发起方，让一次配对就打通双向
+            # （老版本不认这个字段，忽略即可）
+            return self.send_json({"ok": True, "node_name": cfg["node_name"],
+                                   "ssh_port": recv_port(), "pubkey": pubkey(),
+                                   "os": "windows" if IS_WIN else "linux"})
 
         if p == "/api/pair":
             try:
