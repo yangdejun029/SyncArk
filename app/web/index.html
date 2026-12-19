@@ -3326,7 +3326,7 @@ function renderInstallWin(){
     </ol>
     <div class="hint">不想装安装包也行：把 <code>SyncArk-win-x64.zip</code> 解压到任意目录，双击 <code>SyncArk.exe</code> 直接跑（配置还是在用户目录里，跟着你走）。</div>
     <h3 style="margin-top:26px">给另一台电脑装</h3>
-    <div class="hint" style="margin-top:0">同一份安装包，装完在「设备与存储」里配对就能互相推拉。两台都在 Windows 上时，只能由一台主动去连另一台——Windows 版不做接收端。</div>
+    <div class="hint" style="margin-top:0">同一份安装包，装完在「设备与存储」里配对就能互相推拉。两台都在 Windows 上时，接收的那台在「设置 → 基本设置」里打开「允许其他设备把数据推送到本机」，另一台配对后就能推过来。</div>
     <div class="row">
       <button class="btn primary" onclick="window.open('${dl}','_blank')">下载 Windows 安装包</button>
       <button class="btn" onclick="window.open('https://yangdejun029.github.io/SyncArk/','_blank')">NAS 上怎么装（公开页）</button>
@@ -3649,14 +3649,14 @@ function applyWinCopy(){
     if (el.dataset.linuxtxt === undefined) el.dataset.linuxtxt = el.innerHTML;
     el.innerHTML = w ? el.dataset.wintxt : el.dataset.linuxtxt;
   });
-  if ($('ovRecv')) $('ovRecv').textContent = w
-    ? '不接收（只作为发起端）'
-    : (S.allow_receive ? '已开启（端口 ' + S.ssh_port + '）' : '已关闭');
+  if ($('ovRecv')) $('ovRecv').textContent = S.allow_receive
+    ? '已开启（端口 ' + S.ssh_port + '）'
+    : (w ? '未开启（只作为发起端）' : '已关闭');
   if ($('ovRecvHint')) $('ovRecvHint').textContent = w
-    ? 'Windows 桌面版可以主动同步到 NAS / 别的电脑，但别人不能把数据推进这台电脑。'
+    ? '打开「允许其他设备把数据推送到本机」后，另一台电脑在「设备配对」里填这台机器的 IP 和配对码，就能往这台机器推 / 拉（不用装 OpenSSH）。'
     : '另一台设备在「设备配对」里填这台机器的 IP 和配对码，就能把数据推进来。';
-  ['setRecvBox','incomingBox','mkKeyBox'].forEach(id=>{ if ($(id)) $(id).style.display = w ? 'none' : ''; });
-  ['setRecvWin','incomingWin','mkKeyWin'].forEach(id=>{ if ($(id)) $(id).hidden = !w; });
+  ['setRecvBox','incomingBox','mkKeyBox'].forEach(id=>{ if ($(id)) $(id).style.display = ''; });
+  ['setRecvWin','incomingWin','mkKeyWin'].forEach(id=>{ if ($(id)) $(id).hidden = true; });
   if ($('progHint')) $('progHint').innerHTML = w
     ? '开启后任务卡片上能看到实时百分比、速度和剩余时间（Windows 版用内置传输引擎，进度由程序自己统计）。关掉就只有“同步中”三个字。'
     : '开启后 rsync 会额外输出进度（<code>--info=progress2</code>），任务卡片上能看到实时百分比、速度和剩余时间；关掉就只有“同步中”三个字。';

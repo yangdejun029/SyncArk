@@ -45,7 +45,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.0-alpha165"
+APP_VERSION = "1.6.0"
 try:
     BUILD_TIME = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(__file__)))
 except Exception:
@@ -111,6 +111,9 @@ WEB_PORT = int(os.environ.get("WEB_PORT", "18089"))
 WEB_ROOT = Path(os.environ.get("WEB_ROOT", "/app/web"))
 SSHD_CTL = os.environ.get("SSHD_CTL", "/opt/lansync/sshd-ctl.sh")
 SSH_PORT = int(os.environ.get("SSH_PORT", "19722"))
+# Windows 桌面版内置接收端（SFTP 服务）的端口：只用于「别人推到本机」，
+# 本机主动连别人的客户端口还是 SSH_PORT，两者不混。
+SERVE_PORT = int(os.environ.get("SERVE_PORT", "19723"))
 SYNC_USER = os.environ.get("SYNC_USER", "lansync")
 CONFIG_FILE = CONFIG_DIR / "config.json"
 SECRET_FILE = CONFIG_DIR / ".secret.key"     # 配置里敏感字段的加密钥匙，权限 600，跟配置分开
@@ -307,6 +310,9 @@ def default_config():
         "allow_receive": True,
         "ssh_port": SSH_PORT,
         "web_port": WEB_PORT,
+        # Windows 桌面版的接收端：内置 SFTP 服务，默认关，设置里打开才监听。
+        # Linux 版有真 sshd，这段配置不参与。
+        "serve": {"enabled": False, "port": SERVE_PORT},
         # 1.6.0 总舵要用的两个身份字段：先有字段，语义后面再定。
         # role: node = 一条船，hub = 总舵；node_id 是这台机器的稳定指纹，改名不改号。
         "role": "node",
@@ -1227,6 +1233,63 @@ def firewall_open():
     if firewall_rule_exists(refresh=True):
         return True, "已放行（刚才那个弹窗点是就对了）"
     return False, "没放行成功。可以手动执行：netsh advfirewall firewall add rule name=SyncArk-Mobile-Upload dir=in action=allow protocol=TCP localport=" + str(WEB_PORT)
+
+
+FIREWALL_RULE_RECV = "SyncArk-Receive"
+_FW_CACHE_RECV = {"at": 0.0, "ok": None}
+
+
+def firewall_recv_exists(refresh=False):
+    """接收端（内置 SFTP）那一条入站规则在不在。"""
+    if not IS_WIN:
+        return True
+    now = time.time()
+    if not refresh and _FW_CACHE_RECV["ok"] is not None and now - _FW_CACHE_RECV["at"] < 60:
+        return _FW_CACHE_RECV["ok"]
+    ok = False
+    try:
+        r = subprocess.run(["netsh", "advfirewall", "firewall", "show", "rule",
+                            f"name={FIREWALL_RULE_RECV}"],
+                           capture_output=True, timeout=15,
+                           creationflags=0x08000000)
+        blob = (r.stdout or b"") + (r.stderr or b"")
+        ok = FIREWALL_RULE_RECV.encode() in blob and r.returncode == 0
+    except Exception:
+        ok = False
+    _FW_CACHE_RECV["at"] = now
+    _FW_CACHE_RECV["ok"] = ok
+    return ok
+
+
+def firewall_recv_open():
+    """放行接收端口。普通权限加不上就提权弹一次 UAC；失败不拦功能，只提示。"""
+    if not IS_WIN:
+        return True, "不是 Windows，不需要放行"
+    if firewall_recv_exists(refresh=True):
+        return True, "已经放行过了"
+    port = serve_cfg()["port"]
+    parts = ["advfirewall", "firewall", "add", "rule", f"name={FIREWALL_RULE_RECV}",
+             "dir=in", "action=allow", "protocol=TCP",
+             f"localport={port}", "profile=any"]
+    try:
+        subprocess.run(["netsh"] + parts, capture_output=True, timeout=20,
+                       creationflags=0x08000000)
+    except Exception:
+        pass
+    if firewall_recv_exists(refresh=True):
+        return True, "已放行"
+    arg = ",".join("'" + x.replace("'", "''") + "'" for x in parts)
+    ps = f"Start-Process -FilePath netsh -ArgumentList {arg} -Verb RunAs -Wait -WindowStyle Hidden"
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                       capture_output=True, timeout=180,
+                       creationflags=0x08000000)
+    except Exception as e:
+        return False, f"提权没成功：{e}"
+    if firewall_recv_exists(refresh=True):
+        return True, "已放行（刚才那个弹窗点是就对了）"
+    return False, ("没放行成功。可以手动执行：netsh advfirewall firewall add rule "
+                   f"name={FIREWALL_RULE_RECV} dir=in action=allow protocol=TCP localport={port}")
 
 
 def ssh_prefix(peer, key=KEY_FILE):
@@ -5459,6 +5522,60 @@ def sshd_running():
         return False
 
 
+# ---------------------------------------------------------------- 内置接收端（Windows）
+# Windows 没有 sshd：要让它能"被别人推"，就在进程内起一个最小 SFTP 服务（见 sftpd.py）。
+# Linux 版不受影响，这一组函数只有 Windows 的开关会用到。
+_sftpd = None
+
+
+def _sftpd_mod():
+    global _sftpd
+    if _sftpd is None:
+        try:
+            import sftpd as _m
+            _sftpd = _m
+        except Exception as e:
+            log_line("system", f"接收端模块加载失败：{e}")
+            _sftpd = False
+    return _sftpd if _sftpd else None
+
+
+def serve_cfg():
+    s = cfg.get("serve") or {}
+    try:
+        port = int(s.get("port") or SERVE_PORT)
+    except (TypeError, ValueError):
+        port = SERVE_PORT
+    return {"enabled": bool(s.get("enabled", False)), "port": port}
+
+
+def sftpd_ctl(action):
+    """start / stop 内置接收端。返回是否成功，失败原因写在系统日志里。"""
+    m = _sftpd_mod()
+    if m is None:
+        return False
+
+    def _say(s):
+        log_line("system", s)
+
+    if action == "start":
+        if not AUTH_KEYS.exists() or not AUTH_KEYS.read_text("utf-8").strip():
+            log_line("system", "接收端没开：还没有任何对端配对过，先让别人用配对码连进来")
+            return False
+        return m.start(serve_cfg()["port"], KEY_FILE, AUTH_KEYS, _say)
+    return m.stop(_say)
+
+
+def serve_running():
+    m = _sftpd_mod()
+    return bool(m and m.running())
+
+
+def recv_port():
+    """对外公布"往我这推，连哪个端口"：Windows 是内置接收端，Linux 是 sshd。"""
+    return serve_cfg()["port"] if IS_WIN else int(cfg.get("ssh_port") or SSH_PORT)
+
+
 # ---------------------------------------------------------------- HTTP
 BOOT_TS = time.time()
 
@@ -5847,11 +5964,11 @@ def snapshot():
         "platform": "windows" if IS_WIN else ("macos" if (plat and getattr(plat, "IS_MAC", False)) else "linux"),
         "firewall": firewall_rule_exists(),
         "web_port": cfg["web_port"],
-        "ssh_port": cfg["ssh_port"],
-        # Windows 桌面版没有 sshd，永远收不到推送：对外就说"不接收"，别让界面显示"已开启"
-        "allow_receive": (False if IS_WIN else cfg["allow_receive"]),
-        "recv_supported": (not IS_WIN),
-        "sshd_running": sshd_running(),
+        "ssh_port": recv_port(),
+        # Windows 用内置 SFTP 接收端（设置里打开），Linux 用 sshd；对外语义统一
+        "allow_receive": (bool(serve_cfg()["enabled"]) if IS_WIN else cfg["allow_receive"]),
+        "recv_supported": True,
+        "sshd_running": (serve_running() if IS_WIN else sshd_running()),
         "pubkey": pubkey(),
         "peers": cfg["peers"],
         "tasks": cfg["tasks"],
@@ -6645,7 +6762,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.h_m_qr(d)
         if p == "/api/info":
             return self.send_json({
-                "node_name": cfg["node_name"], "ssh_port": cfg["ssh_port"],
+                "node_name": cfg["node_name"], "ssh_port": recv_port(),
                 "web_port": cfg["web_port"], "version": APP_VERSION,
             })
         if p == "/api/agent/ping":
@@ -7060,7 +7177,7 @@ class Handler(BaseHTTPRequestHandler):
             log_line("system", f"{name} 已配对进来，现在可以把数据推给本机了")
             if rotated:
                 log_line("system", f"配对码已自动换成新的（概览页可看），旧码立即失效")
-            return self.send_json({"ok": True, "node_name": cfg["node_name"], "ssh_port": cfg["ssh_port"]})
+            return self.send_json({"ok": True, "node_name": cfg["node_name"], "ssh_port": recv_port()})
 
         if p == "/api/pair":
             try:
@@ -7362,9 +7479,24 @@ class Handler(BaseHTTPRequestHandler):
                     cfg.setdefault("mobile", {})["dirs"] = clean
                 if d.get("node_name"):
                     cfg["node_name"] = str(d["node_name"])[:40]
-                if "allow_receive" in d and not IS_WIN:
+                if "allow_receive" in d:
                     want = bool(d["allow_receive"])
-                    if want != cfg["allow_receive"]:
+                    if IS_WIN:
+                        s = cfg.setdefault("serve", {})
+                        if want != bool(s.get("enabled")):
+                            if want:
+                                fw_ok, fw_msg = firewall_recv_open()
+                                if not fw_ok:
+                                    log_line("system", f"接收端口没放行：{fw_msg}")
+                            s["enabled"] = want
+                            ok = sftpd_ctl("start" if want else "stop")
+                            if want and not ok:
+                                # 起不来（没配过对 / 端口被占）就别显示"已开启"，免得对方一直连不上
+                                s["enabled"] = False
+                                return self.send_json({"ok": False,
+                                                       "error": "接收端没起来：先完成一次配对，或检查端口 " +
+                                                                str(serve_cfg()["port"]) + " 是否被占用"})
+                    elif want != cfg["allow_receive"]:
                         cfg["allow_receive"] = want
                         sshd_ctl("start" if want else "stop")
                 if d.get("pair_code"):
@@ -7723,6 +7855,9 @@ def main():
     KNOWN_HOSTS.touch()
     ensure_sync_account()
     apply_authorized_keys()
+    # Windows：上次开着接收端的，启动就接着监听；起不来只记日志，不拦主服务
+    if IS_WIN and serve_cfg()["enabled"]:
+        sftpd_ctl("start")
     if not ssh_dir_mounted():
         log_line("system", f"⚠ {SSH_DIR} 没有挂到宿主机：公钥只存在容器里，重建就没了，"
                            "配对会显示成功但同步一直报「密钥被拒」。" + ssh_dir_mount_fix())
