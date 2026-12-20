@@ -248,18 +248,42 @@ class Index:
                         "is_dir=excluded.is_dir, gen=excluded.gen", puts)
                     stats["changed"] += len(puts)
 
-                # 墓碑：这个目录动过时，才需要看有没有文件被删（目录没动必然没增删）
+                # 墓碑：这个目录动过时，才需要看有没有东西被删（目录没动必然没增删）
                 if had:
-                    gone = [k for k in had if k != rel and k not in seen_here and not had[k]["is_dir"]]
+                    gone = [k for k in had if k != rel and k not in seen_here]
                     if gone:
+                        # 删掉的可能是整棵子树（Windows 上尤其常见：把一整个深层目录搬走/删掉）。
+                        # 以前只给「文件」写墓碑，目录条目会一直赖在索引里，变成幽灵目录：
+                        # 每轮任务都拿它去对端 mkdir，建不出来就整轮失败，而且源和目标都清理干净了
+                        # 也自愈不了（得手工删 index.db）。这里改成目录连子孙一起埋。
+                        victims, subtree_dirs = [], []
+                        for k in gone:
+                            if had[k]["is_dir"]:
+                                subtree_dirs.append(k)
+                                prefix, hi = k + "/", k + "0"
+                                rows = self.db.execute(
+                                    "SELECT rel FROM entries WHERE root=? AND rel>=? AND rel<?",
+                                    (root, prefix, hi)).fetchall()
+                                victims.extend(r["rel"] for r in rows)
+                            else:
+                                victims.append(k)
+                        victims = sorted(set(victims))
+                        # 目录自己的那条也算进 victims（文件那条循环里已经包含自身）
+                        victims = sorted(set(victims) | set(subtree_dirs))
+                        now = time.time()
                         self.db.executemany("DELETE FROM entries WHERE root=? AND rel=?",
-                                            [(root, k) for k in gone])
+                                            [(root, k) for k in victims])
                         self.db.executemany(
                             "INSERT INTO tombs(root, rel, gen, at) VALUES(?,?,?,?) "
                             "ON CONFLICT(root, rel) DO UPDATE SET gen=excluded.gen, at=excluded.at",
-                            [(root, k, gen, time.time()) for k in gone])
-                        stats["deleted"] = stats.get("deleted", 0) + len(gone)
-                        stats["changed"] += len(gone)
+                            [(root, k, gen, now) for k in victims])
+                        # 目录 mtime 缓存也要跟着清：否则同名目录被重新建出来时，
+                        # 旧缓存可能让这一层被判定成「没动过」而整棵跳过。
+                        for k in subtree_dirs:
+                            self.db.execute("DELETE FROM dirs WHERE root=? AND (rel=? OR "
+                                            "(rel>=? AND rel<?))", (root, k, k + "/", k + "0"))
+                        stats["deleted"] = stats.get("deleted", 0) + len(victims)
+                        stats["changed"] += len(victims)
                 if progress and stats["files"] and stats["files"] % 50000 == 0:
                     progress(stats)
 

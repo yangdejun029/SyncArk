@@ -48,6 +48,22 @@ def _err(e: OSError) -> int:
 _DRIVE_LEAD = re.compile(r"^[\\/]+([A-Za-z]):(.*)$")
 
 
+def _long(p: str) -> str:
+    """Windows 长路径：超过 ~240 字符就加 \\\\?\\ 前缀。
+
+    内置的 python.exe 没有 longPathAware 清单，即使注册表开了 LongPathsEnabled，
+    os.* 也还是按 MAX_PATH(260) 走 —— 深层目录会「远端目录建不出来」，
+    用户看到的是整个任务失败。加前缀后 Win32 会走扩展长度路径，把这一步绕开。
+    """
+    if os.name != "nt" or not p or p.startswith("\\\\?\\"):
+        return p
+    if len(p) < 240:
+        return p
+    if p.startswith("\\\\"):                 # UNC：\\server\share → \\?\UNC\server\share
+        return "\\\\?\\UNC\\" + p[2:]
+    return "\\\\?\\" + p
+
+
 def _abs(path: str) -> str:
     """把 SFTP 客户端给的路径落到本机绝对路径。
 
@@ -63,7 +79,7 @@ def _abs(path: str) -> str:
         p = p.replace("/", "\\")
     if not p:
         p = os.environ.get("SystemDrive", "C:") + "\\" if os.name == "nt" else os.getcwd()
-    return os.path.abspath(p)
+    return _long(os.path.abspath(p))
 
 
 # ---------------------------------------------------------------- 文件句柄
@@ -94,7 +110,20 @@ class _Handle(SFTPHandle):
             if flags & f:
                 fl |= f
         fl |= getattr(os, "O_BINARY", 0)
-        fd = os.open(path, fl, mode)
+        try:
+            fd = os.open(path, fl, mode)
+        except PermissionError:
+            # 目标文件带「只读」属性时写不进去。Windows 上这种情况太常见了：
+            # 从 U 盘/光盘/系统目录拷过来的文件、被别的备份软件摸过的文件都可能是只读的。
+            # 以前直接失败成「之一个文件没传成功（权限）」，用户只能自己去右键取消只读。
+            # 这里先摘掉只读位再重试一次（同步端本来就该覆盖它）。
+            if not (fl & (os.O_WRONLY | os.O_RDWR)):
+                raise
+            try:
+                os.chmod(path, 0o666)
+                fd = os.open(path, fl, mode)
+            except OSError:
+                raise
         if fl & (os.O_WRONLY | os.O_RDWR):
             py_mode = "r+b" if (fl & os.O_RDWR) else "wb"
             self.writefile = os.fdopen(fd, py_mode, buffering=0)
@@ -176,9 +205,18 @@ class _Iface(SFTPServerInterface):
             return _err(e)
 
     def remove(self, path):
+        p = _abs(path)
         try:
-            os.remove(_abs(path))
+            os.remove(p)
             return SFTP_OK
+        except PermissionError:
+            # 只读文件（Windows 上很常见）删不掉：摘掉只读位再删一次
+            try:
+                os.chmod(p, 0o666)
+                os.remove(p)
+                return SFTP_OK
+            except OSError as e:
+                return _err(e)
         except OSError as e:
             return _err(e)
 
@@ -187,6 +225,16 @@ class _Iface(SFTPServerInterface):
         try:
             try:
                 os.replace(o, n)
+            except PermissionError:
+                # 目标是个只读文件 → os.replace 直接被拒；把目标摘成可写再来一次
+                if os.path.exists(n):
+                    try:
+                        os.chmod(n, 0o666)
+                    except OSError:
+                        pass
+                    os.replace(o, n)
+                else:
+                    raise
             except OSError:
                 # 跨盘时 replace 不行，退回搬运
                 shutil.move(o, n)
@@ -271,6 +319,11 @@ def _run_allowed(cmd: str) -> int:
         return 127
     target = _abs(os.path.join(base, dst))
     try:
+        if os.path.exists(target):
+            try:
+                os.chmod(target, 0o666)     # 目标只读时 wb 打开会失败，先摘只读位
+            except OSError:
+                pass
         with open(target, "wb") as out:
             for s in srcs:
                 with open(_abs(os.path.join(base, s)), "rb") as f:

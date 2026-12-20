@@ -45,7 +45,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.11"
+APP_VERSION = "1.6.12"
 def _build_stamp():
     """构建时间，按「看这台机器的人」的本地时区显示。
 
@@ -4828,6 +4828,11 @@ def run_task(task_id, manual=False):
                     _raw = (out or "").strip().splitlines()
                     _raw = _raw[0][:200] if _raw else ""
                     raise RuntimeError(f"连不上对端：{hint}" + (f"（原始：{_raw}）" if _raw else ""))
+                if code not in (0, 20) and "远端目录建不出来" in (out or ""):
+                    # 已经连上了，是远端建目录失败：原样把原因抛出来，
+                    # 别再套一层「连不上对端」让人以为是网络问题。
+                    _ln = [x for x in (out or "").splitlines() if "远端目录建不出来" in x]
+                    raise RuntimeError((_ln[0] if _ln else "远端目录建不出来")[:300])
                 f1, s1 = parse_stats(out)
             elif step_kind == "cloud":
                 def on_cloud_line(line, _sid=task_id):

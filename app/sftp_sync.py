@@ -19,6 +19,20 @@ from concurrent.futures import ThreadPoolExecutor
 
 import paramiko
 
+
+def _gb(n):
+    """人类可读的字节数，日志里用（1.0G / 320.5M / 12K）。"""
+    try:
+        n = float(n)
+    except Exception:
+        return "0B"
+    for unit, base in (("T", 1099511627776.0), ("G", 1073741824.0),
+                       ("M", 1048576.0), ("K", 1024.0)):
+        if n >= base:
+            return f"{n / base:.1f}{unit}"
+    return f"{int(n)}B"
+
+
 def _par_mod():
     """多进程分片模块（只有 Windows 用得上）。拿不到就当没有，自动退回线程版。"""
     if os.name != "nt":
@@ -255,8 +269,14 @@ def _ensure_remote_dir(sftp, path):
                     sftp.stat(cur)      # 可能是别的线程刚建好，或者本来就在
                     continue
                 except IOError:
-                    raise IOError(f"远端目录建不出来：{cur}（{e}）。"
-                                  f"多半是对端 SSH 账号对这个位置没有写权限，换一个它有权限的目录试试") from None
+                    hint = ("远端目录建不出来：%s（%s）。"
+                            % (cur, e))
+                    if len(cur) > 240:
+                        hint += (f"这条路径已经 {len(cur)} 个字符，Windows 对端超过 260 就建不出来；"
+                                 f"把同步目录挪浅一点（比如 D:\\sync\\xx）再试。")
+                    else:
+                        hint += "多半是对端账号对这个位置没有写权限，换一个它有权限的目录试试。"
+                    raise IOError(hint) from None
 
 
 def _ensure_local_dir(path):
@@ -301,12 +321,28 @@ def _put(sftp, local, remote, size, state, on_bytes, mtime=None, should_stop=Non
         sftp.remove(remote)
     except IOError:
         pass
-    sftp.rename(part, remote)
+    try:
+        sftp.rename(part, remote)
+    except IOError:
+        # 对端是 Linux（OpenSSH sftp-server）时，目标只读会让 rename 盖不上去；
+        # 先把它改成可写再盖一次。Windows 对端由内置 sftpd 自己处理，走不到这儿。
+        try:
+            sftp.chmod(remote, 0o666)
+        except Exception:
+            pass
+        sftp.rename(part, remote)
     if mtime:
         try:
             sftp.utime(remote, (int(mtime), int(mtime)))
         except Exception:
             pass
+    # 「只读」属性跟着文件走：源是只读，目标也设成只读，不然用户在两台机器上看到的
+    # 文件状态不一样（以前目标的只读位直接在同步里丢了）。
+    try:
+        if not os.access(local, os.W_OK):
+            sftp.chmod(remote, 0o444)
+    except Exception:
+        pass
 
 
 def _get(sftp, remote, local, size, state, on_bytes, mtime=None, should_stop=None):
@@ -743,6 +779,8 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
     done_bytes = 0
     t0 = time.time()
 
+    _log_at = [0.0, False]      # [上次打日志的时间, 100% 那行打过没有]
+
     def on_bytes(n):
         nonlocal done_bytes
         if not state.get("_in_procs"):
@@ -754,6 +792,23 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
                          "pct": min(100, int(done_bytes * 100 / total_target)),
                          "speed": f"{done_bytes / el / 1048576:.1f}MB/s",
                          "eta": f"{int((total_target - done_bytes) / max(done_bytes / el, 1))}s"})
+        # 大文件传输也要在日志里留痕：以前 5GB 传了 4 分钟，日志里从「对比完成」直接跳到
+        # 「结束」，中间一行没有，看着就像卡死了。这里每 15 秒补一行进度。
+        if total_target < 32 * 1048576:
+            return
+        now = time.time()
+        finished = done_bytes >= total_target
+        if (now - _log_at[0] < 15) or (finished and _log_at[1]):
+            return
+        _log_at[0] = now
+        _log_at[1] = _log_at[1] or finished
+        el = max(now - t0, 0.001)
+        sp = done_bytes / el
+        pct = min(100, int(done_bytes * 100 / total_target))
+        left = max(total_target - done_bytes, 0)
+        log(f"传输中：{_gb(done_bytes)} / {_gb(total_target)}（{pct}%），"
+            f"{sp / 1048576:.1f}MB/s"
+            + (f"，还剩约 {int(left / sp)}s" if sp > 0 and left else ""))
 
     try:
         cli = _connect(peer, key_file, known)
@@ -950,6 +1005,10 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
 
         cli.close()
     except Exception as e:
+        # 已经连上了才出的错（远端建目录失败、写不进去…）不能报「连不上对端」：
+        # 以前一律返回 255，用户看到的是「连不上对端：未知错误」，真实原因埋在括号里。
+        if cli is not None:
+            return 23, f"rsync: {e}"
         # 连不上时把"用的哪把钥匙、能不能读"一并带出去，
         # 否则 sshd 只说 Authentication failed，用户和日志都看不出是钥匙没读到
         _diag = ""
