@@ -59,6 +59,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: SyncArk-win-x64
+          retention-days: 3   # 免安装 zip 只是中间产物，正式包在 Release 上，不占 Actions 存储
           path: |
             SyncArk-win-x64.zip
             out/SyncArk-Setup-x64.exe
