@@ -45,7 +45,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.10"
+APP_VERSION = "1.6.11"
 def _build_stamp():
     """构建时间，按「看这台机器的人」的本地时区显示。
 
