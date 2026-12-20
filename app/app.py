@@ -45,11 +45,37 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.9"
+APP_VERSION = "1.6.10"
 def _build_stamp():
-    """构建时间。冻结成 exe 后 __file__ 指不到源码（onedir 里没有 .py），
-    退回 exe 自己的 mtime —— 打包和覆盖安装都保时间戳，跟构建时间一致。"""
+    """构建时间，按「看这台机器的人」的本地时区显示。
+
+    打包时 CI 会写一个 _build.txt（UTC ISO），这里读出来换算成本机时区——
+    以前直接拿 exe 的 mtime，但 zip 里存的是打包机的本地时间且不带时区，
+    解压后就整体差出一个时差（Windows 上实测慢 8 小时）。"""
     import sys as _sys        # 这个函数在模块最前面就跑，此时顶部的 import sys 还没执行到
+    from datetime import datetime, timezone
+    base = []
+    try:
+        if getattr(_sys, "_MEIPASS", None):
+            base.append(_sys._MEIPASS)
+    except Exception:
+        pass
+    for p in (getattr(_sys, "executable", None), globals().get("__file__")):
+        try:
+            if p:
+                base.append(os.path.dirname(os.path.abspath(p)))
+        except Exception:
+            pass
+    for root in base:
+        try:
+            f = os.path.join(root, "_build.txt")
+            if os.path.exists(f):
+                with open(f, encoding="utf-8-sig") as fh:
+                    s = fh.read().strip()[:19]
+                dt = datetime.strptime(s, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+                return dt.astimezone().strftime("%Y-%m-%d %H:%M")
+        except Exception:
+            continue
     for p in (globals().get("__file__"), getattr(_sys, "executable", None)):
         try:
             if p and os.path.exists(p):

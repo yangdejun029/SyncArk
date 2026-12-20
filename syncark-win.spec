@@ -10,7 +10,7 @@ a = Analysis(
     ["app/run_win.py"],
     pathex=["app"],
     binaries=[],
-    datas=[("app/web", "web")],
+    datas=[("app/web", "web"), ("app/_build.txt", ".")],
     hiddenimports=hidden,
     hookspath=[],
     runtime_hooks=[],

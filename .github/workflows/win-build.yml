@@ -32,12 +32,16 @@ jobs:
           New-Item -ItemType Directory -Force app\rclone | Out-Null
           Copy-Item $exe.FullName app\rclone\rclone.exe
 
+      - name: 写构建时间戳（UTC，程序里换算成本机时区显示）
+        shell: pwsh
+        run: (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') | Set-Content -Encoding utf8 app\_build.txt
+
       - name: 打包
         run: pyinstaller --noconfirm syncark-win.spec
 
       - name: 把 rclone 放进程序目录
         shell: pwsh
-        run: Copy-Item app\rclone\rclone.exe dist\SyncArk\rclone.exe
+        run: Copy-Item app\rclone\rclone.exe dist\SyncArk\rclone.exe; Copy-Item app\_build.txt dist\SyncArk\_build.txt -Force
 
       - name: 压缩（免安装版）
         run: Compress-Archive -Path dist/SyncArk/* -DestinationPath SyncArk-win-x64.zip
