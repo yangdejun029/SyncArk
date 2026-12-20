@@ -45,7 +45,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.12"
+APP_VERSION = "1.6.13"
 def _build_stamp():
     """构建时间，按「看这台机器的人」的本地时区显示。
 
@@ -2081,6 +2081,9 @@ def index_local_scan(root, log=None, max_seconds=300):
                 f"{'、跳过 ' + str(st['skipped_dirs']) + ' 个没动过的目录' if st['skipped_dirs'] else ''}"
                 f"，{st['elapsed']}s"
                 f"{'' if use_cache else '，这轮是逐文件全量核对'}）")
+            if st.get("errors"):
+                log("注意：有 %d 个目录/条目读不到（多半是路径太长或没权限），"
+                    "这部分内容这轮没有参与同步" % st["errors"])
         return st
     except Exception as e:
         if log:

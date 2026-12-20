@@ -23,6 +23,27 @@ import os
 import sqlite3
 import time
 
+
+def _lp(path):
+    r"""Windows 长路径：超过约 240 字符就加 \\?\ 前缀，绕开 260 的 MAX_PATH 上限。
+
+    不加这个前缀时 os.stat / os.scandir 在深层目录上直接 OSError，
+    以前这些条目被静默跳过，任务还会报「成功 0 个文件」，用户以为备份好了其实没传。
+    """
+    if os.name != "nt" or not path:
+        return path
+    p = path
+    if p.startswith("\\\\?\\"):
+        return p
+    if len(p) < 240:
+        return p
+    if p.startswith("\\\\"):                      # UNC：\\server\share → \\?\UNC\server\share
+        return "\\\\?\\UNC\\" + p[2:]
+    if len(p) >= 2 and p[1] == ":":
+        return "\\\\?\\" + p
+    return p
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS trees (
     root       TEXT PRIMARY KEY,
@@ -182,8 +203,9 @@ class Index:
                     break
                 full = os.path.join(root, rel) if rel else root
                 try:
-                    st = os.stat(full)
+                    st = os.stat(_lp(full))
                 except OSError:
+                    stats["errors"] = stats.get("errors", 0) + 1
                     continue
                 old_dir = self.db.execute("SELECT mtime FROM dirs WHERE root=? AND rel=?",
                                           (root, rel)).fetchone() if dir_cache else None
@@ -211,8 +233,9 @@ class Index:
                 # scandir 一次拿到本层所有名字（找子目录必须做，这部分省不掉）
                 head = full if full.endswith("/") else full + "/"
                 try:
-                    it = list(os.scandir(full))
+                    it = list(os.scandir(_lp(full)))
                 except OSError:
+                    stats["errors"] = stats.get("errors", 0) + 1
                     it = []
                 seen_here = set()
                 puts = []

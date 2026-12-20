@@ -20,6 +20,23 @@ from concurrent.futures import ThreadPoolExecutor
 import paramiko
 
 
+def _lp(path):
+    r"""Windows 长路径：超过约 240 字符就加 \\?\ 前缀，绕开 260 的 MAX_PATH 上限。
+    本地读写（上传时读源、下载时写目标）都得走这个，否则深目录里的文件传不动。"""
+    if os.name != "nt" or not path:
+        return path
+    p = path
+    if p.startswith("\\\\?\\"):
+        return p
+    if len(p) < 240:
+        return p
+    if p.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + p[2:]
+    if len(p) >= 2 and p[1] == ":":
+        return "\\\\?\\" + p
+    return p
+
+
 def _gb(n):
     """人类可读的字节数，日志里用（1.0G / 320.5M / 12K）。"""
     try:
@@ -170,12 +187,13 @@ def _connect(peer, key_file, known_hosts, timeout=10):
 
 
 def _walk_local(root, pats, out):
-    for base_dir, dirs, files in os.walk(root):
+    walk_root = _lp(root)            # 深目录要 \\?\ 前缀才走得下去（Windows 260 上限）
+    for base_dir, dirs, files in os.walk(walk_root):
         dirs[:] = [d for d in dirs if not _is_excluded(
-            os.path.relpath(os.path.join(base_dir, d), root).replace("\\", "/"), pats)]
+            os.path.relpath(os.path.join(base_dir, d), walk_root).replace("\\", "/"), pats)]
         for f in files:
             full = os.path.join(base_dir, f)
-            rel = os.path.relpath(full, root).replace("\\", "/")
+            rel = os.path.relpath(full, walk_root).replace("\\", "/")
             if _is_excluded(rel, pats):
                 continue
             try:
@@ -208,11 +226,12 @@ def _walk_remote(sftp, root, pats, out):
 def _dirs_local(root, pats):
     """本地所有目录的相对路径（rsync 会建空目录，这里也得建）。"""
     out = []
-    for base_dir, dirs, _files in os.walk(root):
+    wr = _lp(root)
+    for base_dir, dirs, _files in os.walk(wr):
         dirs[:] = [d for d in dirs if not _is_excluded(
-            os.path.relpath(os.path.join(base_dir, d), root).replace("\\", "/"), pats)]
+            os.path.relpath(os.path.join(base_dir, d), wr).replace("\\", "/"), pats)]
         for d in dirs:
-            out.append(os.path.relpath(os.path.join(base_dir, d), root).replace("\\", "/"))
+            out.append(os.path.relpath(os.path.join(base_dir, d), wr).replace("\\", "/"))
     return out
 
 
@@ -280,7 +299,7 @@ def _ensure_remote_dir(sftp, path):
 
 
 def _ensure_local_dir(path):
-    os.makedirs(path, exist_ok=True)
+    os.makedirs(_lp(path), exist_ok=True)
 
 
 def _put(sftp, local, remote, size, state, on_bytes, mtime=None, should_stop=None):
@@ -296,7 +315,7 @@ def _put(sftp, local, remote, size, state, on_bytes, mtime=None, should_stop=Non
             done = 0
     mode = "r+b" if done else "wb"
     _ensure_remote_dir(sftp, remote.rsplit("/", 1)[0])
-    with open(local, "rb") as fsrc:
+    with open(_lp(local), "rb") as fsrc:
         fsrc.seek(done)
         with sftp.open(part, mode) as fdst:
             if done:
@@ -339,7 +358,7 @@ def _put(sftp, local, remote, size, state, on_bytes, mtime=None, should_stop=Non
     # 「只读」属性跟着文件走：源是只读，目标也设成只读，不然用户在两台机器上看到的
     # 文件状态不一样（以前目标的只读位直接在同步里丢了）。
     try:
-        if not os.access(local, os.W_OK):
+        if not os.access(_lp(local), os.W_OK):
             sftp.chmod(remote, 0o444)
     except Exception:
         pass
@@ -348,8 +367,8 @@ def _put(sftp, local, remote, size, state, on_bytes, mtime=None, should_stop=Non
 def _get(sftp, remote, local, size, state, on_bytes, mtime=None, should_stop=None):
     part = local + ".part"
     done = 0
-    if state.get("resume") and os.path.exists(part):
-        done = os.path.getsize(part)
+    if state.get("resume") and os.path.exists(_lp(part)):
+        done = os.path.getsize(_lp(part))
         if done > size:
             done = 0
     _ensure_local_dir(os.path.dirname(local) or ".")
@@ -361,7 +380,7 @@ def _get(sftp, remote, local, size, state, on_bytes, mtime=None, should_stop=Non
                 fsrc.set_pipelined(True)
             except Exception:
                 pass
-        with open(part, "ab" if done else "wb") as fdst:
+        with open(_lp(part), "ab" if done else "wb") as fdst:
             while True:
                 if should_stop and should_stop():
                     raise IOError("已停止")
@@ -371,12 +390,12 @@ def _get(sftp, remote, local, size, state, on_bytes, mtime=None, should_stop=Non
                 fdst.write(chunk)
                 done += len(chunk)
                 on_bytes(len(chunk))
-    if os.path.exists(local):
-        os.remove(local)
-    os.replace(part, local)
+    if os.path.exists(_lp(local)):
+        os.remove(_lp(local))
+    os.replace(_lp(part), _lp(local))
     if mtime:
         try:
-            os.utime(local, (int(mtime), int(mtime)))
+            os.utime(_lp(local), (int(mtime), int(mtime)))
         except Exception:
             pass
 
@@ -481,12 +500,12 @@ def _get_par(peer, key_file, known, remote, local, size, state, on_bytes,
                 os.remove(p)
             except OSError:
                 pass
-    if os.path.exists(local):
-        os.remove(local)
-    os.replace(part, local)
+    if os.path.exists(_lp(local)):
+        os.remove(_lp(local))
+    os.replace(_lp(part), _lp(local))
     if mtime:
         try:
-            os.utime(local, (int(mtime), int(mtime)))
+            os.utime(_lp(local), (int(mtime), int(mtime)))
         except Exception:
             pass
     return True
@@ -671,7 +690,7 @@ def _put_par(peer, key_file, known, cli, local, remote, size, state, on_bytes,
                 if have == want:
                     on_bytes(want)
                     return
-                with open(local, "rb") as f, sf.open(f"{d}/{name}", "r+b" if have else "wb") as o:
+                with open(_lp(local), "rb") as f, sf.open(f"{d}/{name}", "r+b" if have else "wb") as o:
                     f.seek(a + have)
                     if have:
                         o.seek(have)
