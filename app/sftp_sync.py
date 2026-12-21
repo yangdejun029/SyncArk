@@ -187,6 +187,32 @@ def _connect(peer, key_file, known_hosts, timeout=10):
     return cli
 
 
+_NET_PAT = (
+    "socket is closed", "socket closed", "connection reset", "broken pipe",
+    "connection aborted", "connection closed", "transport is closed",
+    "ssh session not active", "no existing session", "channel closed",
+    "server connection dropped", "eof", "timed out", "timeout",
+    "winerror 1005", "10054", "10053", "already closed",
+)
+
+
+def _is_net_err(e):
+    """这个异常是不是「连接断了」，而不是权限/路径/磁盘的问题。
+
+    以前不分青红皂白，链路一断就把 paramiko 的 "Socket is closed" 当权限问题，
+    给用户显示「远端目录建不出来：C:/Users（Socket is closed）。多半是对端账号
+    对这个位置没有写权限，换一个目录试试」—— 用户会去折腾账号和路径，白忙。
+    """
+    t = str(e or "").lower()
+    return any(p in t for p in _NET_PAT)
+
+
+def _fresh_sftp(peer, key_file, known, timeout=20):
+    """另起一条连接（原连接断了时用）。返回 (client, sftp)，用完要 client.close()。"""
+    c = _connect(peer, key_file, known, timeout=timeout)
+    return c, c.open_sftp()
+
+
 def _walk_local(root, pats, out):
     walk_root = _lp(root)            # 深目录要 \\?\ 前缀才走得下去（Windows 260 上限）
     for base_dir, dirs, files in os.walk(walk_root):
@@ -289,6 +315,10 @@ def _ensure_remote_dir(sftp, path):
                     sftp.stat(cur)      # 可能是别的线程刚建好，或者本来就在
                     continue
                 except IOError:
+                    if _is_net_err(e):
+                        raise IOError("与对端的连接断了（%s）。这是网络中断，"
+                                      "不是权限问题：网线/WiFi 掉了或对端重启，"
+                                      "跑完会从断点续传。" % e) from None
                     hint = ("远端目录建不出来：%s（%s）。"
                             % (cur, e))
                     if len(cur) > 240:
@@ -795,6 +825,7 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
              "rate": _parse_bw(task.get("bwlimit")), "_in_procs": False}
     cli = None
     items, files_n, bytes_n, del_n, errors = [], 0, 0, 0, 0
+    link_lost = 0          # 其中有多少个是「连接断了」而不是权限/路径问题
     total_target = 0
     done_bytes = 0
     t0 = time.time()
@@ -908,23 +939,61 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
 
         lock = threading.Lock()
 
-        def _xfer(job, sf, use_par):
-            """传一个文件。use_par=False 时只走单流（小文件用它，省得再开一堆连接）。"""
+        def _xfer_do(job, sf, use_par, st):
+            """传一个文件（单次尝试）。use_par=False 时只走单流。"""
             rel, size, mt, way = job
             if way == "up":
                 lf, rf = os.path.join(src, rel), f"{dst}/{rel}"
-                if use_par and _put_par(peer, key_file, known, cli, lf, rf, size, state,
+                if use_par and _put_par(peer, key_file, known, cli, lf, rf, size, st,
                                         on_bytes, mt, should_stop, pr):
                     return
-                _put(sf, lf, rf, size, state, on_bytes, mt, should_stop)
+                _put(sf, lf, rf, size, st, on_bytes, mt, should_stop)
             else:
                 base = src if direction == "pull" else dst
                 lf = os.path.join(dst if direction == "pull" else src, rel)
                 rm = f"{base}/{rel}"
-                if use_par and _get_par(peer, key_file, known, rm, lf, size, state,
+                if use_par and _get_par(peer, key_file, known, rm, lf, size, st,
                                         on_bytes, mt, should_stop, pr):
                     return
-                _get(sf, rm, lf, size, state, on_bytes, mt, should_stop)
+                _get(sf, rm, lf, size, st, on_bytes, mt, should_stop)
+
+        def _xfer(job, sf, use_par):
+            """传一个文件；链路中途断了就重连续传，不让整个任务白跑。
+
+            真机实测：5GB 传到 8% 时拔掉网线，以前整个任务直接失败，日志还赖成
+            「对端没写权限」。现在断线后自动重连（最多 2 次、每次隔 3 秒），
+            从 .part 的断点接着传。
+            """
+            rel = job[0]
+            tmpc = None
+            for attempt in (1, 2, 3):
+                if attempt > 1:
+                    time.sleep(3)
+                    if should_stop and should_stop():
+                        raise IOError("已停止")
+                    try:
+                        tmpc, sf = _fresh_sftp(peer, key_file, known)
+                        log(f"  已重新连上对端，接着传：{rel}")
+                    except Exception as e2:
+                        log(f"  重连失败（第 {attempt - 1} 次）：{e2}")
+                        if attempt >= 3:
+                            raise
+                        continue
+                try:
+                    st = state if attempt == 1 else dict(state, resume=True)
+                    _xfer_do(job, sf, use_par, st)
+                    return
+                except Exception as e:
+                    if (not _is_net_err(e)) or attempt >= 3 or (should_stop and should_stop()):
+                        raise
+                    log(f"  传输中断（{e}），3 秒后自动重连续传（{rel}）")
+                finally:
+                    if tmpc is not None:
+                        try:
+                            tmpc.close()
+                        except Exception:
+                            pass
+                        tmpc = None
 
         def _ok(job):
             nonlocal files_n, bytes_n
@@ -937,10 +1006,15 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
                 on_bytes(0)
 
         def _bad(job, e):
-            nonlocal errors
+            nonlocal errors, link_lost
             with lock:
                 errors += 1
-            log(f"  失败：{job[0]}（{e}）")
+                if _is_net_err(e):
+                    link_lost += 1
+            if _is_net_err(e):
+                log(f"  失败：{job[0]}（连接断了，重连两次也没恢复：{e}）")
+            else:
+                log(f"  失败：{job[0]}（{e}）")
 
         # 小文件单独排队并发跑：每个文件一个来回，串行时几乎全耗在往返延迟上。
         lanes = [j for j in jobs if j[1] < pr["min"]]
@@ -1028,6 +1102,8 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
         # 已经连上了才出的错（远端建目录失败、写不进去…）不能报「连不上对端」：
         # 以前一律返回 255，用户看到的是「连不上对端：未知错误」，真实原因埋在括号里。
         if cli is not None:
+            if _is_net_err(e):
+                return 26, f"rsync: 与对端的连接断了：{e}"
             return 23, f"rsync: {e}"
         # 连不上时把"用的哪把钥匙、能不能读"一并带出去，
         # 否则 sshd 只说 Authentication failed，用户和日志都看不出是钥匙没读到
@@ -1054,6 +1130,9 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
     ] + items
     if state["stop"]:
         return 20, "\n".join(out) + "\nrsync: [sender] received signal (stopped)"
+    if link_lost:
+        return 26, "\n".join(out) + (f"\nrsync: 与对端的连接断了，{link_lost} 个文件没传完"
+                                      f"（已传的部分留在 .part，重跑会从断点续传）")
     if errors:
         return 23, "\n".join(out) + f"\nrsync: {errors} 个文件传输失败"
     return 0, "\n".join(out)
