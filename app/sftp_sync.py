@@ -85,6 +85,10 @@ PAR_MIN = PROFILES["1000m"]["min"]      # 兼容旧引用
 # 小于这个大小的文件不做断点探测：探一次 .part 就是一个来回，而重传这点字节更便宜。
 # 几万个碎文件时这一条直接省掉 3 万次 stat。
 _RESUME_MIN = 8 * 1048576
+# 续传记录的最小单位：段再大也不能大过它。3.8MB/s 的 WiFi 上 16MB 约 4 秒，
+# 断网损失的进度上限就是这 4 秒。
+_RESUME_CHUNK = 16 * 1048576
+_RESUME_TAG = "V2"          # 续传记录文件的版本头，段号含义一变就必须换
 
 
 def _parse_bw(v):
@@ -200,9 +204,9 @@ _NET_PAT = (
     # WinError 10013（WSAEACCES）：本机防火墙/安全软件把到对端的端口挡了。它长得像
     # 「没权限」，其实就是网络层被拦，必须按断网算，否则会被说成「目标目录没写权限」。
     "10013",
-    # 分段并行失败时我们自己的那句「已传的部分留在 .ls-part」：也算中断，要走 26 号
+    # 分段并行失败时我们自己的那句「连接在传输中断了」：也算中断，要走 26 号
     # 文案（重跑续传），不能掉进 23 号「权限或路径」。
-    "传输中断",
+    "连接在传输中断了",
 )
 
 
@@ -575,6 +579,24 @@ def _get_par(peer, key_file, known, remote, local, size, state, on_bytes,
     return True
 
 
+def _split_fine(segs, resume):
+    """把段再切成 16MB 的小块，只为了让「已传完多少」能记细一点。
+
+    段号会重新编号（0..n-1）。不改并发方式：调用方还是按进程数把整串小块分给
+    各进程，一个进程连续写自己那串，seek 是同一个句柄上的，几乎没有额外开销。
+    续传关掉时保持原样，少切一次、少记一堆行。
+    """
+    if not resume:
+        return segs
+    out = []
+    for _i, a, b in segs:
+        while b - a > _RESUME_CHUNK:
+            out.append((a, a + _RESUME_CHUNK))
+            a += _RESUME_CHUNK
+        out.append((a, b))
+    return [(i, a, b) for i, (a, b) in enumerate(out)]
+
+
 def _put_direct(peer, key_file, known, cli, local, remote, size, state,
                 on_bytes, mtime, should_stop, pr, segs):
     """Windows 大文件上传：几个进程直接写对端最终文件的各自偏移。
@@ -591,6 +613,11 @@ def _put_direct(peer, key_file, known, cli, local, remote, size, state,
     part = f"{d}/{base}.ls-part" if d else f"{base}.ls-part"
     rec = part + ".segs"
     resume = bool(state.get("resume"))
+    # 续传的最小单位要细：以前段数被 _seg_count 卡在 12，2GB 就是 12 个 170MB 的段，
+    # 慢速链路（3.8MB/s）跑了 80 秒才 64MB，一个整段都没写完 → 段记录是空的，
+    # 「续传」等于从头再来。现在按 16MB 重新切一遍，只用于记进度和续传，
+    # 具体哪个进程拿哪些段仍由 split_segs 按进程数分，并发度不变。
+    segs = _split_fine(segs, resume)
     # 段完成记录写在本机临时目录：进程被强杀（关窗/断电/手动停）时远端文件可能一个字都没落，
     # 本机的文件已经写完并 flush，续传时以它为准。
     jdir = os.path.join(tempfile.gettempdir(), "syncark-resume")
@@ -606,24 +633,28 @@ def _put_direct(peer, key_file, known, cli, local, remote, size, state,
     done = set()
     try:
         if resume:
-            got_any = False
+            # 记录文件第一行是版本头 V2（16MB 小块）。老版本写的记录没有这行、
+            # 段号含义也不一样（170MB 一段），读到就整份丢掉、从头传 —— 宁可慢一轮，
+            # 也不能拿旧段号去跳新块，那会直接拼出一份坏文件。
+            ok_head = False
             if os.path.exists(jpath):
                 try:
                     with open(jpath, encoding="utf-8") as jf:
-                        for ln in jf.read().split():
-                            if ln.strip().isdigit():
-                                done.add(int(ln))
-                                got_any = True
+                        head = jf.readline().strip()
+                        ok_head = (head == _RESUME_TAG)
+                        if ok_head:
+                            for ln in jf.read().split():
+                                if ln.strip().isdigit():
+                                    done.add(int(ln))
+                except Exception:
+                    ok_head = False
+            if not ok_head:
+                done = set()
+                try:
+                    with open(jpath, "w", encoding="utf-8") as jf:
+                        jf.write(_RESUME_TAG + "\n")     # 没记录就先把头写好
                 except Exception:
                     pass
-            if not got_any:
-                try:
-                    with sf.open(rec, "r") as f:
-                        for ln in ((f.read() or b"")).decode("utf-8", "ignore").split():
-                            if ln.strip().isdigit():
-                                done.add(int(ln))
-                except IOError:
-                    done = set()
             try:
                 _ps = sf.stat(part).st_size
             except IOError:
@@ -649,6 +680,12 @@ def _put_direct(peer, key_file, known, cli, local, remote, size, state,
         sf.close()
 
     todo = [x for x in segs if x[0] not in done]
+    if resume and done and size:
+        _have = sum(b - a for i, a, b in segs if i in done)
+        if _have:
+            (state.get("_log") or (lambda *_a: None))(
+                "  接着上次传：%s（已传 %.1fMB / 共 %.1fMB，剩 %.1fMB，不再从头开始）"
+                % (base, _have / 1048576.0, size / 1048576.0, (size - _have) / 1048576.0))
     rate = int(state.get("rate") or 0)
     state["_in_procs"] = True
     try:
@@ -848,7 +885,9 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
     pr = profile(task)
     limiter = _Limiter(_parse_bw(task.get("bwlimit")))
     state = {"resume": bool(task.get("resume")), "stop": False,
-             "rate": _parse_bw(task.get("bwlimit")), "_in_procs": False}
+             "rate": _parse_bw(task.get("bwlimit")), "_in_procs": False,
+             "_log": log}      # 下层的 _put_direct 也要能写一行「接着上次传」，靠它
+
     cli = None
     items, files_n, bytes_n, del_n, errors = [], 0, 0, 0, 0
     link_lost = 0          # 其中有多少个是「连接断了」而不是权限/路径问题
@@ -983,7 +1022,7 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
                     # 分段并行失败但半成品留着：这时候绝不能退回单流，单流会另起一个
                     # .part 从 0 重传，把刚才那些段白扔。直接报错，等下一次任务按段记录续传。
                     st.pop("_keep_part", None)
-                    raise IOError("传输中断，已传的部分留在对端 .ls-part 里，重跑这个任务会从断点接着传")
+                    raise IOError("与对端的连接在传输中断了（已传的部分留在 .ls-part，重跑会接着传）")
                 _put(sf, lf, rf, size, st, on_bytes, mt, should_stop, dir_cache=dir_cache)
             else:
                 base = src if direction == "pull" else dst
