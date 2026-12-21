@@ -221,12 +221,15 @@ def _pwrite_group(sf, spec, lim):
       * pipelined 打开数据通道：不逐包等确认，76 → 92MB/s，接近千兆线速的上限；
       * 一个进程一个句柄：每段各开一次在 NFS 上要多付元数据往返，会掉 20~30MB/s；
       * 2MB 块：512KB / 2MB / 8MB 三档实测 87.6 / 92.9 / 92.5MB/s，2MB 刚好。
-    进度按段报：一行一次，父进程少解析点，界面上的速度跳动看不出来。
-    全部写完再把段号一次性追加进记录文件；中途挂了就一行都不记，续传时这几段
-    整段重传，不会出现「记了但没写全」。
+    进度按块报：每写满 8MB 就给父进程一行，段号仍然在整段写完后才落记录文件，
+    续传不会出现「记了但没写全」。以前是整段写完才报一次，2GB 切成 8 段、每段
+    256MB，第一条进度要等 256MB 才出现（慢链路上就是一两分钟），看着像卡死。
     """
     local, part, rec = spec["local"], spec["remote_part"], spec["record"]
     blk = 2 * 1024 * 1024
+    # 进度上报粒度：8MB 一次。2MB 太碎（高速时每秒几十行，父进程解析不过来），
+    # 一段一次又太粗（首屏要等一整段）。8MB 在千兆上 0.1 秒、在 3MB/s 的 WiFi 上 2.7 秒。
+    PROG_STEP = 8 * 1048576
     # 段号一段一记：进程被中断（关窗/断电/手动停）时，已经写完的段才不会白传。
     # 早先是「整组写完才一次性追加」，一中断整组都当没写，续传等于从头再来。
     jpath = spec.get("journal") or ""
@@ -253,20 +256,25 @@ def _pwrite_group(sf, spec, lim):
                 f.seek(a)
                 o.seek(a)
                 got = 0
+                rep = 0                    # 距上次报进度已经写了多少
                 while got < want:
                     chunk = f.read(min(blk, want - got))
                     if not chunk:
                         break
                     o.write(chunk)
                     got += len(chunk)
+                    rep += len(chunk)
                     lim.add(len(chunk))
+                    if rep >= PROG_STEP:
+                        _emit({"b": rep})
+                        rep = 0
                 if rrec is not None:
                     try:
                         rrec.write(f"{seg[0]}\n")
                         rrec.flush()
                     except Exception:
                         pass
-                _emit({"b": want, "i": seg[0]})
+                _emit({"b": rep, "i": seg[0]})
     finally:
         if rrec is not None:
             try:

@@ -196,6 +196,13 @@ _NET_PAT = (
     "ssh session not active", "no existing session", "channel closed",
     "server connection dropped", "eof", "timed out", "timeout",
     "winerror 1005", "10054", "10053", "already closed",
+    "network is unreachable", "host is down", "no route to host",
+    # WinError 10013（WSAEACCES）：本机防火墙/安全软件把到对端的端口挡了。它长得像
+    # 「没权限」，其实就是网络层被拦，必须按断网算，否则会被说成「目标目录没写权限」。
+    "10013",
+    # 分段并行失败时我们自己的那句「已传的部分留在 .ls-part」：也算中断，要走 26 号
+    # 文案（重跑续传），不能掉进 23 号「权限或路径」。
+    "传输中断",
 )
 
 
@@ -663,18 +670,11 @@ def _put_direct(peer, key_file, known, cli, local, remote, size, state,
         state["_in_procs"] = False
 
     if not ok:
-        # 清掉半成品：预分配过的 .ls-part 尺寸正好等于目标大小，
-        # 留给单流会觉得「已经传完了」，必须删掉
-        try:
-            sf = cli.open_sftp()
-            for pth in (part, rec):
-                try:
-                    sf.remove(pth)
-                except IOError:
-                    pass
-            sf.close()
-        except Exception:
-            pass
+        # 失败时**保留** .ls-part 和段记录：以前这里把两个都删了、然后返回 False 让上层
+        # 退回单流，等于把已经传完的那部分一起扔掉、从 0 重传。实测（2GB、封网 80 秒）：
+        # 第二轮日志是「需要同步 1 个 / 2048.0MB」，241 秒从头发了一遍。
+        # 现在留着，上层看到 state["_keep_part"] 就不再回退单流，重跑时按段记录接着传。
+        state["_keep_part"] = True
         return False
 
     sf = cli.open_sftp()
@@ -979,6 +979,11 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
                 if use_par and _put_par(peer, key_file, known, link["cli"], lf, rf, size, st,
                                         on_bytes, mt, should_stop, pr):
                     return
+                if st.get("_keep_part"):
+                    # 分段并行失败但半成品留着：这时候绝不能退回单流，单流会另起一个
+                    # .part 从 0 重传，把刚才那些段白扔。直接报错，等下一次任务按段记录续传。
+                    st.pop("_keep_part", None)
+                    raise IOError("传输中断，已传的部分留在对端 .ls-part 里，重跑这个任务会从断点接着传")
                 _put(sf, lf, rf, size, st, on_bytes, mt, should_stop, dir_cache=dir_cache)
             else:
                 base = src if direction == "pull" else dst
@@ -1046,7 +1051,10 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
                 if _is_net_err(e):
                     link_lost += 1
             if _is_net_err(e):
-                log(f"  失败：{job[0]}（连接断了，重连两次也没恢复：{e}）")
+                if "10013" in str(e):
+                    log(f"  失败：{job[0]}（本机防火墙或安全软件挡了到对端的连接：{e}）")
+                else:
+                    log(f"  失败：{job[0]}（连接断了，重连两次也没恢复：{e}）")
             else:
                 log(f"  失败：{job[0]}（{e}）")
 
