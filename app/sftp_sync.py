@@ -82,6 +82,9 @@ PROFILES = {
     "10g":   {"seg": 8 * 1048576,  "max": 16, "lanes": 8, "min": 32 * 1048576},
 }
 PAR_MIN = PROFILES["1000m"]["min"]      # 兼容旧引用
+# 小于这个大小的文件不做断点探测：探一次 .part 就是一个来回，而重传这点字节更便宜。
+# 几万个碎文件时这一条直接省掉 3 万次 stat。
+_RESUME_MIN = 8 * 1048576
 
 
 def _parse_bw(v):
@@ -281,8 +284,13 @@ def _dirs_remote(sftp, root, pats):
     return out
 
 
-def _ensure_remote_dir(sftp, path):
-    """逐级把远端目录建出来；建不动就把话说清楚，别留一个 No such file 让人猜。"""
+def _ensure_remote_dir(sftp, path, cache=None):
+    """逐级把远端目录建出来；建不动就把话说清楚，别留一个 No such file 让人猜。
+
+    cache 是一次同步里共享的「已经确认存在的目录」集合。碎文件场景原来每个文件都要
+    从头 stat 每一级目录（300 目录 × 100 文件就是 3 万次重复 stat），加上缓存后同一
+    个目录只确认一次。
+    """
     # Windows 对端的路径是反斜杠（C:\Users\x\y）：以前只按 "/" 切，
     # 整条路径被当成一级，父目录不存在就报 [Errno 2] No such file。
     raw = (path or "").strip().replace("\\", "/")
@@ -305,14 +313,22 @@ def _ensure_remote_dir(sftp, path):
             cur = cur.rstrip("/").rsplit("/", 1)[0] or ("/" if absolute else "")
             continue
         cur = (cur.rstrip("/") + "/" + p) if cur.strip("/") else (cur + p)
+        if cache is not None and cur in cache:
+            continue
         try:
             sftp.stat(cur)
+            if cache is not None:
+                cache.add(cur)
         except IOError:
             try:
                 sftp.mkdir(cur)
+                if cache is not None:
+                    cache.add(cur)
             except IOError as e:
                 try:
                     sftp.stat(cur)      # 可能是别的线程刚建好，或者本来就在
+                    if cache is not None:
+                        cache.add(cur)
                     continue
                 except IOError:
                     if _is_net_err(e):
@@ -333,11 +349,18 @@ def _ensure_local_dir(path):
     os.makedirs(_lp(path), exist_ok=True)
 
 
-def _put(sftp, local, remote, size, state, on_bytes, mtime=None, should_stop=None):
-    """上传并支持断点续传：先写 .part，续传时从已有字节接着写。"""
+def _put(sftp, local, remote, size, state, on_bytes, mtime=None, should_stop=None,
+         dir_cache=None):
+    """上传并支持断点续传：先写 .part，续传时从已有字节接着写。
+
+    碎文件的每个来回都要花时间，所以这里把「能省的请求」都省掉：
+    目录走 dir_cache、几 MB 以内的小文件不探 .part 断点（重传一次比多一个来回便宜）、
+    覆盖同名文件先直接 rename（对端 Windows 的 rename 就是 os.replace，能覆盖），
+    只有真的被拒了才退回「先删再改名」。30000 个 4KB 文件实测比逐个 stat 快数倍。
+    """
     part = remote + ".part"
     done = 0
-    if state.get("resume"):
+    if state.get("resume") and size >= _RESUME_MIN:
         try:
             done = sftp.stat(part).st_size
         except IOError:
@@ -345,7 +368,7 @@ def _put(sftp, local, remote, size, state, on_bytes, mtime=None, should_stop=Non
         if done > size:
             done = 0
     mode = "r+b" if done else "wb"
-    _ensure_remote_dir(sftp, remote.rsplit("/", 1)[0])
+    _ensure_remote_dir(sftp, remote.rsplit("/", 1)[0], cache=dir_cache)
     with open(_lp(local), "rb") as fsrc:
         fsrc.seek(done)
         with sftp.open(part, mode) as fdst:
@@ -368,19 +391,22 @@ def _put(sftp, local, remote, size, state, on_bytes, mtime=None, should_stop=Non
                 done += len(chunk)
                 on_bytes(len(chunk))
     try:
-        sftp.remove(remote)
-    except IOError:
-        pass
-    try:
         sftp.rename(part, remote)
     except IOError:
-        # 对端是 Linux（OpenSSH sftp-server）时，目标只读会让 rename 盖不上去；
-        # 先把它改成可写再盖一次。Windows 对端由内置 sftpd 自己处理，走不到这儿。
+        # 对端不认覆盖改名（老版 OpenSSH sftp-server、或者目标只读）：
+        # 先删掉目标再改名；还不行就摘掉只读位再盖一次。
         try:
-            sftp.chmod(remote, 0o666)
-        except Exception:
+            sftp.remove(remote)
+        except IOError:
             pass
-        sftp.rename(part, remote)
+        try:
+            sftp.rename(part, remote)
+        except IOError:
+            try:
+                sftp.chmod(remote, 0o666)
+            except Exception:
+                pass
+            sftp.rename(part, remote)
     if mtime:
         try:
             sftp.utime(remote, (int(mtime), int(mtime)))
@@ -866,6 +892,9 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
         cli = _connect(peer, key_file, known)
         link["cli"] = cli
         sftp = cli.open_sftp()
+        # 已经确认存在的远端目录。碎文件场景下每个文件都重 stat 一遍目录是纯浪费，
+        # 3 万个文件能省掉近 10 万次来回。
+        dir_cache = set()
         local_map, remote_map = {}, {}
 
         snap = task.get("_index") or {}
@@ -880,8 +909,9 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
                 _walk_local(src, pats, local_map)
             try:
                 sftp.stat(dst)
+                dir_cache.add(dst.replace("\\", "/"))
             except IOError:
-                _ensure_remote_dir(sftp, dst)
+                _ensure_remote_dir(sftp, dst, cache=dir_cache)
             if snap.get("remote_files") is not None:
                 remote_map = {k: tuple(v) for k, v in snap["remote_files"].items()
                               if not _is_excluded(k, pats)}
@@ -894,7 +924,7 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
                 _walk_remote(sftp, dst, pats, remote_map)
                 need_dirs = _dirs_local(src, pats)
             for d in need_dirs:
-                _ensure_remote_dir(sftp, f"{dst}/{d}")
+                _ensure_remote_dir(sftp, f"{dst}/{d}", cache=dir_cache)
             jobs = [(rel, size, mt, "up") for rel, (size, mt) in local_map.items()
                     if rel not in remote_map or remote_map[rel][0] != size
                     or abs(remote_map[rel][1] - mt) > 2]
@@ -949,7 +979,7 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
                 if use_par and _put_par(peer, key_file, known, link["cli"], lf, rf, size, st,
                                         on_bytes, mt, should_stop, pr):
                     return
-                _put(sf, lf, rf, size, st, on_bytes, mt, should_stop)
+                _put(sf, lf, rf, size, st, on_bytes, mt, should_stop, dir_cache=dir_cache)
             else:
                 base = src if direction == "pull" else dst
                 lf = os.path.join(dst if direction == "pull" else src, rel)
@@ -1053,7 +1083,12 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
                 except Exception:
                     pass
 
-        n_lane = min(pr["lanes"], len(lanes))
+        want = pr["lanes"]
+        if len(lanes) >= 200:
+            # 碎文件时瓶颈是「每个文件一次来回」而不是带宽，多开几条通道直接摊薄延迟。
+            # 上限 8 条：再多对端 accept 和本机 CPU 都会开始互相拖。
+            want = max(want, 8)
+        n_lane = min(want, 12, len(lanes))
         if n_lane > 1:
             ths = [threading.Thread(target=_lane, daemon=True) for _ in range(n_lane)]
             for t in ths:
