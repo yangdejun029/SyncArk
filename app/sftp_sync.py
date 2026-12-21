@@ -30,6 +30,7 @@ def _lp(path):
         return p
     if len(p) < 240:
         return p
+    p = p.replace("/", "\\")      # \\?\ 前缀不做分隔符归一，混用 / 会马上 WinError 123
     if p.startswith("\\\\"):
         return "\\\\?\\UNC\\" + p[2:]
     if len(p) >= 2 and p[1] == ":":
