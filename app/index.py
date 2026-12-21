@@ -246,6 +246,11 @@ class Index:
                     if excludes and _excluded(child_rel, excludes):
                         continue
                     if de.is_dir(follow_symlinks=False):
+                        # 子目录也要记进 seen_here！不记的话，这一层的每个子目录都会被算成
+                        # 「已经没了」，于是把整棵子树删掉+写墓碑，等下一轮扫描再原样加回来。
+                        # 结果是 entries 和 tombs 里同一批 rel 各有一条，对端拉增量时
+                        # 先 put 再 del，本地缓存永远被清空 → 每轮都重传全部文件。
+                        seen_here.add(child_rel)
                         stack.append(child_rel)
                         continue
                     if dir_same:
@@ -321,6 +326,11 @@ class Index:
                              0 if truncated else 1, root))
             if not dir_cache:       # 这一趟是逐文件真扫的，记下「上次全量」的时间
                 self.db.execute("UPDATE trees SET last_full=? WHERE root=?", (time.time(), root))
+            # 还在的条目不可能是「被删」的：把历史遗留的幽灵墓碑清掉
+            # （老版本每扫一次就给整棵子树补一批假墓碑，不清的话对端永远同步不上）
+            self.db.execute(
+                "DELETE FROM tombs WHERE root=? AND rel IN (SELECT rel FROM entries WHERE root=?)",
+                (root, root))
             stats["gen"] = final_gen
         stats["elapsed"] = round(time.time() - started, 2)
         stats["bytes_total"] = self.head(root)["bytes"]
@@ -333,8 +343,12 @@ class Index:
             "SELECT rel, size, mtime, is_dir, gen FROM entries "
             "WHERE root=? AND gen>? AND rel>? ORDER BY rel LIMIT ?",
             (root, since, cursor, limit)).fetchall()
+        # 只导「现在真的不在」的墓碑：同一个 rel 如果还活着，以 entries 为准，
+        # 否则消费方按顺序 put→del，会把刚拿到的文件又删掉。
         tombs = self.db.execute(
-            "SELECT rel, gen FROM tombs WHERE root=? AND gen>? AND rel>? ORDER BY rel LIMIT ?",
+            "SELECT t.rel, t.gen FROM tombs t WHERE t.root=? AND t.gen>? AND t.rel>? "
+            "AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.root=t.root AND e.rel=t.rel) "
+            "ORDER BY t.rel LIMIT ?",
             (root, since, cursor, limit)).fetchall()
         items = [{"rel": r["rel"], "size": r["size"], "mtime": r["mtime"],
                   "is_dir": r["is_dir"], "gen": r["gen"], "op": "put"} for r in rows]
@@ -349,6 +363,9 @@ class Index:
 
     # ---------- 对端索引缓存 ----------
     def apply_peer_delta(self, peer_id, root, items, head_gen=0, head_meta=None):
+        # 先删后加：同一个 rel 万一同时带着 put 和 del（老版本生成的幽灵墓碑），
+        # 以「现在还在」的 put 为准，别把刚写进去的条目又删掉。
+        items = sorted(items, key=lambda x: (0 if x.get("op") == "del" else 1))
         with self.db:
             for it in items:
                 if it.get("op") == "del":
