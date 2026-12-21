@@ -45,7 +45,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.16"
+APP_VERSION = "1.6.17"
 def _build_stamp():
     """构建时间，按「看这台机器的人」的本地时区显示。
 
@@ -6709,7 +6709,9 @@ def api_task_save(task):
                 "keep_versions": bool(t.get("keep_versions")),
                 "skip_temp": bool(t.get("skip_temp", DEFAULT_SKIP_TEMP)),
                 "skip_sysjunk": bool(t.get("skip_sysjunk", DEFAULT_SKIP_SYSJUNK)),
-                "resume": bool(t.get("resume")),
+                # 新任务默认开断点续传：真机实测拔网线/掉 WiFi 后能接着传，
+                # 关着就要从 0 重来（5GB 场景白等 7 分钟）
+                "resume": bool(t.get("resume", True)),
                 "checksum": bool(t.get("checksum")),
                 "compress": t.get("compress") if t.get("compress") in ("on", "smart") else "",
                 "progress": t.get("progress") if t.get("progress") in ("on", "off") else "",

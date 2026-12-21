@@ -1459,7 +1459,7 @@
     <div class="switch" style="margin-bottom:10px"><input type="checkbox" id="fHist"><label for="fHist">记录每轮文件明细（历史里能看具体哪些文件变了）</label></div>
     <div class="hint" data-wintxt="Windows 版逐文件记录本来就是默认行为，这个开关对它没有影响；几十万小文件的任务日志会多一点。" style="margin:-4px 0 12px">默认关闭。开启后 rsync 会额外输出每个变更项，几十万小文件的任务会多一点日志量；关着时历史只记时间、数量、结果。</div>
     <div class="switch" style="margin-bottom:6px"><input type="checkbox" id="fResume"><label for="fResume">断点续传（中断后从上次停下的地方接着传）</label></div>
-    <div class="hint" data-wintxt="跨公网或链路不稳时打开，几十 G 的文件断了不用从头再来；半截文件不会落到正式位置。局域网里开着也没坏处。" style="margin:-2px 0 12px">跨公网或链路不稳时打开，几十 G 的文件断了不用从头再来。半截文件放在 <code>.rsync-partial</code> 目录里，完成才落到正式位置。局域网里开着也没坏处，只是每轮多几次 stat。</div>
+    <div class="hint" data-wintxt="默认开：几十 G 的文件断线、WiFi 掉线后不用从头再来；半截文件不会落到正式位置。链路稳定的小目录关掉也无所谓。" style="margin:-2px 0 12px">默认开：几十 G 的文件断了不用从头再来。半截文件放在 <code>.rsync-partial</code> 目录里，传完才落到正式位置。链路稳定的小目录关掉也无所谓，只是每轮多几次 stat。</div>
     <div class="switch" style="margin-bottom:6px"><input type="checkbox" id="fChecksum"><label for="fChecksum">按文件内容校验（慢一些，但 U 盘、FAT32 盘不出错判）</label></div>
     <div class="hint" style="margin:-2px 0 12px">FAT32 / exFAT 盘的时间戳只有 2 秒精度，经常出现「大小一样、时间差两秒」被判成改过、每轮重传一遍。打开后改成逐文件比对内容，代价是每轮要完整读一遍源和目标，几万个小文件会明显变慢。只在时间戳不可靠的盘上开。</div>
     <label class="field"><span>传输压缩</span>
@@ -4398,7 +4398,7 @@ function openTask(id, fromVolume){
   $('fTempWrap').style.display = $('fSkipTemp').checked ? '' : 'none';
   $('fSkipJunk').checked = t ? (t.skip_sysjunk !== false) : true;
   $('fHist').checked = !!(t && t.hist_files);
-  $('fResume').checked = !!(t && t.resume);
+  $('fResume').checked = t ? (t.resume !== false) : true;   // 新任务默认开：大文件断线不用从头再来
   $('fChecksum').checked = !!(t && t.checksum);
   $('fCompress').value = t ? (t.compress || '') : '';
   $('fProgress').value = t ? (t.progress || '') : '';
