@@ -318,7 +318,7 @@ def _ensure_remote_dir(sftp, path):
                     if _is_net_err(e):
                         raise IOError("与对端的连接断了（%s）。这是网络中断，"
                                       "不是权限问题：网线/WiFi 掉了或对端重启，"
-                                      "跑完会从断点续传。" % e) from None
+                                      "重跑会从断点接着传。" % e) from None
                     hint = ("远端目录建不出来：%s（%s）。"
                             % (cur, e))
                     if len(cur) > 240:
@@ -861,8 +861,10 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
             f"{sp / 1048576:.1f}MB/s"
             + (f"，还剩约 {int(left / sp)}s" if sp > 0 and left else ""))
 
+    link = {"cli": None}     # 断线重连时替换，_put_par 合并阶段跟着换新连接
     try:
         cli = _connect(peer, key_file, known)
+        link["cli"] = cli
         sftp = cli.open_sftp()
         local_map, remote_map = {}, {}
 
@@ -944,7 +946,7 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
             rel, size, mt, way = job
             if way == "up":
                 lf, rf = os.path.join(src, rel), f"{dst}/{rel}"
-                if use_par and _put_par(peer, key_file, known, cli, lf, rf, size, st,
+                if use_par and _put_par(peer, key_file, known, link["cli"], lf, rf, size, st,
                                         on_bytes, mt, should_stop, pr):
                     return
                 _put(sf, lf, rf, size, st, on_bytes, mt, should_stop)
@@ -966,17 +968,19 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
             """
             rel = job[0]
             tmpc = None
-            for attempt in (1, 2, 3):
+            _waits = (3, 5, 10, 15, 20)      # 断线后的等待节奏，合计约 50 秒
+            for attempt in range(1, 7):
                 if attempt > 1:
-                    time.sleep(3)
+                    time.sleep(_waits[min(attempt - 2, len(_waits) - 1)])
                     if should_stop and should_stop():
                         raise IOError("已停止")
                     try:
                         tmpc, sf = _fresh_sftp(peer, key_file, known)
+                        link["cli"] = tmpc          # 分段合并那一步也要用活着的连接
                         log(f"  已重新连上对端，接着传：{rel}")
                     except Exception as e2:
-                        log(f"  重连失败（第 {attempt - 1} 次）：{e2}")
-                        if attempt >= 3:
+                        log(f"  重连失败（第 {attempt - 1} 次，网络还没恢复）：{e2}")
+                        if attempt >= 6:
                             raise
                         continue
                 try:
@@ -984,16 +988,16 @@ def run(task, peer, excludes, log=print, on_progress=None, should_stop=None):
                     _xfer_do(job, sf, use_par, st)
                     return
                 except Exception as e:
-                    if (not _is_net_err(e)) or attempt >= 3 or (should_stop and should_stop()):
+                    if (not _is_net_err(e)) or attempt >= 6 or (should_stop and should_stop()):
                         raise
                     log(f"  传输中断（{e}），3 秒后自动重连续传（{rel}）")
                 finally:
-                    if tmpc is not None:
+                    if tmpc is not None and tmpc is not link.get("cli"):
                         try:
                             tmpc.close()
                         except Exception:
                             pass
-                        tmpc = None
+                    tmpc = None
 
         def _ok(job):
             nonlocal files_n, bytes_n
