@@ -45,7 +45,7 @@ try:
 except Exception:      # 总舵客户端只是可选叠加层，导不进来不能拖垮船
     hub_mod = None
 
-APP_VERSION = "1.6.18"
+APP_VERSION = "1.6.19"
 def _build_stamp():
     """构建时间，按「看这台机器的人」的本地时区显示。
 
@@ -2228,6 +2228,30 @@ def _files_from(idx, root, rels):
     return idx.slice_files(root, rels, slices=1, out_dir=out_dir)[0][0]
 
 
+def _idx_root(path):
+    """把任务里的路径变成索引里那把键（index.scan 存的是 abspath 结果）。
+
+    Windows 上任务路径常被写成 C:/Users/x（正斜杠），索引里却是 C:\\Users\\x。
+    两边不归一化，候选清单就会算成 0 个，任务报「成功」却一个文件都没传——
+    这是 1.6.18 上的真事故（3 万碎文件任务，日志「源 0 个文件，需要同步 0 个」）。
+    对面那台的路径按它自己的规则归一化：对面是 Windows 才转反斜杠，
+    对面是 Linux 的 /home/x 就别拿 Windows 的规则去改它。
+    """
+    p = (path or "").strip()
+    if not p:
+        return ""
+    winish = bool(re.match(r"^[A-Za-z]:[\\/]", p)) or p.startswith("\\\\")
+    if os.name == "nt":
+        if winish:
+            return os.path.abspath(p).rstrip("/\\") or p
+        return p.rstrip("/") or "/"
+    if winish:
+        q = p.replace("/", "\\")
+        drv, rest = q[:2], q[2:]
+        return drv + (rest.rstrip("\\") or "\\")
+    return os.path.abspath(p).rstrip("/") or "/"
+
+
 def index_plan(task, peer, direction, log=None, want_snap=False):
     """算这一轮要动的东西。
 
@@ -2237,12 +2261,13 @@ def index_plan(task, peer, direction, log=None, want_snap=False):
     两个都返回时由调用方各取所需；全 None 表示这一轮走不了索引，退回全量。
     """
     try:
+        # 两边都按索引里的写法归一化，否则正斜杠/反斜杠不一样就永远匹配不上
         if direction == "push":
-            local_root = (task.get("src") or "").rstrip("/")
-            remote_root = (task.get("dst") or "").rstrip("/")
+            local_root = _idx_root(task.get("src"))
+            remote_root = _idx_root(task.get("dst"))
         else:
-            local_root = (task.get("dst") or "").rstrip("/")
-            remote_root = (task.get("src") or "").rstrip("/")
+            local_root = _idx_root(task.get("dst"))
+            remote_root = _idx_root(task.get("src"))
         if not local_root or not remote_root:
             return None, None, None
         if not os.path.isdir(local_root):
@@ -2260,6 +2285,13 @@ def index_plan(task, peer, direction, log=None, want_snap=False):
         if log:
             log(f"索引对比：本机 {stats['compared']} 个文件里，本轮需要动 {stats['need']} 个 / "
                 f"{stats['need_bytes'] / 1048576:.1f}MB")
+        # 保险：索引里明明有 N 条、候选却一个都没有，说明这把键没对上（路径写法/盘符大小写）。
+        # 宁可多扫一遍全量，也不能把「0 个文件」当成这一轮的成功。
+        _tree_n = ((idx.head(local_root) or {}).get("entries") or 0)
+        if stats["compared"] == 0 and _tree_n > 0:
+            if log:
+                log(f"索引里有 {_tree_n} 条、候选却是 0 个（路径写法对不上），这一轮退回全量对比")
+            return None, None, None
         stats["rels"] = rels          # 多流要用这份清单切流，别只在快照分支里才给
         if not want_snap:
             # 没有候选也要写一份空清单：rsync 拿到空 --files-from 只空转一圈就收工

@@ -18,7 +18,7 @@ from pathlib import Path
 
 from . import db
 
-HUB_VERSION = "1.6.18"   # 与 app.py 的 APP_VERSION 同步维护：同一个镜像换 role，版本别各走各的
+HUB_VERSION = "1.6.19"   # 与 app.py 的 APP_VERSION 同步维护：同一个镜像换 role，版本别各走各的
 WEB_DIR = Path(__file__).resolve().parent / "web"
 CONFIG_FILE = db.CONFIG_DIR / "hub.json"
 PORT = int(os.environ.get("HUB_PORT") or os.environ.get("WEB_PORT") or "18443")
