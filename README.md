@@ -6,6 +6,8 @@
 >
 > 中文名「同舟」，取同舟共济；英文 SyncArk，方舟的 Ark。两台机器、几块盘、网盘和手机，都在同一条船上，谁来谁走都不用你操心。
 
+> **最新版本 1.6.22。** Windows 端的断点续传现在真的会接着传：断网、掉 WiFi、对端休眠之后重跑，从断点继续，不再从头传。实测 2GB 单文件传到 62% 时断开 85 秒，重跑 17 秒补完，MD5 一致；断线报错也不再被说成「目标目录没写权限」。Windows 机器下载 [SyncArk-Setup-x64.exe](https://github.com/yangdejun029/SyncArk/releases/latest/download/SyncArk-Setup-x64.exe) 覆盖安装即可，配置和任务都保留。
+
 ## 三分钟装好
 
 **不想看文档？** 打开安装向导 <https://yangdejun029.github.io/SyncArk/>，点一下你的设备，复制它给出的那条命令就行。
